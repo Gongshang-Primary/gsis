@@ -1,14 +1,14 @@
 import { el, button, modal } from './ui.js';
 import { pick, dateControl, plusDays, today, daysBetween } from './suite-calendar-ui.js';
-import { periods, publishedCounts } from './suite-roster-policy.js';
+import { periods, publishedCounts, publishedEvidence } from './suite-roster-policy.js';
+import { openingEligible } from './roster-opening-source.js';
+import { knownOpening } from './roster-opening-record.js';
 import { historyReview } from './roster-history-review.js';
 
 const measures = [['absent', 'Known timetable periods absent'], ['relief', 'Cover periods'], ['combined', 'Combined'], ['charged', 'R used']];
 const absenceDays = daily => ['absentDays',daily ? 'Teachers absent on timetable' : 'Timetable absence days'];
 const pageSize = 7;
 const counts = () => ({absentDays:0, absent:0, relief:0, combined:0, charged:0});
-const known = value => value !== '' && value != null && Number.isFinite(+value) && +value >= 0;
-const uncertain = row => row.accountingUnconfirmed || row.actualReviewRequired || row.status === 'unconfirmed';
 // The V2 publication stored by display() has no verified completion source.
 // Neither a visible assignment nor an acknowledgement proves work performed.
 const unavailable = 'Completion unavailable. Roster records publication and acknowledgement only.';
@@ -33,20 +33,25 @@ function annualReport(data, to) {
     .filter(d => d >= from && d <= to).sort();
   for (const date of dates) {
     const duties = data.published?.[date];
-    for (const {id,name,group,given,entitlement,annual} of data.days?.[date]?.staff || []) {
-      if (group === 'Daily ad hoc' || group === 'Excluded') continue;
+    for (const person of data.days?.[date]?.staff || []) {
+      const {id,name,given,entitlement,annual}=person;
+      if (!openingEligible(person)) {
+        if (people.has(id)) people.get(id).excluded=true;
+        continue;
+      }
       if (!people.has(id)) people.set(id,{id});
       const row = people.get(id);
       row.name = name;
-      if ([given,entitlement,annual].some(known)) {
-        Object.assign(row,{opening:date, given:known(given) ? +given : '',
-          entitlement:known(entitlement) ? +entitlement : '', charges:0, invalid:false});
+      row.excluded=false;
+      if ([given,entitlement,annual].some(v=>v!=='' && v!=null)) {
+        Object.assign(row,{opening:date, given:knownOpening(given,'given') ? +given : '',
+          entitlement:knownOpening(entitlement,'entitlement') ? +entitlement : '', charges:0, invalid:false});
       }
       if (duties) row.lastPublished = date;
     }
     if (!duties) continue;
     const charges = publishedCounts(duties);
-    if (!charges || duties.some(uncertain)) {
+    if (!charges) {
       // An unidentified charge can belong to anyone with an earlier opening.
       for (const row of people.values()) if (row.opening) row.invalid = true;
       continue;
@@ -61,17 +66,47 @@ function annualReport(data, to) {
     }
   }
   const rows = [...people.values()].map(row => {
-    const valid = known(row.given) && row.entitlement > 0;
+    const valid = knownOpening(row.given,'given') && row.entitlement > 0;
     const hasPublication = row.opening && row.lastPublished >= row.opening;
     const total = valid && hasPublication && !row.invalid ? row.given + row.charges : '';
-    const percent = total === '' ? '' : Number((100 * total / row.entitlement).toFixed(2));
+    const percent = total === '' || row.excluded ? '' : Number((100 * total / row.entitlement).toFixed(2));
     return {...row,charges:row.invalid || !hasPublication ? '' : row.charges,total,percent,
-      evidence:!valid ? 'Check opening balances' : row.invalid ? 'Check published records' : hasPublication ? 'Published' : 'Opening only'};
+      evidence:row.excluded ? 'Historical only · Inactive or excluded' : !valid ? 'Check opening balances' : row.invalid ? 'Check published records' : hasPublication ? 'Published' : 'Opening only'};
   });
-  rows.sort((a,b) => (a.percent === '' ? Infinity : a.percent) - (b.percent === '' ? Infinity : b.percent)
-    || a.total - b.total || a.name.localeCompare(b.name,'en',{numeric:true}));
+  // The printed percentage is rounded. Order by the underlying figures.
+  const ratio=row=>row.percent==='' ? Infinity : row.total/row.entitlement;
+  rows.sort((a,b) => ratio(a)-ratio(b) || a.total - b.total ||
+    a.name.localeCompare(b.name,'en',{numeric:true}) || a.id.localeCompare(b.id));
   rows.forEach((row,i) => { if (row.percent !== '') row.rank = i+1; });
   return rows;
+}
+
+// Calendar reports can exist without a timetable. Compare counts by date
+// only. Never join a historical email to a current staff ID or infer the
+// periods of an all-day or timed report from the present bell schedule.
+function reportDates(rows,from,to,valid,details) {
+  const timetable=new Map(details.map(d=>[d.date,d.absentDays])), dates=new Map();
+  for (const {date,email,periods} of rows || []) {
+    if (!valid(date) || date<from || date>to) continue;
+    if (!dates.has(date)) dates.set(date,{reports:0,accounts:new Map(),missing:0});
+    const day=dates.get(date);
+    day.reports++;
+    const account=typeof email==='string' && email.trim().toLowerCase();
+    if (!account) { day.missing++; continue; }
+    const person=day.accounts.get(account) || {slots:new Set()};
+    if (Array.isArray(periods) && periods.length && periods.every(n=>Number.isInteger(n) && n>=0 && n<=16)) {
+      for (const n of periods) person.slots.add(n);
+    } else person.unknown=true;
+    day.accounts.set(account,person);
+  }
+  const count=(n,partial)=>partial ? n ? n+' known' : 'Unavailable' : n;
+  return [...dates].sort(([a],[b])=>a.localeCompare(b)).map(([date,{reports,accounts,missing}])=>{
+    const people=[...accounts.values()];
+    const partial=people.filter(p=>p.unknown).length;
+    const selected=people.reduce((n,p)=>n+p.slots.size,0);
+    return {id:date,date,reports,accounts:count(people.length,missing),
+      selected:count(selected,partial || missing),partial,missing,timetable:timetable.get(date) ?? 'No saved date'};
+  });
 }
 
 export function summariseRange(data, from, to, user, mode = 'published') {
@@ -85,6 +120,7 @@ export function summariseRange(data, from, to, user, mode = 'published') {
   const running = {...counts(),unknownDays:0}, partialStaff = new Set();
   let partialRange=false;
   let unknown = 0, countedDates = 0;
+  const disputed=new Set();
   const onlyCompleted = mode === 'completed';
   const calendarDays = validRange ? daysBetween(from,to) + 1 : 0;
   const coverage = {
@@ -93,7 +129,7 @@ export function summariseRange(data, from, to, user, mode = 'published') {
   for (const date of dates) {
     const day = data.days[date], published = data.published?.[date];
     const members = new Set(), activity = new Map();
-    const daily = {id:date,date,...counts(),members,activity,unknownDays:0,
+    const daily = {id:date,date,...counts(),members,activity,labels:new Map(),unknownDays:0,
       status: !published ? 'Draft' : data.visibility?.[date] ? 'Visible' : 'Hidden'};
     coverage[daily.status.toLowerCase()]++;
     const person = id => {
@@ -124,40 +160,24 @@ export function summariseRange(data, from, to, user, mode = 'published') {
       if (missing.has(id)) daily.unknownDays++;
       entry(id,'Timetable absence',missing.has(id) ? (slots ? slots + ' + unknown' : 'Unknown') : slots);
     }
-    const duties = new Map(), incomplete = new Set();
+    const incomplete = new Set();
     let unidentified=false;
-    function exclude(id,period) {
-      unknown++;
-      if (onlyCompleted) return;
-      if (id) incomplete.add(id);
-      else unidentified=true;
-      entry(id,'Unverified cover',period==null ? 'Unknown' : String(period),{evidence:'Excluded from totals'});
-    }
-    for (const row of !published ? [] : Array.isArray(published) ? published : [null]) {
-      if (!row || typeof row!=='object' || Array.isArray(row)) { exclude(); continue; }
-      if (!row.coverStaffId && !row.cover) continue;
-      const id=row.coverStaffId;
-      const validPeriod=Number.isInteger(row.period) && row.period>=0 && row.period<=39;
-      if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,54}$/.test(id)) {
-        exclude(undefined,validPeriod ? row.period : undefined);
-        continue;
-      }
-      if (!onlyCompleted) {
+    for (const {id,row,period,reason} of published ? publishedEvidence(published) : []) {
+      if (id && !onlyCompleted) {
         if (!members.has(id) && row.cover) names.set(id,row.cover);
         members.add(id);
       }
-      if (!validPeriod) { exclude(id); continue; }
-      const key = id + '/' + row.period;
-      const invalid=!row.cover || uncertain(row) || (row.charge!==undefined && ![0,1].includes(row.charge));
-      if (duties.has(key)) {
-        const prior = duties.get(key);
-        prior.uncertain ||= invalid || (prior.row.charge ?? 1) !== (row.charge ?? 1);
+      if (reason) {
         unknown++;
-      } else duties.set(key,{row,uncertain:invalid});
-    }
-    for (const duty of duties.values()) {
-      const {row}=duty, id=row.coverStaffId;
-      if (duty.uncertain) { exclude(id,row.period); continue; }
+        if (reason==='Duplicate teacher period') disputed.add(date+'/'+id+'/'+period);
+        if (onlyCompleted) continue;
+        if (id) incomplete.add(id);
+        else unidentified=true;
+        entry(id,'Unverified cover',period===undefined ? 'Unknown' : String(period),
+          {evidence:reason+' · Excluded from totals',...(id && reason.startsWith('Duplicate') &&
+            {className:row.className,subject:row.subject,venue:row.venue})});
+        continue;
+      }
       coverage.assigned++;
       if (onlyCompleted) continue;
       const p=person(id);
@@ -166,9 +186,11 @@ export function summariseRange(data, from, to, user, mode = 'published') {
       else p.charged++;
       entry(id,row.charge === 0 ? 'Combined' : 'Relief',String(row.period),{
         className:row.className,subject:row.subject,venue:row.venue,
+        ...(user?.role==='admin' && row.cover!==names.get(id) && {publishedName:row.cover}),
         evidence:'Published',
       });
     }
+    for (const id of members) daily.labels.set(id,names.get(id));
     for (const [id, cell] of activity) {
       if (!totals.has(id)) totals.set(id, {id,...counts()});
       for (const key of Object.keys(cell)) {
@@ -205,7 +227,9 @@ export function summariseRange(data, from, to, user, mode = 'published') {
     if (!publishedStaff.has(p.id)) p.relief = p.combined = p.charged = '';
   }
   const annual = user?.role === 'admin' && validRange ? annualReport(data,to) : [];
-  return {totals:[...totals.values()],details,unknown,entries,annual,onlyCompleted,countedDates,coverage};
+  const reports = user?.role === 'admin' && validRange ? reportDates(data.absenceCalendar,from,to,valid,details) : [];
+  return {totals:[...totals.values()],details,unknown,disputedPeriods:disputed.size,entries,annual,reports,
+    onlyCompleted,countedDates,coverage};
 }
 
 function report(rows,fields,all = fields) {
@@ -220,6 +244,11 @@ export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
     ['date','Through date'],['status','Publication'],['absentDays','Timetable absence days'],
     measures[0],['unknownDays','Days with unknown periods'],...measures.slice(1).map(([key,label])=>
       [key,label,undefined,row=>figure(row,key)]),
+  ]);
+  if (group === 'reports') return report(summary.reports,[
+    ['date','Date'],['reports','Reports'],['accounts','Distinct reported accounts'],
+    ['selected','Selected periods'],['partial','Accounts with unknown periods'],
+    ['missing','Reports without an account'],['timetable','Teachers absent on timetable'],
   ]);
   if (group === 'annual') return report(annual,[
     ['rank','Usage rank'],['name','Teacher'],['opening','Opening date'],['given','Opening R'],
@@ -342,6 +371,7 @@ export function pastSchoolRanges(terms, reference) {
 const groups = {
   teacher: 'By teacher', date: 'By date', matrix: 'Teacher by date',
   running: 'Cumulative totals', activity: 'Activity details', annual: 'Annual R utilisation',
+  reports: 'Reported absences by date',
 };
 
 export function statistics(ui, ctx, date, state) {
@@ -350,7 +380,8 @@ export function statistics(ui, ctx, date, state) {
   state.metric ??= 'relief';
   state.mode ??= 'published';
   state.group ??= 'teacher';
-  if (state.group === 'annual' && ctx.user?.role !== 'admin') state.group = 'teacher';
+  const allowedGroup=key=>!['annual','reports'].includes(key) || ctx.user?.role==='admin';
+  if (!allowedGroup(state.group)) state.group='teacher';
   const label = (name,field) => {
     const wrapper = el('label',name);
     wrapper.append(field);
@@ -366,7 +397,7 @@ export function statistics(ui, ctx, date, state) {
     summary = null;
     draw();
   }
-  const group = pick('Group by',Object.entries(groups).filter(([key])=>key !== 'annual' || ctx.user?.role === 'admin'),
+  const group = pick('Group by',Object.entries(groups).filter(([key])=>allowedGroup(key)),
     state.group,v=>{state.group=v; summary=null; draw();});
   const metric = pick('Measure',measures,state.metric,v=>{state.metric=v; draw();});
   const mode = pick('Relief figures',[['published','All published duties'],['completed','Completed duties (unavailable)']],
@@ -415,19 +446,24 @@ export function statistics(ui, ctx, date, state) {
     const {totals,details,unknown,onlyCompleted,countedDates,coverage} = summary;
     if (!state.offset || state.offset>=details.length) state.offset=0;
     metric.hidden = !matrix;
-    mode.hidden = annual;
+    const reports=state.group==='reports';
+    mode.hidden = annual || reports;
     back.hidden = next.hidden = !matrix || details.length<=pageSize;
     back.disabled = !state.offset;
     next.disabled = state.offset+pageSize>=details.length;
-    evidence.hidden = !coverage.calendarDays;
+    evidence.hidden = reports || !coverage.calendarDays;
     heading.textContent = 'Data coverage · '+details.length+' of '+coverage.calendarDays+' calendar dates saved and accessible';
     notes.textContent = coverage.visible+' visible publications · '+coverage.hidden+' hidden publications · '+
       coverage.draft+' drafts · '+coverage.assigned+' assigned periods with usable charge records. '+
+      (summary.disputedPeriods ? summary.disputedPeriods+' teacher period'+(summary.disputedPeriods===1?'':'s')+
+        ' with conflicting claims. All claims for these periods are excluded. ' : '')+
       (coverage.unavailableDates ? 'Other dates may be closed, missing or outside your access. Do not assume zero activity. ' : '')+
       unavailable+' Past terms use released Calendar dates. Semesters require both Terms 1 and 2 or both Terms 3 and 4.';
     const missing = details.filter(d=>d.unknownDays).length;
-    hint.textContent = annual ?
-      'Each dated opening replaces earlier balances. The total includes published R from the opening date. Usage rank compares the percentage of annual quota used. It does not establish completion or allocation priority. Weekly R stays unchanged.' :
+    hint.textContent = reports ?
+      'Only dates with loaded calendar reports are shown. Each account and selected period counts once per day. All day and timed reports leave periods unknown. Timetable absences are separate. A missing date does not prove zero reports.' :
+      annual ?
+      'Each dated opening replaces earlier balances. The total includes published R from the opening date. Usage rank uses the unrounded percentage of annual quota used. It does not establish completion or allocation priority. Weekly R stays unchanged.' :
       'Absences count timetable entries only. Calendar reports alone are excluded. Combined cover uses no R. Blank means unavailable. ' +
       (onlyCompleted ? unavailable : 'Published duties include scheduled work. Completion is unverified.') +
       (details.some(d=>d.partial) ? ' Totals labelled “known” exclude unverified duties. Charts omit incomplete totals. Check Activity details.' : '') +
@@ -441,13 +477,14 @@ export function statistics(ui, ctx, date, state) {
     if (interactive) table.fields[0][2] = row=>button(daily ? row.date : row.name,()=>open(row),'roster-link');
     ctx.status(!start.value || !state.to || start.validity?.valid === false || end.validity?.valid === false ?
       'Choose both dates from 2000 to 2099.' : start.value > state.to ? 'Choose an end date on or after the start.' :
+      reports ? table.rows.length+' dates with reports' :
       annual ? 'Annual R through '+state.to+' · '+table.rows.length+' teachers' :
       details.length+' saved dates · '+totals.length+' teachers · '+
       (onlyCompleted ? 'Completion unavailable' : countedDates+' published dates') +
-      (unknown ? ' · '+unknown+' invalid, uncertain or duplicate duties excluded' : ''));
-    ui.render(onlyCompleted && !annual ? 'Completion unavailable' : title,table.rows,table.fields,{
+      (unknown ? ' · '+unknown+' invalid, uncertain or duplicate duty records excluded' : ''));
+    ui.render(onlyCompleted && !mode.hidden ? 'Completion unavailable' : title,table.rows,table.fields,{
       columns:table.columns,
-      exportHint:(onlyCompleted && !annual ? unavailable+' ' : '')+'Export All includes the full report. Export Visible includes all matching rows across pages and only the displayed columns.',
+      exportHint:(onlyCompleted && !mode.hidden ? unavailable+' ' : '')+'Export All includes the full report. Export Visible includes all matching rows across pages and only the displayed columns.',
       onVisibleRows(rows, records) {
         results.replaceChildren();
         pageRows(pager,rows,records);

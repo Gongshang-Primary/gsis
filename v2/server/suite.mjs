@@ -7,9 +7,11 @@ import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
 import { saveTimetable, publishedTimetable, teacherPattern } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
+import { personalQuota } from './roster-personal-quota.mjs';
 import { instructionSources, reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
 import { rosterHealth, schedulerArchive, importBaseline, rosterPublication } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
+import { openingHistory, openingReplay, prepareOpening, recordOpening } from './roster-opening-ledger.mjs';
 import { recordAbsenceAccounts } from './roster-arrangement-links.mjs';
 import { guardPeerPublication, prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -366,11 +368,15 @@ export class Suite {
       return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) : publishedTimetable(this.sql,body.date);
     if (app === 'roster' && action === 'stapler' && body)
       return stapler(this.sql,user,body,revision);
+    if (app === 'roster' && action === 'personal-quota' && body)
+      return personalQuota(this.sql,user,body,revision);
     if (app === 'roster' && action === 'daily-report' && body)
       return dailyReport(this.sql,user,body,revision,Date.now(),this.dailyMail);
     if (app === 'roster' && action === 'arrangements' && body) return arrangementPreview(this.sql,user,body);
     if (app === 'roster' && action === 'saved-baselines' && body)
       return listBaselines(this.sql,user,body);
+    if (app === 'roster' && action === 'opening-history' && body)
+      return openingHistory(this.sql,user,body);
     if (app === 'roster' && action === 'scheduler-archive' && body)
       return schedulerArchive(this.sql,user,body);
     if (app === 'roster' && action === 'health' && !body)
@@ -425,6 +431,13 @@ export class Suite {
         throw new Problem('Editing is restricted.', 403);
       const gap = confirmation && body.confirmationPatch === true && body.expectedRole === role &&
         body.reviewed && confirmationGap(this.sql,body.revision,revision,confirmation.date);
+      if (app === 'roster' && Object.hasOwn(body.data || {},'openingBalance')) {
+        const receipt=openingReplay(this.sql,user,body.data);
+        if (receipt) return {
+          ...this.run(app,'state',user),openingReceipt:receipt,openingReplay:true,recovered:true,
+          warning:'Opening save verified at revision '+receipt.revision+'. Showing current Roster.',
+        };
+      }
       if (body.revision !== revision && !gap && !(app === 'roster' &&
           body.data?.days && !body.data.absenceEntry && !body.data.confirmRelief &&
           reportsOnly(this.sql,body.revision,revision)))
@@ -432,9 +445,13 @@ export class Suite {
       let data = body.data;
       if (!data || typeof data !== 'object' || Array.isArray(data))
         throw new Problem('Invalid data.');
-      let profiles;
+      let profiles, opening, openingAction;
       try {
-        if (app === 'roster' && Object.hasOwn(data, 'applyStapler')) {
+        if (app === 'roster' && Object.hasOwn(data, 'openingBalance')) {
+          const prepared=prepareOpening(previous,user,data.openingBalance);
+          opening=prepared.detail;
+          data=roster.apply(prepared.next,previous,user,preferences(this.sql).timing.periodStarts,project);
+        } else if (app === 'roster' && Object.hasOwn(data, 'applyStapler')) {
           if (Object.keys(data).length !== 1) throw new Problem('Apply one confirmed plan at a time.');
           const effective = applyStapler(this.sql,previous,user,data.applyStapler,revision);
           data = {runs:[],published:{},...effective};
@@ -524,6 +541,7 @@ export class Suite {
         if (!Object.hasOwn(body.data,'applyStapler')) guardStapler(this.sql,previous,data,
           Object.hasOwn(body.data,'importBaseline') || Object.hasOwn(body.data,'reuseBaseline'));
         captureDailyReport(this.sql,previous,data,user,Date.now(),Object.hasOwn(body.data,'releaseAbsence'));
+        openingAction=recordOpening(this.sql,previous,data,user,revision+1,body,opening);
         recordAbsenceAccounts(this.sql,previous,data,profiles);
         if (confirmation) confirmation.save(data.days[confirmation.date],data.exchange);
         else {
@@ -550,6 +568,7 @@ export class Suite {
         email,
         Date.now(),
         app === 'venues' ? venueAudit(previous,data,email)
+        : openingAction ? openingAction
         : app === 'roster' && Object.keys(body.data).length===1 && (body.data.dutyPeriod || body.data.onDuty)
           ? dutyAction(previous,data,body.data.dutyPeriod)
         : app === 'roster' && body.data.applyStapler
@@ -593,6 +612,7 @@ export class Suite {
       if (reviewDate) return rosterStart(this.sql,user,revision+1,reviewDate);
       return {
         revision: revision + 1,
+        ...(opening && {openingReceipt:{id:opening.command.requestId,revision:revision+1}}),
         ...(app === 'roster' ? rosterProjection(this.sql,data,user) : {}),
         ...projection,
         data: handler.view ? handler.view(data, user, context) : data,
@@ -701,7 +721,7 @@ export async function suiteRequest(school, request, identity, app, action) {
       result.helperSetup = true;
       result.helperClientId = helperClientId(school.env);
     }
-    if (app === 'roster' && (action === 'save' || (action === 'report' && result[reportAudience]))) {
+    if (app === 'roster' && ((action === 'save' && !result.openingReplay) || (action === 'report' && result[reportAudience]))) {
       // The commit has already succeeded. Background work cannot undo it.
       const warnings=[];
       try { school.rosterChanged?.(result.revision,result[reportAudience]); }

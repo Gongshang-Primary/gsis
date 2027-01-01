@@ -136,7 +136,7 @@ export function cardPit(host,lessons,names,editCard,edit,bind,view,known=[]) {
   const labels=plannerClassMap(lessons,known);
   const cards=lessons.filter(l=>l.pit);
   const panel=el('details',null,'stapler-pit');
-  panel.open=!view.pitClosed;
+  panel.open=view.pitClosed===undefined ? cards.length>0 || !matchMedia('(max-width: 850px)').matches : !view.pitClosed;
   panel.ontoggle=()=>{if (panel.isConnected) view.pitClosed=!panel.open;};
   panel.append(el('summary','Card Pit ('+cards.length+')'));
   panel.append(el('p','Unplaced cards stay with the saved plan. They do not count as lessons or require cover.','hint'));

@@ -17,6 +17,7 @@ async function open(page,tab='Mine') {
   await page.evaluate(async({date,tab,starts})=>{
     const {absenceCalendar}=await import('./suite-absence-calendar.js');
     const {reporter}=await import('./roster-reports.js');
+    const {reportSizeWarning}=await import('./roster-report-size.js');
     const email='teacher@gsps.edu.sg';
     const row={id:'new',date,email,periods:[2,3],by:email,at:'2099-01-04T09:00Z',
       editedBy:'duty@gsps.edu.sg',editedAt:'2099-01-04T14:00Z',typeId:'old',typeLabel:'Former reason',
@@ -34,6 +35,7 @@ async function open(page,tab='Mine') {
       }};
     const send=reporter(ctx,async(action,request)=>{
       window.writes.push(request);
+      if (window.oversize) throw Object.assign(Error(reportSizeWarning(request.absenceEntry)),{status:413});
       if (window.fail) throw Object.assign(Error('Wait'),{status:429});
       return {applied:4,revision:4,rows:ctx.data.absenceCalendar};
     });
@@ -117,4 +119,32 @@ for(const tab of ['Mine','School']) test('recover every pending reference at cli
   expect(ids).toHaveLength(2);
   expect(lookups).toEqual(ids);
   expect(pending).toBeNull();
+});
+
+test('a server size refusal keeps the filled fields editable without an uncertain receipt',async({page})=>{
+  await open(page,'Report');
+  await page.evaluate(()=>{window.oversize=true;});
+  const form=page.locator('[data-absence-form]');
+  await form.getByLabel(/School alias/).fill('example');
+  await form.getByLabel('Reason',{exact:true}).selectOption('short');
+  await form.locator('[data-period="3"]').click();
+  await click(form,"I'm not available during the above selected periods");
+  const note=page.getByLabel('General note for this absence');
+  await note.fill('Private note to retain');
+  await click(page,'Submit absence');
+  await expect(form.getByRole('alert')).toContainText('Nothing was saved for any teacher or date.');
+  await expect(form.getByRole('alert')).toContainText('select fewer teachers or dates');
+  await expect(note).toBeEditable();
+  await expect(note).toHaveValue('Private note to retain');
+  await expect(form.getByLabel(/School alias/)).toHaveValue('example');
+  await expect(form.locator('[data-period="3"]')).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(()=>sessionStorage.getItem('gsis.roster.unconfirmed'))).toBeNull();
+  await page.evaluate(()=>{window.oversize=false;});
+  await note.fill('Short');
+  await click(page,'Submit absence');
+  await expect(page.locator('.ops-freshness')).toContainText('Saved · receipt 4');
+  const writes=await page.evaluate(()=>window.writes);
+  expect(writes).toHaveLength(2);
+  expect(writes[1].requestId).not.toBe(writes[0].requestId);
+  expect(writes[1].absenceEntry.generalNote).toBe('Short');
 });

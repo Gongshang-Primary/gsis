@@ -1,4 +1,5 @@
 import { lessonLabel } from './roster-arrangements.js';
+import { publicationLabel } from './roster-publication-label.js';
 import {draftStatus} from './roster-draft-time.js';
 import { physicalVenue } from './suite-roster-engine.js';
 import {groupReview} from './roster-notify-groups.js';
@@ -15,7 +16,8 @@ import { lseNotices, reportedAway } from './roster-confirm.js';
 import { rosterRules } from './roster-rules.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { myReleases, releaseButton } from './roster-release.js';
-import { lessonCover, instructionNote, myReliefDuties, proposalPanel } from './roster-exchange.js';
+import { lessonCover, instructionNote, myReliefDuties, proposalPanel,
+  dutyTime, dutyAuthor, publicationText, receiptText, personalTimetable, changedHours } from './roster-exchange.js';
 import { timetable } from './roster-timetable.js';
 import { pages, home, breadcrumb, initialPage } from './roster-home.js';
 import { planner } from './roster-planner.js';
@@ -23,6 +25,7 @@ import { absenceCalendar } from './suite-absence-calendar.js';
 import { downloadStapler } from './suite-stapler.js';
 import { whatsappView } from './suite-whatsapp.js';
 import { quotaView } from './suite-quota.js';
+import { annualCorrection } from './roster-opening-ui.js';
 import { copyDialog } from './suite-roster-copy.js';
 import { editSetting } from './suite-roster-settings.js';
 import {
@@ -359,7 +362,8 @@ export function mount(root, ctx) {
         rows,
       });
     }
-    const receipt=await ctx.save(next,choice,publication ? {date:day.date,id:publication.id} : undefined);
+    const openingReason=admin && !offline ? await annualCorrection(old,day) : undefined;
+    const receipt=await ctx.save(next,choice,publication ? {date:day.date,id:publication.id} : undefined,openingReason);
     render();
     if (offline && report) ctx.status('Relief calculated. Download the text report from Runs.');
     else if (report || publication) {
@@ -367,6 +371,14 @@ export function mount(root, ctx) {
       else if (report) ctx.status('Relief saved. See Allocation log for the text report.');
     }
     return receipt;
+  }
+  async function saveOpening(day,command) {
+    if (!command || offline) return save(day);
+    requireThat(admin && day.date===date,'Review opening balances for the selected date.');
+    const saved=await ctx.save({openingBalance:command});
+    render();
+    if (saved?.openingReceipt)
+      ctx.status(saved.warning || 'Opening balances saved · Revision '+saved.openingReceipt.revision);
   }
   function editRows(kind, adhoc = false) {
     const day = dayAt(), revision = ctx.revision;
@@ -809,21 +821,31 @@ export function mount(root, ctx) {
     }
     refreshWarnings();
   }
-  function personalDuties(day, host = ui.tools) {
+  function personalDuties(day, host = ui.tools, reviewLabel) {
     const duty = ctx.waDuties?.[day];
     if (!duty?.publication || typeof ctx.whatsapp !== 'function') return;
     const { publication, acknowledged, periods: assignments = [] } = duty;
-    if (duty.legacyAccount)
-      host.append(el('small','Older roster. The original account was not recorded. Check with the duty officer if this assignment is unfamiliar.','hint'));
+    const legacyWarning = 'Older roster. The original account was not recorded. Check with the duty officer if this assignment is unfamiliar.';
+    if (duty.legacyAccount && !reviewLabel) host.append(el('small',legacyWarning,'hint'));
+    const hoursChanged = day >= today() && changedHours(duty,ctx.periodStarts);
+    const timingWarning = 'Published hours differ from current bell times. Confirm with the duty officer.';
+    if (hoursChanged && !reviewLabel) host.append(el('p',timingWarning,'ops-warning'));
+    if (!reviewLabel && acknowledged && duty.acknowledgedAt < duty.publishedAt)
+      host.append(el('p','Earlier receipt carried forward. Check the latest times and instructions.','hint'));
     const oldLink =
       day === requestedDate &&
       params.get('publication') &&
       params.get('publication') !== publication;
     host.append(
       button(
-        acknowledged ? 'My duties · Acknowledged' : 'Acknowledge my duties',
+        reviewLabel || (acknowledged ? 'My duties · Acknowledged' : 'Acknowledge my duties'),
         () => {
           const dialog = modal('My published relief · ' + day);
+          const source = el('p', publicationText(duty));
+          source.style.overflowWrap = 'anywhere';
+          dialog.add(source);
+          if (duty.legacyAccount) dialog.add(el('p',legacyWarning,'hint'));
+          if (hoursChanged) dialog.add(el('p',timingWarning,'ops-warning'));
           if (oldLink)
             dialog.add(
               el(
@@ -835,13 +857,22 @@ export function mount(root, ctx) {
           for (const row of assignments) {
             const item = el(
               'li',
-              ['P' + row.period, lessonLabel(row), row.subject, row.venue].filter(Boolean).join(' · '),
+              ['P' + row.period, lessonLabel(row), row.subject, row.venue || 'Venue not recorded'].filter(Boolean).join(' · '),
             );
+            item.append(el('br'), dutyTime(row.period,duty,ctx.periodStarts), ' · Assigned by · ' + dutyAuthor(row));
             if (row.instruction) item.append(instructionNote(row));
             list.append(item);
           }
           dialog.add(list);
-          if (acknowledged) dialog.add(el('p', 'You have acknowledged these duties.'));
+          if (ctx.teacherPattern) {
+            const view = button('View timetable', () => {
+              const panel = el('div');
+              view.replaceWith(panel);
+              personalTimetable(panel, ctx, day, publication);
+            });
+            dialog.add(view);
+          }
+          if (acknowledged) dialog.add(el('p', receiptText(duty)));
           else {
             dialog.add(el('p', 'Confirm you have read the published duties for this date.'));
             dialog.submit('Acknowledge', async () => {
@@ -849,11 +880,12 @@ export function mount(root, ctx) {
                 date: day,
                 publication,
               });
-              if (!result?.acknowledged)
+              if (!result?.acknowledged || (result.publication && result.publication !== publication))
                 throw Error('Acknowledgement was not saved. Refresh and try again.');
-              if (ctx.waDuties?.[day]?.publication === publication) {
-                ctx.waDuties[day] = { ...duty, acknowledged: true };
-              }
+              const current = ctx.waDuties?.[day];
+              if (current?.publication !== publication)
+                throw Error('The roster changed. Review your current duties.');
+              ctx.waDuties[day] = { ...current, acknowledged: true, acknowledgedAt: result.acknowledgedAt };
               if (!destroyed) {
                 render();
                 ctx.status('Relief acknowledged for ' + day + '.');
@@ -1280,7 +1312,11 @@ export function mount(root, ctx) {
     }
     if (tab === 'Custom Notifications' && admin) return customNotices(ui, ctx, date, render);
     if (tab === 'Learn') return learn(ui, day, go, !offline && ctx.allocationFolderId &&
-      link('Open verbose allocation audit folder', 'https://drive.google.com/drive/folders/' + ctx.allocationFolderId));
+      link('Open verbose allocation audit folder', 'https://drive.google.com/drive/folders/' + ctx.allocationFolderId), {
+        date, revision:offline ? undefined : ctx.revision,
+        source:offline ? 'Offline rules' : ctx.data.days?.[date] ? 'Saved day rules' :
+          ctx.data.policy ? 'Current school rules' : 'Default rules',
+      });
     if (!offline && admin && tab === 'Health') return health(ui,ctx,render);
     if (tab === 'Baseline') {
       if (admin && !offline) {
@@ -1321,11 +1357,12 @@ export function mount(root, ctx) {
       return baseline(ui, ctx.data, saved => {
         changeDate(saved);
         go('Timetable');
-      }, () => copyDialog(ctx.data, day, save, admin));
+      }, () => copyDialog(ctx.data, day, saveOpening, admin && !offline));
     }
     if (tab === 'Statistics') return statistics(ui, ctx, date, statisticsState);
-    if (tab === 'Opening balances') return openingBalances(ui, day, admin ? save : null,
-      !offline && admin && ctx.googlePickerApiKey && ctx.googleClientId ? () => pickOpeningCsv(ctx) : null);
+    if (tab === 'Opening balances') return openingBalances(ui, day, admin ? saveOpening : null,
+      !offline && admin && ctx.googlePickerApiKey && ctx.googleClientId ? () => pickOpeningCsv(ctx) : null,
+      !offline && admin ? ctx.openingHistory : null);
     const editDuty = (d) => {
       if (d < today()) return ctx.status('Completed duty dates are kept for reference.');
       const existing = teamAt(ctx.data,d);
@@ -1451,20 +1488,13 @@ export function mount(root, ctx) {
     if (tab === 'Staff' || tab === 'Timetable' || tab === 'Absences')
       return editRows(tab === 'Timetable' ? 'lessons' : tab.toLowerCase());
     if (tab === 'Archive') {
+      const releases = new Map((ctx.allocationTrail?.[date] || []).filter(r => r.publication).map(r => [r.id,r]));
       const history = (ctx.data.archive || []).filter((item) => item.date === date).reverse();
       const selected = history.find((x) => x.id === version) || history[0];
       ui.tools.append(
         pick(
           'Publication',
-          history.map((x, i) => [
-            x.id,
-            'Publication ' +
-              (history.length - i) +
-              ' · ' +
-              new Date(x.at).toLocaleString('en-SG', {
-                timeZone: 'Asia/Singapore',
-              }),
-          ]),
+          history.map(x => [x.id, publicationLabel(releases.get(x.id) || {id:x.id})]),
           selected?.id,
           (value) => {
             version = value;
@@ -1505,11 +1535,11 @@ export function mount(root, ctx) {
       if (!logs.length)
         ui.tools.append(el('span', 'No published allocation log for this date.'));
       ui.render('Allocation log', [
-        ...logs.map((log, i) => ({ ...log, source: 'Publication ' + (logs.length - i), published: true })),
-        ...raw.map((run) => ({ ...run, source: run.mode + ' · Editors only', published: false })),
+        ...logs.map(log => ({ ...log, source: publicationLabel(log), published: true })),
+        ...raw.map(run => ({ ...run, source: run.mode + ' · Editors only · ' +
+          new Date(run.at).toLocaleString('en-SG', {timeZone:'Asia/Singapore'}) + ' SGT', published: false })),
       ], [
-        ['source', 'Record'],
-        ['at', 'Time (Singapore)', (r) => new Date(r.at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' })],
+        ['source', 'Record and time (Singapore)'],
         ['file', 'Shared Drive', (r) => !r.published ? 'Local download only' : r.file
           ? link('Open file', 'https://drive.google.com/file/d/' + r.file + '/view') : 'Pending'],
         ['actions', 'Evidence', (r) => actions(
@@ -1838,7 +1868,7 @@ export function mount(root, ctx) {
             ({ started }) => save({ ...day, started }),
           ),
         ),
-        button('Copy day', () => copyDialog(ctx.data, day, save, admin && !offline)),
+        button('Copy day', () => copyDialog(ctx.data, day, saveOpening, admin && !offline)),
       );
     }
     if (!offline && canPublish()) ui.tools.append(button('Publish', () => publishRelief(day)));

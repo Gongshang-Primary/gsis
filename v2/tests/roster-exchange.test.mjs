@@ -6,6 +6,8 @@ import { emptyDay, display } from '../public/suite-roster-policy.js';
 import { dispatch, whatsapp } from '../server/wa.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { instructions, exchangeCurrent, exchangeView } from '../server/roster-exchange.mjs';
+import { preferences } from '../server/wa-settings.mjs';
+import { changedHours, dutyTime, receiptText } from '../public/roster-exchange.js';
 const date = '2098-01-06';
 const user = (id) => ({ email: id + '@gsps.edu.sg', role: id === 'admin' ? 'admin' : 'user' });
 function setup(t) {
@@ -71,6 +73,117 @@ function setup(t) {
   };
   return { sql, state, act, save, block, send };
 }
+function clock(sql, changes) {
+  const settings = preferences(sql);
+  Object.assign(settings.timing.periodStarts,changes);
+  sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES(1,?)',JSON.stringify(settings));
+}
+
+test('Both participants review the exact room and hours, even when a new draft reuses the lesson ID', t=>{
+  const {sql,state,act,block}=setup(t);
+  assert.equal(block.venue,'');
+  clock(sql,{2:'08:05',3:'08:35',4:'09:10'});
+  const room = venue => {
+    const data=readRoster(sql);
+    data.days[date].lessons[0].venue=venue;
+    writeRoster(sql,data);
+    return state('a').exchange[date].blocks[0];
+  };
+  const hall=room('Hall');
+  assert.equal(hall.time,'08:05 to 09:10');
+  assert.equal(hall.venue,'Hall');
+  const [sent]=act('a','ask',{id:hall.id,recipientId:'b'}).exchange[date].requests;
+  const current=()=>state('b').exchange[date].requests;
+  const [received]=current();
+  for (const request of [sent,received]) {
+    assert.equal(request.label,'P2 to P3 · 1T · EL');
+    assert.equal(request.venue,'Hall');
+    assert.equal(request.time,hall.time);
+    assert.doesNotMatch(JSON.stringify(request),/@|Private reason|first_2/);
+  }
+  assert.equal(state('c').exchange[date],undefined);
+  const lab=room('Lab');
+  assert.equal(lab.venue,'Lab');
+  assert.equal(current()[0].venue,'Hall');
+  assert.equal(current()[0].status,'expired');
+  assert.throws(()=>act('b','accept',{id:sent.id}));
+  act('a','ask',{id:lab.id,recipientId:'b'});
+  const second=current()[1];
+  assert.equal(second.venue,'Lab');
+  clock(sql,{4:'09:20'});
+  assert.equal(current()[1].time,'08:05 to 09:10');
+  assert.equal(current()[1].status,'expired');
+  assert.throws(()=>act('b','accept',{id:second.id}));
+  assert.deepEqual(readRoster(sql).days[date].assignments,[]);
+});
+
+test('A bell change flags the frozen hours. V2 carries the earlier receipt for otherwise unchanged cover', async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2098-01-05T10:00:00+08:00')});
+  const {sql,state,save}=setup(t);
+  const data=readRoster(sql), day=data.days[date];
+  day.assignments=display(day).map(({id})=>({demandId:id,staffId:'b',origin:'manual'}));
+  save('admin',data);
+  const publish=()=>{
+    const before=readRoster(sql),rows=display(before.days[date]);
+    const release={id:crypto.randomUUID(),date,rows,at:new Date().toISOString()};
+    save('admin',{...before,visibility:{[date]:true},published:{[date]:rows},
+      archive:[...(before.archive || []),release]});
+    return release.id;
+  };
+  const first=publish();
+  t.mock.timers.tick(60000);
+  const receipt=await whatsapp({sql,suite:{role:()=>user('b').role}},user('b'),
+    {expectedActor:user('b').email,date,publication:first,operation:'ack'},()=>assert.fail('unexpected send'));
+  clock(sql,{3:'08:45',4:'09:20'});
+  const current=preferences(sql).timing.periodStarts;
+  const old=state('b').waDuties[date];
+  assert.equal(changedHours(old,current),true);
+  assert.equal(dutyTime(3,old,current),'08:30 to 09:00');
+  assert.equal(dutyTime(3,{},current),'08:45 to 09:20 · Current reference only');
+  assert.equal(dutyTime(17,old,current),'Time not recorded');
+  t.mock.timers.tick(60000);
+  const id=publish(), next=state('b').waDuties[date];
+  assert.equal(next.publication,id);
+  assert.equal(next.acknowledgedAt,receipt.acknowledgedAt);
+  assert.equal(next.acknowledged,true);
+  assert.equal(changedHours(next,current),false);
+  assert.equal(dutyTime(3,next,current),'08:45 to 09:20');
+  assert.match(receiptText(next),/carried over/);
+});
+
+test('Hidden publication, reveal and partial release preserve the original bell times and room', t=>{
+  const {sql,state,save}=setup(t);
+  clock(sql,{3:'08:35',4:'09:15'});
+  const data=readRoster(sql), day=data.days[date];
+  day.lessons[0].venue='Hall';
+  day.assignments=display(day).map(({id})=>({demandId:id,staffId:'b',origin:'manual'}));
+  const rows=display(day), id=crypto.randomUUID();
+  save('admin',{...data,visibility:{[date]:false},published:{[date]:rows},
+    archive:[{id,date,rows,at:'2098-01-05T00:00:00.000Z'}]});
+  const duty=()=>state('b').waDuties[date];
+  assert.equal(duty(),undefined);
+  clock(sql,{3:'08:45',4:'09:20'});
+  save('admin',{...readRoster(sql),visibility:{[date]:true}});
+  const original=duty();
+  assert.equal(original.publication,id);
+  assert.ok(original.publishedAt > 0 && original.publishedAt <= Date.now());
+  assert.equal(original.periodTimes[3],'08:35 to 09:15');
+  assert.equal(original.periodTimes[16],'15:00 to 15:30');
+  assert.equal(original.periodTimes[17],undefined);
+  assert.equal(original.periods[1].venue,'Hall');
+  assert.equal(state('c').waDuties[date],undefined);
+  save('admin',{releaseAbsence:{date,id:'one',periods:[2],confirmed:true}});
+  const next=duty();
+  assert.notEqual(next.publication,id);
+  assert.deepEqual(next.periods,[original.periods[1]]);
+  assert.deepEqual(next.periodTimes,original.periodTimes);
+  sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.periodTimes[3]',?)",'08:35 to 09:15 to Private evidence');
+  assert.equal(duty().periodTimes[3],'');
+  assert.doesNotMatch(JSON.stringify(duty()),/Private evidence/);
+  sql.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.periodTimes','$.publishedAt')");
+  assert.equal(duty().periodTimes,undefined);
+  assert.equal(duty().publishedAt,undefined);
+});
 test('a changed teaching group cannot reuse an old note, publication, request or queued instruction',t=>{
   const {sql,state,act,block}=setup(t);
   act('a','instruct',{text:'For the original class'});
@@ -356,8 +469,12 @@ test('Combined SMC cover keeps its group label and acknowledgement bound to the 
     {expectedActor:user(id).email,date,publication:target,operation:'ack'},()=>assert.fail('unexpected send'));
   await assert.rejects(ack('c'),/Refresh/);
   await assert.rejects(ack('b',crypto.randomUUID()),/Refresh/);
-  await ack('b');
+  const receipt=await ack('b');
+  assert.equal(receipt.publication,publication);
   assert.equal(duty().acknowledged,true);
+  assert.ok(Number.isSafeInteger(receipt.acknowledgedAt));
+  assert.equal(duty().acknowledgedAt,receipt.acknowledgedAt);
+  assert.equal((await ack('b')).acknowledgedAt,receipt.acknowledgedAt);
   save('admin',{...readRoster(sql),visibility:{[date]:false}});
   assert.equal(duty(),undefined);
   await assert.rejects(ack('b'),/Refresh/);

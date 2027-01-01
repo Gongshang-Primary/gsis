@@ -210,3 +210,33 @@ test('A collapsed toolbar stays closed when a teacher drags a shared lesson on t
   await expect(cell('One P2')).toContainText('Music');
   await expect(button('Undo')).toBeDisabled();
 });
+
+test('Cancelling a native drag keeps the previous choice, grid and undo history intact',async({page})=>{
+  await page.setViewportSize({width:1250,height:940});
+  const {button,cell}=await open(page,{clash:true});
+  const source=cell('One P2').getByRole('button',{name:/Music/});
+  const original=cell('Two P3').getByRole('button',{name:/Art/});
+  await original.click();
+  await expect(original).toHaveAttribute('aria-pressed','true');
+  await source.scrollIntoViewIfNeeded();
+  await page.evaluate(()=>{
+    window.dragEvents=[];
+    for (const name of ['dragstart','dragend','drop'])
+      document.addEventListener(name,()=>window.dragEvents.push(name),true);
+  });
+  const {x,y,width,height}=await source.boundingBox();
+  const target=await cell('One P1').boundingBox();
+  await page.mouse.move(x+width/2,y+height/2);
+  await page.mouse.down();
+  await page.mouse.move(target.x+target.width/2,target.y+target.height/2,{steps:12});
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect.poll(()=>page.evaluate(()=>window.dragEvents)).toEqual(['dragstart','dragend']);
+  await expect(original).toHaveAttribute('aria-pressed','true');
+  await expect(source).toHaveAttribute('aria-pressed','false');
+  await expect(button('Undo')).toBeDisabled();
+  await expect(cell('One P1')).not.toContainText('Music');
+  await expect(page.locator('.drop-here')).toHaveCount(0);
+  await button('Cancel move').click();
+  await expect(button('Cancel move')).toBeHidden();
+});

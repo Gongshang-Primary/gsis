@@ -146,19 +146,29 @@ async function download(kind,date,sheets,state) {
   const book=new ExcelJS.Workbook();
   book.creator='GSiS';
   book.title=kind+' '+date;
-  for (const {name,headers,widths,rows,times} of sheets) {
+  for (const {name,headers,widths,rows,times,sourceTitle} of sheets) {
     const sheet=book.addWorksheet(name,{
-      views:[{state:'frozen',xSplit:2,ySplit:2}],
+      views:[{state:'frozen',xSplit:sourceTitle?1:2,ySplit:2}],
       pageSetup:{paperSize:9,orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:2'},
     });
     sheet.columns=widths.map(width=>({width}));
+    if (sourceTitle) {
+      sheet.pageSetup.printArea='A1:'+sheet.getColumn(headers.length).letter+(rows.length+2);
+      sheet.pageSetup.printTitlesColumn='A:A';
+      sheet.pageSetup.fitToWidth=Math.ceil((headers.length-1)/14);
+    }
     sheet.mergeCells(1,1,1,headers.length);
     const heading=sheet.getCell(1,1);
-    heading.value=words('GSiS '+kind,date,name,state);
+    heading.value=sourceTitle || words('GSiS '+kind,date,name,state);
     heading.font={size:14,bold:true,color:{argb:'FFFFFFFF'}};
     heading.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF10344B'}};
     heading.alignment={vertical:'middle',indent:1};
     sheet.getRow(1).height=30;
+    if (sourceTitle) {
+      heading.alignment={vertical:'middle',wrapText:true};
+      const width=widths.reduce((sum,n)=>sum+n,0);
+      sheet.getRow(1).height=Math.min(405,10+21*Math.ceil(sourceTitle.length*1.6/width));
+    }
     const line=sheet.addRow(headers);
     line.height=22;
     line.eachCell(c=>{
@@ -187,7 +197,7 @@ async function download(kind,date,sheets,state) {
       });
       row.height=Math.min(405,7+height*15);
     }
-    sheet.autoFilter={from:{row:2,column:1},to:{row:2,column:headers.length}};
+    if (!sourceTitle) sheet.autoFilter={from:{row:2,column:1},to:{row:2,column:headers.length}};
   }
   const blob=new Blob([await book.xlsx.writeBuffer()],{
     type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -266,4 +276,10 @@ export async function exportPattern(input) {
 export async function exportTimetableWeeks(date,sheets,view) {
   checkDate(date,[]);
   return download('Weekly timetable',date,sheets,view);
+}
+
+// Source cycles have no date. Use a view label for the file, never an
+// invented calendar date, a staff alias or a teacher's name.
+export function exportSourceWeeks(sheets,view) {
+  return download('Complete source',view,sheets);
 }

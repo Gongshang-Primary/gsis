@@ -1,5 +1,5 @@
 import { retainReview, saveArrangementLinks } from './roster-arrangement-links.mjs';
-import {editsGeneralNote,reportPayload} from '../public/roster-report-size.js';
+import {editsGeneralNote,reportPayload,reportReceipt,reportSizeWarning} from '../public/roster-report-size.js';
 import {arrangementPreview,arrangementBatch,checkPlan} from './roster-arrangements.mjs';
 import { combinationDetails, canKeepArrangement, sameSavedLesson } from '../public/roster-arrangements.js';
 import { Problem, uuid } from './classes.mjs';
@@ -33,7 +33,7 @@ export function reportAbsence(sql, user, body, revision) {
   const previous = index.data;
   const visibleRows = data => view(data, user).absenceCalendar || [];
   const payload = reportPayload(body);
-  if (payload===null) throw new Problem('Invalid absence request.');
+  if (payload===null) throw new Problem(reportSizeWarning(input),413);
   sql.exec('CREATE TABLE IF NOT EXISTS roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor, request))');
   const [prior] = sql.exec('SELECT payload,revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,requestId);
   if (prior) {
@@ -72,23 +72,26 @@ export function reportAbsence(sql, user, body, revision) {
     throw new Problem(e.message);
   }
   const priorCount=previous.absenceCalendar?.length || 0;
-  if (input.plan?.length || input.instructions)
-    saveArrangementLinks(sql,input.id ? data.absenceCalendar.filter(row=>row.id===input.id)
-      : data.absenceCalendar.slice(priorCount),before,revision+1,input.instructions?.withdraw);
-  index.save(data.absenceCalendar);
-  sql.exec("INSERT OR REPLACE INTO suite_documents VALUES ('roster',?,'{}')",revision+1);
-  sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)",revision+1,user.email,Date.now(),
-    input.cancel ? 'Cancel report' : input.id ? 'Edit report' : 'Report absence');
   // Store the result of this command only, never the actor's whole calendar.
   const expected = input.cancel ? [] : input.id
     ? data.absenceCalendar.filter(row=>row.id===input.id)
     : data.absenceCalendar.slice(priorCount);
+  // Replay already committed receipts above. Reject a new oversized batch
+  // before writing report rows, private links, history or notifications.
+  const receipt=reportReceipt(payload,expected);
+  if (receipt===null) throw new Problem(reportSizeWarning(input),413);
+  if (input.plan?.length || input.instructions)
+    saveArrangementLinks(sql,expected,before,revision+1,input.instructions?.withdraw);
+  index.save(data.absenceCalendar);
+  sql.exec("INSERT OR REPLACE INTO suite_documents VALUES ('roster',?,'{}')",revision+1);
+  sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)",revision+1,user.email,Date.now(),
+    input.cancel ? 'Cancel report' : input.id ? 'Edit report' : 'Report absence');
   // Only first reports marked by the saved rule enter the WhatsApp outbox.
   // Keep the fast path independent of timetable reads and external services.
   if (!input.id && expected.some(row => row.leaveSchoolEarly === true))
     changeNotices(sql,'roster',{onDuty:data.onDuty,absenceCalendar:expected},{},user.email,revision+1);
   sql.exec('INSERT INTO roster_report_receipts VALUES(?,?,?,?)',user.email,requestId,
-    JSON.stringify({payload,expected}),revision+1);
+    receipt,revision+1);
   recordInstructionVersions(sql,before,expected,revision+1,user.email);
   const audience=new Set([user.email]);
   for (const row of [...expected,...(Array.isArray(before) ? before : before ? [before] : [])]) {

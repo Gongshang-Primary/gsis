@@ -1,9 +1,11 @@
+import { knownOpening } from './roster-opening-record.js';
+import { openingEligible } from './roster-opening-source.js';
 import { installTableScroll } from './table.js';
 import { el, modal } from './ui.js';
 import { pick, plusDays } from './suite-calendar-ui.js';
 import { publishedCounts, requireThat, schedule } from './suite-roster-policy.js';
 const monday = (date) => plusDays(date, -((new Date(date).getUTCDay() + 6) % 7));
-const known = (value) => value !== '' && value != null;
+
 const isBase = (p) => p.group !== 'Daily ad hoc';
 const isEmpty = (day) =>
   !day.staff.length && !day.lessons.length && !day.absences.length && !day.assignments.length;
@@ -29,12 +31,14 @@ export function copyPreview(data, target, date, { annual = false, weekly = false
   const sameYear = date.slice(0, 4) === target.date.slice(0, 4);
   const sameWeek = sameYear && monday(date) === monday(target.date);
   const base = src.staff.filter(isBase);
-  const canAnnual = !unknown && sameYear && base.some((p) => known(p.given));
-  const canWeekly = !unknown && sameWeek && base.some((p) => known(p.quota));
+  const eligible = base.filter(openingEligible);
+  const canAnnual = !unknown && sameYear && eligible.some((p) => knownOpening(p.given,'given'));
+  const canWeekly = !unknown && sameWeek && eligible.some((p) => knownOpening(p.quota,'quota'));
   const day = structuredClone(target);
   day.staff = base.map((p) => {
     const count = credits.get(p.id) || 0;
-    const carry = weekly && canWeekly && known(p.quota);
+    const carry = weekly && canWeekly && openingEligible(p) && knownOpening(p.quota,'quota');
+    const copyAnnual = annual && canAnnual && openingEligible(p);
     const capped = p.group === 'UT' || p.employmentCapRequired || p.actualWeeklyCap != null;
     return {
       ...p,
@@ -44,8 +48,8 @@ export function copyPreview(data, target, date, { annual = false, weekly = false
         actualWeeklyOccupied: carry && Number.isFinite(p.actualWeeklyOccupied) && p.actualWeeklyOccupied >= 0
           ? p.actualWeeklyOccupied + count : null,
       } : {}),
-      given: annual && canAnnual && known(p.given) ? String(Number(p.given) + count) : '',
-      entitlement: annual && canAnnual ? (p.entitlement ?? '') : '',
+      given: copyAnnual && knownOpening(p.given,'given') ? String(Number(p.given) + count) : '',
+      entitlement: copyAnnual && knownOpening(p.entitlement,'entitlement') ? p.entitlement : '',
       annual: '',
     };
   });
@@ -131,7 +135,7 @@ export function copyDialog(data, day, save, completeHistory = true) {
               ? 'New week. Enter fresh weekly R.'
               : '',
           result.unknown
-            ? 'Check published IDs and periods on ' + result.unknown + ' dates. Carry forward is unavailable.'
+            ? 'Check published IDs, periods and R charges on ' + result.unknown + ' dates. Carry forward is unavailable.'
             : '',
         ]
           .filter(Boolean)
@@ -167,6 +171,14 @@ export function copyDialog(data, day, save, completeHistory = true) {
   }
   m.add(select, summary, options, info, preview);
   refresh();
-  m.submit('Confirm copy', () => save(get().day));
+  let command;
+  m.submit('Confirm copy', () => {
+    if (completeHistory && (weekly.checked || annual.checked)) {
+      command ??= {requestId:crypto.randomUUID(),date:day.date,through:plusDays(day.date,-1),
+        confirmed:true,copyFrom:choice.value,weekly:weekly.checked,annual:annual.checked};
+      choice.disabled=weekly.disabled=annual.disabled=true;
+    }
+    return save(get().day,command);
+  });
   m.show();
 }

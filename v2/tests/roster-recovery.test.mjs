@@ -331,12 +331,14 @@ test('Rehearse private peer replies without revealing their contents or requirin
 });
 
 test('Personal links must use aliases in their own publication and preserve private absence periods',async t=>{
-  for (const variant of ['legacy','linked','no lessons','wrong grid','unknown teacher','duplicate email','duplicate period','bad period','extra fields']) {
+  for (const variant of ['legacy','linked','no lessons','opening','bad opening','wrong grid','unknown teacher','duplicate email','duplicate period','bad period','extra fields']) {
     const f=fixture(t,2,(db,sql)=>{
       if (variant==='legacy') return db.exec('DROP TABLE roster_personal_links');
       const [{publication}]=sql.exec('SELECT publication FROM roster_public_timetables WHERE date=?',date);
       const link={alias:'T20990105_1',baseline:'T20990105_1',absent:[0,16,39]};
       if (variant==='no lessons') { delete link.alias; delete link.baseline; }
+      if (variant==='opening') link.openingR=2.5;
+      if (variant==='bad opening') link.openingR=101;
       if (variant==='wrong grid') link.baseline='T20990106_1';
       if (variant==='unknown teacher') link.alias='T20990105_9';
       if (variant==='duplicate period') link.absent=[1,1];
@@ -350,7 +352,7 @@ test('Personal links must use aliases in their own publication and preserve priv
     const manifest=await runRecovery(['inspect',f.original]);
     writeFileSync(f.witness,JSON.stringify(manifest));
     const run=runRecovery(['rehearse',f.copy,f.witness]);
-    if (['legacy','linked','no lessons'].includes(variant)) {
+    if (['legacy','linked','no lessons','opening'].includes(variant)) {
       assert.equal(manifest.tables.roster_personal_links?.count,variant==='legacy'?undefined:1);
       const result=await run;
       assert.equal(result.restore.currentRoundTrip,true);
@@ -508,4 +510,59 @@ for (const [label,mutation] of [
   assert.equal(manifest.tables.roster_arrangement_links.count,1);
   writeFileSync(f.witness,JSON.stringify(manifest));
   await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),/stopped at report identities and receipts/);
+});
+
+for (const [label,damage] of [
+  ['with its original unselected labels',''],
+  ['with missing parts','DELETE FROM roster_baseline_patterns'],
+  ['with an extra orphan','INSERT INTO roster_baseline_patterns SELECT \'other\',seq,content FROM roster_baseline_patterns'],
+  ['with an altered unselected label',"UPDATE roster_baseline_patterns SET content=replace(content,'NEVER_PRINT_THIS_RECORD','NEVER_PRINT_THIS_RECORX')"],
+  ['with changed staff links',"UPDATE roster_baseline_parts SET content=replace(content,'Linked Teacher','Another Person')"],
+]) test('Rehearse a complete source '+label,async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    const target='2099-01-12';
+    const slots=['odd','even'].flatMap(week=>[1,2,3,4,5].map(weekday=>({week,weekday,runs:[]})));
+    slots[4].runs=[[0,2,3,marker,'4B','','']];
+    slots[5].runs=[[0,1,1,'Math','4A','','']];
+    const sourcePattern={version:1,layoutMode:'odd-even',maxPeriod:16,teacherCount:1,slots,
+      timing:{startMinutes:420,periodMinutes:30,endOfDayMinutes:810}};
+    rememberBaseline(sql,admin,{date:target,week:'even',staffIds:['t0'],maxPeriod:16,sourcePattern},
+      {[target]:{staff:[{id:'t0',name:'Linked Teacher'}],
+        lessons:[{id:'asc_0_1',subject:'Math',className:'4A',periods:'1',teachers:['t0']}]}});
+    if (damage) db.exec(damage);
+  });
+  const manifest=await runRecovery(['inspect',f.original]);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  // Even a newly sealed damaged copy must not pass semantic recovery.
+  if (damage) await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),/baseline and STAPLER/);
+  else {
+    const result=await runRecovery(['rehearse',f.copy,f.witness]);
+    assert.equal(result.restore.baselines,2);
+    assert.doesNotMatch(JSON.stringify(result),/Linked Teacher|NEVER_PRINT_THIS_RECORD/);
+  }
+});
+
+test('An older backup without the optional complete source table rehearses dated baselines',async t=>{
+  const f=fixture(t,2,db=>db.exec('DROP TABLE roster_baseline_patterns'));
+  writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+  const result=await runRecovery(['rehearse',f.copy,f.witness]);
+  assert.equal(result.restore.baselines,1);
+});
+
+test('Rehearse private opening receipts and stop on a lost receipt or altered cutoff',t=>{
+  for (const damage of [null,'DELETE FROM roster_opening_history',
+      "UPDATE roster_opening_history SET detail=json_set(detail,'$.command.through','2099-01-03')"]) {
+    const f=fixture(t,2,(db,sql)=>{
+      const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+      suite.run('roster','save',admin,{revision:1,expectedActor:admin.email,data:{openingBalance:{
+        requestId:crypto.randomUUID(),confirmed:true,date,through:'2099-01-04',reason:marker,
+        edits:[{id:'t0',field:'given',before:'',after:'3',source:'manual',dated:false,reference:''}],
+      }}});
+      if (damage) db.exec(damage);
+    });
+    f.seal();
+    const result=f.run();
+    if (damage) stopped(result);
+    else assert.equal(result.status,0,result.stderr);
+  }
 });

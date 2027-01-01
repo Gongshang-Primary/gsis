@@ -81,7 +81,7 @@ test('Filtered exports, private reports, formulas and inconsistent totals are re
 
 test('A local comparison counts combined cover once and never assumes completed relief',async()=>{
   const {payload}=classic();
-  payload.activityRows.push({...payload.activityRows[0],id:'duplicate-slot'});
+  payload.activityRows.push({...payload.activityRows[1],id:'second-combined-class',className:'Additional group'});
   const source=await historyJson(JSON.stringify(payload));
   const data={days:{[date]:{staff,absences:[]}},published:{[date]:[1,2].map(period=>({
     period,coverStaffId:'T',cover:staff[0].name,charge:period===2?0:1}))}};
@@ -91,7 +91,7 @@ test('A local comparison counts combined cover once and never assumes completed 
   assert.equal(compare().classic,'2 / 1');
   assert.equal(compare().classicAbsent,1);
   assert.equal(compare().recorded,0);
-  payload.activityRows[0].status='completed';
+  payload.activityRows[1].status='completed';
   assert.equal((await historyJson(JSON.stringify(payload))).days[0].recorded,0);
   payload.activityRows.at(-1).status='completed';
   assert.equal((await historyJson(JSON.stringify(payload))).days[0].recorded,1);
@@ -118,4 +118,64 @@ test('JSON handling checks wire size and revision, complete coverage, identity, 
     await assert.rejects(read(invalid));
   payload.activityRows[0].status='unconfirmed';
   assert.equal((await read(payload)).days[0].unknown,1);
+});
+
+test('Equal counts cannot hide the wrong staff ID, period or lesson',async()=>{
+  const {payload}=classic();
+  const assignments=payload.activityRows.map((r,i)=>({cover:'Example A',coverStaffId:'T',period:i+1,charge:i?0:1}));
+  const compare=async rows=>{
+    const source=await historyJson(JSON.stringify(payload));
+    return compareHistory(source,summariseRange({days:{[date]:{staff,absences:[]}},
+      published:{[date]:rows}},date,date,{role:'admin'}))[0];
+  };
+  assert.equal((await compare(assignments)).result,'Same counts');
+  for (const changes of [{period:4},{coverStaffId:'B',cover:'Example B'}]) {
+    const result=await compare([{...assignments[0],...changes},assignments[1]]);
+    assert.equal(result.result,'Different duties');
+    assert.equal(result.discrepancies.length,2);
+  }
+  payload.activityRows[0].className='1A';
+  assert.equal((await compare([{...assignments[0],className:'2B'},assignments[1]])).result,'Different duties');
+  payload.people.find(p=>p.id==='T').name='New name';
+  assert.equal((await compare(assignments)).result,'Check identities');
+  payload.activityRows.push({...payload.activityRows[0],id:'disputed'});
+  assert.equal((await compare(assignments)).result,'Check Classic coverage');
+});
+
+test('Original workbook keeps name counts distinct from duty identity and retains weekly source rows locally',async()=>{
+  const {weeklyEvidence}=await import('../public/roster-history-evidence.js');
+  const week=readHistorySheet(await sheet('weekly'));
+  assert.equal(weeklyEvidence(week)[0].name,'Example A');
+  assert.equal(weeklyEvidence(week)[0].periods,3);
+  const source=readHistorySheet(await sheet('matrix'));
+  const data={days:{[date]:{staff:structuredClone(staff),absences:[]}},
+    published:{[date]:[1,2].map(period=>({cover:'Example B',coverStaffId:'B',period,charge:period===2?0:1}))}};
+  const compare=()=>compareHistory(source,summariseRange(data,date,date,{role:'admin'}))[0];
+  assert.equal(compare().result,'Different duties');
+  assert.match(compare().scope,/names and counts only/);
+  data.days[date].staff[1].name='Example A';
+  assert.equal(compare().result,'Check identities');
+  assert.ok(compare().discrepancies.some(r=>r.reason==='Ambiguous name'));
+  data.published[date].push({...data.published[date][0]});
+  assert.equal(compare().result,'V2 unavailable');
+});
+
+test('Original lesson receipts and reported absence periods remain local, with unknown periods and no private notes',async()=>{
+  const {classicDuties,absenceEvidence,weeklyEvidence}=await import('../public/roster-history-evidence.js');
+  const {payload}=classic();
+  payload.activityRows.push({...payload.activityRows[1],id:'additional',className:'1A',groupName:'Blue',
+    subject:'Art',source:'preserved',instructions:'Private'});
+  payload.absenceRows.push({...payload.absenceRows[0],id:'second',periods:null});
+  const source=await historyJson(JSON.stringify(payload));
+  const data={days:{[date]:{staff,absences:[{staff:'B',periods:'1',note:'Private'}]}},published:{[date]:[]}};
+  const summary=summariseRange(data,date,date,{role:'admin'});
+  const proofs=classicDuties(source),reported=absenceEvidence(source,summary);
+  assert.equal(source.days[0].combined,1);
+  assert.equal(proofs.length,3);
+  assert.equal(proofs[2].origin,'additional · preserved');
+  assert.match(proofs[2].duty,/1A · Blue · Art/);
+  assert.deepEqual(reported,[{date,teacher:'Example B (B)',reported:'1, 2 + unknown',timetable:'1'}]);
+  assert.equal(weeklyEvidence(source)[0].staff,'T');
+  assert.doesNotMatch(JSON.stringify([proofs,reported,weeklyEvidence(source)]),/Private/);
+  assert.doesNotMatch(JSON.stringify(source),/Example|Private|Blue|additional/);
 });

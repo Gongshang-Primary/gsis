@@ -421,3 +421,99 @@ test('Prompt follows configured layer and preference order without copying user 
   assert.match(text,/missing evidence/i);
   assert.doesNotMatch(text,/never include|@gsps|Teacher A/);
 });
+
+test('Effective rules identify their source, restrictions, breaks, budget and version without reading people',async()=>{
+  const {allocationPrompt}=await import('../public/roster-tools.js');
+  const day=emptyDay(date);
+  const context={source:'Saved day',date,revision:17};
+  const original=allocationPrompt(day.policy,context);
+  day.policy.employmentRestrictedPeriods={EO:[2,4]};
+  day.policy.consecutiveBreakSubjects=[{type:'wildcard',value:'FREE*'}];
+  day.policy.maxComparisons=178;
+  const changed=allocationPrompt(day.policy,context);
+  assert.notEqual(original,changed);
+  assert.match(changed,/Saved day.*2099-01-05.*revision 17/);
+  assert.match(changed,/gsis-layered.*initial\/2/);
+  assert.match(changed,/EO.*P2, P4/);
+  assert.match(changed,/FREE\*/);
+  assert.match(changed,/178 comparisons/);
+  assert.match(changed,/recorded run is the evidence/);
+  assert.doesNotMatch(changed,/FAJT.*P13/);
+});
+
+test('Only dated editors can distinguish eligible alternatives from the priority group',t=>{
+  const {sql,save,state,trail}=fixture(t);
+  const data=readRoster(sql);
+  const day=data.days[date];
+  day.staff[1].quota='5';
+  day.staff[2].quota='4';
+  day.staff[2].name='Other candidate';
+  day.lessons[0].periods='2';
+  writeRoster(sql,data);
+  const report=save(smc,auto).data.runs[0];
+  assert.match(report.selections[0].why,/1 eligible in this priority group/);
+  const reviewed=trail()[date][0];
+  assert.match(reviewed.rows[0].text,/2 eligible in this layer/);
+  assert.match(reviewed.rows[0].text,/Other candidate.*lower remaining R/);
+  assert.match(reviewed.reference,/initial\/2.*checks/);
+  assert.doesNotMatch(JSON.stringify(reviewed),/absent|unavailable|Personal note|Teacher A/i);
+  save(admin,publish);
+  assert.deepEqual(trail(staff),{});
+  for (const response of [state(staff),state().allocationLogs,report.text])
+    assert.doesNotMatch(JSON.stringify(response),/Other candidate|lower remaining R|eligible in this layer/);
+  const older=readRoster(sql);
+  delete older.runs[0].review;
+  assert.match(allocationView(sql,older,smc).allocationTrail[date][0].rows[0].text,/Alternative evidence unavailable/);
+});
+
+test('Recorded alternatives preserve ties and distinguish a stopped search from exhausted candidates',t=>{
+  const {sql,save,trail}=fixture(t);
+  save(smc,auto);
+  const first=trail()[date][0];
+  assert.match(first.rows[0].text,/Teacher C.*staff ID/);
+  assert.match(first.rows[1].text,/Teacher B.*lower remaining R/);
+  const updated=readRoster(sql);
+  updated.days[date].policy.maxComparisons=1;
+  writeRoster(sql,updated);
+  save(smc,auto);
+  const second=trail()[date][1];
+  assert.match(second.reference,/search stopped/i);
+  assert.match(second.rows[0].text,/search limit/i);
+  assert.doesNotMatch(JSON.stringify(second),/no eligible|none eligible/i);
+});
+
+test('Archive and shared log use the same server clock and reference when previous releases are hidden',async t=>{
+  const {publicationLabel}=await import('../public/roster-publication-label.js');
+  const {state,save,trail}=fixture(t);
+  save(smc,auto);
+  const hidden=save(admin,data=>publish(data,false)).data.archive[0].id;
+  save(admin,data=>{
+    publish(data);
+    data.archive.at(-1).at='2001-01-01T00:00:00.000Z';
+  });
+  const [log]=state().allocationLogs;
+  const releases=trail()[date].filter(row=>row.publication);
+  assert.equal(releases.length,2);
+  assert.ok(Number.isSafeInteger(log.publishedAt));
+  assert.equal(publicationLabel(releases[1]),publicationLabel(log));
+  assert.ok(publicationLabel(log).includes(log.id));
+  assert.match(publicationLabel(log),/SGT/);
+  assert.doesNotMatch(publicationLabel(log),/2001/);
+  assert.doesNotMatch(JSON.stringify(state()),new RegExp(hidden));
+  assert.equal(publicationLabel({id:'old',at:stamp()}),'Publication old · Time unverified');
+});
+
+test('An unfilled period records effective rule checks without leaking the private reasons for other exclusions',t=>{
+  const {sql,save,trail}=fixture(t);
+  const base=readRoster(sql);
+  const day=base.days[date];
+  day.policy.employmentRestrictedPeriods={EO:[2]};
+  day.staff[2].available='4';
+  writeRoster(sql,base);
+  const {data}=save(smc,auto);
+  assert.equal(data.days[date].assignments.length,1);
+  const [empty,filled]=trail()[date][0].rows;
+  assert.match(empty.text,/Unfilled.*3 rejected candidate checks.*3 hit employment period restrictions/);
+  assert.doesNotMatch(empty.text,/unavailable|absent|Teacher [ABC]|Personal note/i);
+  assert.doesNotMatch(filled.text,/employment period restrictions/);
+});

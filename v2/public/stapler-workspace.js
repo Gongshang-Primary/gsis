@@ -169,13 +169,14 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
   board.append(panes,pit);
   host.append(board);
   syncLayout();
+  function markSelection(b) {
+    b.setAttribute('aria-pressed',String(!!selected && b.dataset.card===selected.card.id &&
+      (selected.card.recess || b.dataset.period===String(selected.from))));
+  }
   function select(value) {
     selected=value;
     board.classList.toggle('placing',!!value);
-    for (const b of board.querySelectorAll('[data-card]')) {
-      b.setAttribute('aria-pressed',String(!!value && b.dataset.card===value.card.id &&
-        (value.card.recess || b.dataset.period===String(value.from))));
-    }
+    for (const b of board.querySelectorAll('[data-card]')) markSelection(b);
     for (const cell of board.querySelectorAll('[data-target]')) {
       cell.tabIndex=value && (cell===pit || cell.querySelector('[aria-pressed=true]') ||
         cell.matches('tbody tr:first-child td:nth-child(2)')) ? 0 : -1;
@@ -256,7 +257,7 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
     b.dataset.card=card.id;
     b.dataset.period=String(from);
     b.draggable=true;
-    b.setAttribute('aria-pressed','false');
+    markSelection(b);
     b.onclick=()=>{
       if (selected?.card===card && selected.from===from && selected.teacher===teacher) editCard(card);
       else select(value);

@@ -23,7 +23,7 @@ async function open(page) {
     const review={id:'review2',from:'teacher',demandId:'math_2:teacher',period:2,combine:true,label:'P2 · 2A · Math',
       fromName:'Teacher',toName:'Peer',outcome:'review',reason:'SMC must review both classes in Assign Relief.'};
     const request={...review,id:'review3',period:3,label:'P3 · 2A · Math',demandId:'math_3:teacher',
-      combine:false,outcome:'ready',reason:'Ready for review. No request sent.'};
+      venue:'Hall',time:'08:30 to 09:00',combine:false,outcome:'ready',reason:'Ready for review. No request sent.'};
     window.writes=[];
     const ctx={user:{role:'admin'},exchange:{[date]:{proposals:[review,request],requests:[],blocks:[]}},
       status(){},save:async data=>{window.writes.push(data);request.outcome='pending';request.reason='Cover request pending.';}};
@@ -68,7 +68,9 @@ test('a cover request requires a second decision and a combination never offers 
   const review=page.getByRole('button',{name:'Review request for P3'});
   await expect(page.getByRole('button',{name:'Review request for P2'})).toHaveCount(0);
   await expect(page.getByRole('link',{name:'Assign Relief · P2'})).toHaveAttribute('href',/proposal=review2#assignRelief$/);
+  await expect(page.getByText(/P2 · 2A · Math · Venue not recorded · Time not recorded · Combine/)).toBeVisible();
   await review.click();
+  await expect(page.locator('dialog[open]')).toContainText('P3 · 2A · Math · Hall · 08:30 to 09:00 · Cover by Peer');
   await page.getByRole('button',{name:'Cancel'}).click();
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
   await review.click();

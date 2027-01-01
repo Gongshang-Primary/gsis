@@ -1,5 +1,7 @@
 // Retain the validated source pattern outside the operational day. Reuse never
 // clones an absence, a cover choice, a suspended day or a previous R balance.
+import {sourceText} from '../public/roster-source-pattern.js';
+import {sourceEvidence,validateSavedPattern} from './roster-source-evidence.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { baselineDates } from '../public/roster-import.js';
 import { quotaInputs } from '../public/roster-quota.js';
@@ -13,6 +15,7 @@ function setup(sql) {
     actor TEXT,at INTEGER,PRIMARY KEY(id,revision))`);
   sql.exec('CREATE TABLE IF NOT EXISTS roster_baseline_reuse(date TEXT PRIMARY KEY,id TEXT,source TEXT,batch TEXT)');
   sql.exec('CREATE INDEX IF NOT EXISTS roster_baseline_reuse_batch ON roster_baseline_reuse(batch,date)');
+  sql.exec('CREATE TABLE IF NOT EXISTS roster_baseline_patterns(id TEXT, seq INTEGER, content TEXT, PRIMARY KEY(id,seq))');
   sql.exec('CREATE TABLE IF NOT EXISTS roster_baseline_parts(id TEXT, seq INTEGER, content TEXT, PRIMARY KEY(id,seq))');
 }
 function authorise(sql,user) {
@@ -49,15 +52,25 @@ export function rememberBaseline(sql,user,input,days) {
   const names=staff && new Map(staff.map(p=>[p.id,p.name]));
   if (names) check(names.size===staff.length && input.staffIds.every(id=>names.get(id)),
     'Check the teacher names in the imported timetable.');
-  const text = JSON.stringify({staffIds:input.staffIds,names:names && input.staffIds.map(id=>names.get(id)),
+  const header={staffIds:input.staffIds,names:names && input.staffIds.map(id=>names.get(id)),
     nameDate:names && firstDate!==input.date ? firstDate : undefined,
-    weekParity:input.weekParity,maxPeriod:input.maxPeriod,
-    days:source.map(({date,week})=>sourceDay(date,week,days[date]))});
+    weekParity:input.weekParity,maxPeriod:input.maxPeriod};
+  const selected=source.map(({date,week})=>sourceDay(date,week,days[date]));
+  if (input.sourcePattern) {
+    check(names,'Review the source teacher links.');
+    const text=JSON.stringify(input.sourcePattern);
+    header.sourceEvidence=sourceEvidence(id,{...header,days:selected},text,input.sourcePattern.slots.length);
+    writeParts(sql,'INSERT INTO roster_baseline_patterns VALUES(?,?,?)',id,text);
+  }
+  writeParts(sql,'INSERT INTO roster_baseline_parts VALUES(?,?,?)',id,JSON.stringify({...header,days:selected}));
+}
+
+function writeParts(sql,statement,id,text) {
   let seq=0;
   for (let from=0;from<text.length;) {
     let end=Math.min(text.length,from+131072);
     if (end<text.length && /[\uD800-\uDBFF]/.test(text[end-1])) end--;
-    sql.exec('INSERT INTO roster_baseline_parts VALUES(?,?,?)',id,seq++,text.slice(from,end));
+    sql.exec(statement,id,seq++,text.slice(from,end));
     from=end;
   }
 }
@@ -71,7 +84,19 @@ function record(sql,user,item) {
 function pattern(sql,id) {
   const parts=[...sql.exec('SELECT seq,content FROM roster_baseline_parts WHERE id=? ORDER BY seq',id)];
   check(parts.length && parts.every((p,i)=>p.seq===i),'Saved timetable is incomplete. Import again.',409);
-  return JSON.parse(parts.map(r=>r.content).join(''));
+  try { return JSON.parse(parts.map(r=>r.content).join('')); }
+  catch { throw new Problem('Saved timetable is incomplete. Check its original source.',409); }
+}
+function readSource(sql,id,base) {
+  try {
+    const rows=[...sql.exec('SELECT seq,content FROM roster_baseline_patterns WHERE id=? ORDER BY seq',id)];
+    if (rows.length && rows.every((row,i)=>row.seq===i && row.content)) {
+      const source=JSON.parse(rows.map(row=>row.content).join(''));
+      validateSavedPattern(id,base,source);
+      return source;
+    }
+  } catch { /* Do not return unverified labels or private details. */ }
+  throw new Problem('Complete source unavailable. The saved dates are separate.',409);
 }
 function legacyCount(sql,id) {
   // Old imports write up to 400 validated IDs first, within the first chunk.
@@ -94,9 +119,10 @@ function metadata(sql,id) {
     ${id?'WHERE b.id=?':''} ORDER BY b.saved DESC,b.rowid DESC`,...(id?[id]:[]))];
   return rows.map(({header,...row})=>{
     const sources=JSON.parse(row.sources);
-    const {weekParity,nameDate}=header ? JSON.parse(header+'}') : header==='' ? pattern(sql,row.id) : {};
+    const {weekParity,nameDate,sourceEvidence}=header ? JSON.parse(header+'}') : header==='' ? pattern(sql,row.id) : {};
     const first=sources[0]?.date;
     return {...row,sources,pruned:!!row.pruned,
+      ...(sourceEvidence ? {sourceSlots:sourceEvidence.slots} : {}),
       ...(first && first!==row.originalStart && first!==nameDate ? {reviewNames:true} : {}),
       ...(weekParity ? {weekParity} : {}),teachers:row.teachers ?? legacyCount(sql,row.id)};
   });
@@ -120,18 +146,33 @@ export function listBaselines(sql,user,body) {
     // These immutable keys are written once within the same transaction as
     // the new days. A check never repeats an import or a booking change.
     if (sourceId!==undefined) {
-      check(uuid(sourceId),'Check the saved source.');
+      check(body.sourcePattern===undefined && body.sourceStaff===undefined && uuid(sourceId),'Check the saved source.');
       const links=[...sql.exec('SELECT date,id,source FROM roster_baseline_reuse WHERE batch=? ORDER BY date',requestId)];
       return {verified:links.length===dates.length && links.every((link,i)=>
         link.id===sourceId && link.date===dates[i] && link.source===body.sources?.[i])};
     }
     const [saved]=sql.exec('SELECT sources FROM roster_baselines WHERE id=? AND actor=?',requestId,user.email);
     const sources=saved ? JSON.parse(saved.sources) : [];
-    return {verified:sources.length===dates.length && sources.every((row,i)=>row.date===dates[i])};
+    if (sources.length!==dates.length || sources.some((row,i)=>row.date!==dates[i])) return {verified:false};
+    try {
+      const base=pattern(sql,requestId);
+      if (!base.sourceEvidence && body.sourcePattern===undefined && body.sourceStaff===undefined)
+        return {verified:![...sql.exec('SELECT 1 FROM roster_baseline_patterns WHERE id=? LIMIT 1',requestId)].length};
+      if (!base.sourceEvidence || JSON.stringify(body.sourceStaff)!==JSON.stringify(base.staffIds))
+        return {verified:false};
+      const expected=sourceText(body.sourcePattern);
+      return {verified:JSON.stringify(readSource(sql,requestId,base))===expected};
+    } catch { return {verified:false}; }
   }
   if (action==='list') return {items:metadata(sql).filter(r=>body.showPruned===true || !r.pruned)};
-  check(['save','prune','restore','export'].includes(action),'Choose saved timetables.');
+  check(['save','prune','restore','export','source'].includes(action),'Choose saved timetables.');
   const item=reviewed(sql,id,revision);
+  if (action==='source') {
+    const base=pattern(sql,id);
+    const sourcePattern=readSource(sql,id,base);
+    const {formClasses,baselineRecess}=base.days[0];
+    return {item,names:base.names,sourcePattern,formClasses,baselineRecess};
+  }
   if (action==='export') {
     const {staffIds,days,weekParity,names,maxPeriod}=pattern(sql,id);
     // Original imports predate stored display names. Match only by stable ID.

@@ -9,6 +9,7 @@ import {
   PREFERENCES,
   ENGINE_VERSION,
 } from './suite-roster-engine.js';
+import { decisionReview } from './roster-allocation-review.js';
 import { classNames, validMembership } from './roster-membership.js';
 import { periods } from './roster-periods.js';
 import { recessSlots, validateRecess } from './roster-rules.js';
@@ -381,23 +382,47 @@ export function display(day, s = schedule(day)) {
     };
   });
 }
-// Count only the current publication. Never attribute a legacy duty by name
-// or count a double booking as two periods of workload.
+// A publication can establish the agreed R charge, never completion.
+// Retain each disputed record for review. A second claim invalidates both
+// records, even when their charges agree or the order changes.
+export function publishedEvidence(rows) {
+  const duties=[], byReceipt=new Map(), byPeriod=new Map();
+  function unique(index,key,item,reason) {
+    const prior=index.get(key);
+    if (!prior) index.set(key,item);
+    else prior.reason=item.reason=reason;
+  }
+  for (const row of Array.isArray(rows) ? rows : [null]) {
+    if (!row || typeof row!=='object' || Array.isArray(row)) {
+      duties.push({reason:'Invalid record'});
+      continue;
+    }
+    const pending=row.accountingUnconfirmed || row.actualReviewRequired || row.status==='unconfirmed';
+    const empty=!row.cover && !row.coverStaffId && !pending && row.charge===undefined &&
+      !['manual','automatic','peer','smc'].includes(row.origin);
+    const id=code(row.coverStaffId) ? row.coverStaffId : undefined;
+    const period=Number.isInteger(row.period) && row.period>=0 && row.period<=39 ? row.period : undefined;
+    // Early snapshots can lack a duty ID. They still need a valid, unique
+    // staff ID and period. An explicitly broken ID is conflicting evidence.
+    const receipt=typeof row.id==='string' && row.id.trim();
+    const reason=!id || !label(row.cover) ? 'Missing teacher' : period===undefined ? 'Invalid period' :
+      pending ? 'Review required' : row.id!==undefined && !receipt ? 'Invalid duty ID' :
+      row.charge!==undefined && ![0,1].includes(row.charge) ? 'Invalid R charge' : '';
+    const item={row,id,period,reason};
+    // An unfilled row cannot also be the receipt for an assigned duty.
+    if (receipt) unique(byReceipt,receipt,item,'Duplicate duty ID');
+    if (empty) continue;
+    if (id && period!==undefined) unique(byPeriod,id+'/'+period,item,'Duplicate teacher period');
+    duties.push(item);
+  }
+  return duties;
+}
+
 export function publishedCounts(rows, { includeCombined = false } = {}) {
-  if (!Array.isArray(rows)) return null;
-  const covered = new Map(), charges = new Map();
-  for (const row of rows) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
-    if (!row.cover && !row.coverStaffId) continue;
-    if (!row.cover || !code(row.coverStaffId) || !Number.isInteger(row.period) ||
-        row.period < 0 || row.period > 39 ||
-        (row.charge !== undefined && ![0,1].includes(row.charge))) return null;
-    if (!covered.has(row.coverStaffId)) covered.set(row.coverStaffId, new Set());
-    const used = covered.get(row.coverStaffId);
-    if (used.has(row.period)) return null;
-    used.add(row.period);
-    charges.set(row.coverStaffId, (charges.get(row.coverStaffId) ?? 0) +
-      (includeCombined ? 1 : row.charge ?? 1));
+  const charges = new Map();
+  for (const {id,row,reason} of publishedEvidence(rows)) {
+    if (reason) return null;
+    charges.set(id,(charges.get(id) ?? 0)+(includeCombined ? 1 : row.charge ?? 1));
   }
   return Object.fromEntries(charges);
 }
@@ -458,7 +483,7 @@ export function run(day, id, mode, at, countsForDate) {
   }
   requireThat(s.demands.length, 'No lessons need cover for this date.');
   const policy = validatePolicy(day.policy);
-  const result = runEngine(s, policy, { mode });
+  const result = runEngine(s, policy, { mode, review:true });
   // Preserve the exact metadata of fixed duties, including peer arrangements,
   // publication protection and zero-charge combined lessons.
   const fixed = new Set(result.retained.map((a) => a.demandId));
@@ -575,6 +600,7 @@ export function run(day, id, mode, at, countsForDate) {
         ' (' + rule.groups.join(', ') + ') | ' + why,
     };
   });
-  return { day: next, report: { id, at, date: day.date, mode, selections, text: lines.join('\n') + '\n' } };
+  const review = decisionReview(day,s.demands,result,picks);
+  return { day: next, report: { id, at, date: day.date, mode, selections, review, text: lines.join('\n') + '\n' } };
 }
 export { inspectCapacity, PREFERENCES };

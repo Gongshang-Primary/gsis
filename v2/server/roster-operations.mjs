@@ -71,29 +71,70 @@ export function rosterHealth(sql,user,revision,now=Date.now()) {
   return {revision, checked:now, next:Number.isFinite(next) ? next : null, target, timetable, ...size, receipts, slots};
 }
 
-// The slot is the scheduler's idempotency key. Keep the original row in
-// place. A monthly view gives administrators access without risking replay.
+// Preserve each idempotency key. Join the original receipt to the same
+// actor and action or to the dated release. Never select the saved payload.
+function receiptSource(sql,kind) {
+  const exists=name=>[...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",name)].length;
+  switch (kind) {
+    case 'checks':
+      return exists('roster_slots') && 'SELECT slot,target,outcome FROM roster_slots';
+    case 'reports':
+      return exists('roster_report_receipts') && `SELECT h.at AS slot,h.revision,h.action AS outcome
+        FROM suite_history h JOIN roster_report_receipts r ON r.revision=h.revision AND r.actor=h.actor
+        WHERE h.module='roster' AND h.action IN ('Report absence','Edit report','Cancel report')
+        GROUP BY h.revision HAVING count(*)=1`;
+    case 'mail':
+      return exists('roster_daily_mail') && exists('roster_daily_originals') &&
+        `SELECT m.at AS slot,m.day AS target,m.status AS outcome,m.people
+        FROM roster_daily_mail m JOIN roster_daily_originals o ON o.day=m.day AND o.publication=m.publication
+        WHERE m.status IN ('accepted','blocked')`;
+    default:
+      throw new Problem('Choose a record type.');
+  }
+}
+
 export function schedulerArchive(sql,user,body,now=Date.now()) {
   administrator(user);
-  const {month,before}=body;
+  const {month,before,kind='checks'}=body;
+  const source=receiptSource(sql,kind);
   if (month!==undefined && (typeof month!=='string' || !/^20\d\d-(0[1-9]|1[0-2])$/.test(month)))
     throw new Problem('Choose an archive month.');
-  if (before!==undefined && (!month || !Number.isSafeInteger(before))) throw new Problem('Check the previous page.');
   const cutoff=now-30*86400000;
-  const exists=[...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_slots'")].length;
+  const invalid=()=>{throw new Problem('Check the previous page.');};
   if (!month) {
-    const months=exists ? [...sql.exec(`SELECT strftime('%Y-%m',slot/1000,'unixepoch','+8 hours') AS month,
-      count(*) AS total FROM roster_slots WHERE slot<? GROUP BY month ORDER BY month DESC`,cutoff)] : [];
-    return {cutoff,months};
+    if (before!==undefined) invalid();
+    const months=source ? [...sql.exec(`SELECT strftime('%Y-%m',slot/1000,'unixepoch','+8 hours') AS month,
+      count(*) AS total FROM (${source}) WHERE slot<? GROUP BY month ORDER BY month DESC`,cutoff)] : [];
+    return {kind,cutoff,months};
   }
   const start=Date.parse(month+'-01T00:00:00+08:00');
   const end=new Date(month+'-01T00:00:00Z');
   end.setUTCMonth(end.getUTCMonth()+1);
   const limit=Math.min(end.getTime()-8*3600000,cutoff);
-  if (before!==undefined && (before<start || before>limit)) throw new Problem('Check the previous page.');
-  const rows=exists ? [...sql.exec(`SELECT slot,target,outcome FROM roster_slots WHERE slot>=? AND slot<?
-    ORDER BY slot DESC LIMIT 51`,start,before??limit)] : [];
-  const more=rows.length>50;
-  if (more) rows.pop();
-  return {month,rows,next:more?rows.at(-1).slot:null};
+  // Scheduling slots are unique. Reports and daily mail can share a
+  // timestamp, so page on their immutable revision or day as well.
+  const tie=kind==='reports'?'revision':kind==='mail'?'target':null;
+  const args=[start,limit];
+  if (before!==undefined) {
+    const at=tie?before?.slot:before;
+    if (!Number.isSafeInteger(at) || at<start || at>limit) invalid();
+    if (!tie) args[1]=at;
+    else {
+      if (before.kind!==kind || before.month!==month ||
+          (kind==='reports' ? !Number.isSafeInteger(before.revision)
+            : typeof before.target!=='string' || !/^20\d\d-\d\d-\d\d$/.test(before.target))) invalid();
+      args.push(at,before[tie]);
+    }
+  }
+  const earlier=args.length>2?`AND (slot,${tie}) < (?,?)`:'';
+  const order=tie?`slot DESC,${tie} DESC`:'slot DESC';
+  const rows=source ? [...sql.exec(`SELECT * FROM (${source}) WHERE slot>=? AND slot<? ${earlier}
+    ORDER BY ${order} LIMIT 51`,...args)] : [];
+  let next=null;
+  if (rows.length>50) {
+    rows.pop();
+    const last=rows.at(-1);
+    next=tie?{kind,month,slot:last.slot,[tie]:last[tie]}:last.slot;
+  }
+  return {kind,month,rows,next};
 }

@@ -78,10 +78,16 @@ function personalLinks(sql, publication, day, aliases, baseline, prior) {
       links.push([publication,staff,email,JSON.stringify(link)]);
     }
   } else {
-    const ids = new Set(day.staff.map(p => p.id));
+    const people = new Map(day.staff.map(p => [p.id,p]));
     for (const [email,staff] of verifiedContacts(sql)) {
-      if (!staff || !ids.has(staff)) continue;
+      const person = people.get(staff);
+      if (!staff || !person) continue;
+      // This is the saved opening for the published date. It may have
+      // been adjusted, so never present it as a calculated weekly quota.
+      const opening = person.baseline !== false && !['Daily ad hoc','Excluded'].includes(person.group) &&
+        person.quota !== '' && person.quota != null;
       links.push([publication,staff,email,JSON.stringify({
+        ...(opening && {openingR:Number(person.quota)}),
         alias:aliases.get(staff), baseline:baseline.get(staff), absent:[...(absent.get(staff) || [])],
       })]);
     }

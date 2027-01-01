@@ -382,3 +382,50 @@ test('Monthly storage keeps the scheduling receipt, pages oldest checks and uses
   assert.equal([...sql.exec('SELECT COUNT(*) AS n FROM roster_slots')][0].n,54);
   assert.equal(command(admin,'health').revision,0);
 });
+
+test('Monthly report receipts verify roster history and page equal times without sharing identities or notes',t=>{
+  const {command,sql}=fixture(t);
+  const archive=options=>command(admin,'scheduler-archive',{kind:'reports',...options});
+  assert.deepEqual(archive({}).months,[]);
+  const at=Date.parse('2023-02-01T00:00:00+08:00');
+  sql.exec('CREATE TABLE roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor,request))');
+  for (let i=1;i<=56;i++) {
+    const actor='private'+i;
+    sql.exec('INSERT INTO roster_report_receipts VALUES(?,?,?,?)',actor,'secret','instructions',i);
+    sql.exec('INSERT INTO suite_history VALUES(?,?,?,?,?)',i===54?'venues':'roster',i,i===53?'other':actor,
+      i===55?Date.now():at,i===56?'private action':i===1?'Cancel report':'Edit report');
+  }
+  assert.deepEqual(archive({}).months.map(r=>[r.month,r.total]),[['2023-02',52]]);
+  const first=archive({month:'2023-02'});
+  assert.equal(first.rows.length,50);
+  assert.doesNotMatch(JSON.stringify(first),/secret|private|instructions/);
+  const second=archive({month:'2023-02',before:first.next});
+  assert.deepEqual(second.rows.map(row=>row.revision),[2,1]);
+  assert.equal(second.rows[1].outcome,'Cancel report');
+  assert.equal(second.next,null);
+  assert.throws(()=>archive({month:'2023-02',before:{...first.next,kind:'mail'}}),/previous page/);
+  assert.throws(()=>archive({month:'2023-01',before:first.next}),/previous page/);
+  assert.throws(()=>archive({kind:'venues'}),/record type/);
+  assert.throws(()=>command(duty,'scheduler-archive',{kind:'reports'}),{status:403});
+  assert.equal([...sql.exec('SELECT count(*) AS n FROM roster_report_receipts')][0].n,56);
+});
+
+test('Monthly mail review checks the original release and excludes open or uncertain deliveries',t=>{
+  const {command,sql}=fixture(t);
+  const archive=options=>command(admin,'scheduler-archive',{kind:'mail',...options});
+  assert.deepEqual(archive({}).months,[]);
+  sql.exec('CREATE TABLE roster_daily_originals(day TEXT PRIMARY KEY, publication TEXT, visible INTEGER, content TEXT)');
+  sql.exec('CREATE TABLE roster_daily_mail(day TEXT PRIMARY KEY, id TEXT, publication TEXT,version TEXT,people INTEGER,status TEXT,at INTEGER)');
+  const at=Date.parse('2023-03-09T10:20:00+08:00');
+  const statuses=['claimed','blocked','accepted','uncertain','accepted','accepted'];
+  for (const [i,status] of statuses.entries()) {
+    const day='2023-03-0'+(i+1);
+    sql.exec('INSERT INTO roster_daily_originals VALUES(?,?,?,?)',day,'private',1,'private record');
+    sql.exec('INSERT INTO roster_daily_mail VALUES(?,?,?,?,?,?,?)',day,'secret',i===4?'other':'private','private',6,status,i===5?Date.now():at);
+  }
+  assert.deepEqual(archive({}).months.map(r=>[r.month,r.total]),[['2023-03',2]]);
+  const result=archive({month:'2023-03'});
+  assert.deepEqual(result.rows.map(r=>[r.target,r.outcome,r.people]),[['2023-03-03','accepted',6],['2023-03-02','blocked',6]]);
+  assert.doesNotMatch(JSON.stringify(result),/secret|private|uncertain|claimed/);
+  assert.equal([...sql.exec("SELECT count(*) AS n FROM roster_daily_mail WHERE status='claimed'")][0].n,1);
+});

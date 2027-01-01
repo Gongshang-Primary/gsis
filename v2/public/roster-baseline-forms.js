@@ -10,8 +10,13 @@ export function baselineEditor(host,starts,changed) {
     el('p','Set the same recess times for every imported day. Leave unknown times as Not recorded. Choose None only when a level has no recess.','hint'),timing,
     el('p','Check form classes from the full file. Enter a verified form classroom or leave it blank. Lesson venues can differ.','hint'),rooms);
   host.append(panel);
+  let limit=16;
   function periods(select,from) {
-    for (let n=from;n<=16;n++) select.add(new Option('P'+n+(starts?.[n]?' · '+starts[n]:''),n));
+    for (let n=from;n<=16;n++) {
+      const option=new Option('P'+n+(starts?.[n]?' · '+starts[n]:''),n);
+      option.disabled=n>limit;
+      select.add(option);
+    }
   }
   const rows=levels.map(level=>{
     const row=el('div',null,'toolbar'), label=el('label','Primary '+level+' recess');
@@ -60,7 +65,17 @@ export function baselineEditor(host,starts,changed) {
     const formClasses=forms.map(({form,room})=>room.value.trim()?{...form,venue:room.value.trim()}:form);
     return {...(Object.keys(baselineRecess).length?{baselineRecess}:{}),...(formClasses.length?{formClasses}:{})};
   }
-  return {review,read};
+  function setTimes(values,last=16) {
+    starts=values;
+    limit=Math.min(16,last);
+    for (const {first,last:end} of rows) for (const option of [...first.options,...end.options]) {
+      if (!/^\d+$/.test(option.value)) continue;
+      const p=Number(option.value);
+      option.text='P'+p+(starts?.[p] && p<=limit ? ' · '+starts[p] : '');
+      option.disabled=p>limit;
+    }
+  }
+  return {review,read,setTimes};
 }
 
 // Date specific patterns may contain different settings. Display identical

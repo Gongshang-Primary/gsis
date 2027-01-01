@@ -424,10 +424,15 @@ test('range includes visible data once, no claims about unavailable dates or dup
   const data = {days:{[date]:day},published:{[date]:[...rows,rows[0]]}};
   const result = summariseRange(data,date,date);
   assert.equal(result.totals.find(r => r.id==='teacherA').absent,3);
-  assert.equal(result.details[0].combined,1);
-  assert.equal(result.details[0].charged,2);
-  assert.equal(result.details[0].relief,3);
-  assert.equal(result.unknown,1);
+  assert.equal(result.details[0].combined,'');
+  assert.equal(result.details[0].charged,'');
+  assert.equal(result.details[0].relief,'');
+  assert.deepEqual(result.details[0].partial,{relief:2,combined:0,charged:2});
+  assert.equal(result.unknown,2);
+  const clean=summariseRange({...data,published:{[date]:rows}},date,date);
+  assert.equal(clean.details[0].combined,1);
+  assert.equal(clean.details[0].charged,2);
+  assert.equal(clean.details[0].relief,3);
   assert.equal(summariseRange(data,'2027-01-05','2027-02-01').details.length,0);
 });
 

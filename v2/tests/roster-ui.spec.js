@@ -37,10 +37,14 @@ async function open(page, role, suffix, selected = date) {
     };
     if (role === 'admin' && location.hash === '#systemHealth') {
       ctx.rosterHealth=async()=>({slots:[],revision:7,records:4,receipts:3,bytes:5000,checked:1});
-      ctx.schedulerArchive=async(month,before)=>{
+      ctx.schedulerArchive=async(month,before,kind)=>{
         if (window.denied) throw Error('Access changed.');
-        if (!month) return {months:[{month:'2026-10',total:2}]};
-        return {month,rows:[{target:'2026-10-01',slot:Date.parse('2026-10-01T05:45:00+08:00'),outcome:before?'no gaps':'draft'}],next:before?null:3};
+        if (!month) return {kind,months:[{month:'2026-10',total:kind==='checks'?2:1}]};
+        const slot=Date.parse('2026-10-01T05:45:00+08:00');
+        if (window.wrongMonth) return {kind,month:'2026-11',rows:[{slot,revision:101,outcome:'wrong record'}]};
+        if (kind==='reports') return {kind,month,rows:[{slot,revision:12,outcome:'Edit report'}]};
+        if (kind==='mail') return {kind,month,rows:[{slot,target:'2026-10-01',people:6,outcome:'accepted'}]};
+        return {kind,month,rows:[{target:'2026-10-01',slot,outcome:before?'no gaps':'draft'}],next:before?null:3};
       };
     }
     if (role === 'admin' && location.hash === '#dailyNotify') {
@@ -137,13 +141,20 @@ test('admin stages old balances and confirms changes for the selected date only'
   await expect(page.getByLabel('Example A · Weekly R left')).toHaveValue('4');
   await click('Save opening balances');
   await expect(page.getByRole('dialog')).toContainText('Review balances · ' + date);
+  await click('Save changes');
+  await page.getByLabel('Reason for this change').fill('Reconciled with original');
   expect(await page.evaluate(() => window.writes)).toEqual([]);
   await click('Save changes');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const results = await page.evaluate(() => window.writes);
   expect(results).toHaveLength(1);
-  expect(Object.keys(results[0].days)).toEqual([date]);
-  expect(results[0].days[date].staff[0]).toMatchObject({id:'a',quota:'4',entitlement:'9',given:'5'});
+  expect(Object.keys(results[0])).toEqual(['openingBalance']);
+  const {requestId,...saved}=results[0].openingBalance;
+  expect(requestId).toMatch(/^[a-f0-9-]{36}$/);
+  const edit={id:'a',before:'',source:'paste',dated:true,reference:''};
+  expect(saved).toEqual({date,through:'2027-01-03',confirmed:true,reason:'Reconciled with original',edits:[
+    {...edit,field:'given',after:'5'},{...edit,field:'entitlement',after:'9'},
+  ]});
   expect(errors).toEqual([]);
 });
 
@@ -428,6 +439,30 @@ test('review a local CSV on a phone, cancel, apply only a match and download a p
   await click('Download CSV');
   const file=await pending;
   expect(file.suggestedFilename()).toBe('GSiS-opening-balances-2027-01-04.csv');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Storage separates corrected reports from relay acceptance and verifies monthly results',async ({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const errors=await open(page,'admin','#systemHealth');
+  await page.getByRole('button',{name:'Storage and monthly checks'}).click();
+  const dialog=page.getByRole('dialog');
+  const kind=dialog.getByLabel('Record type');
+  const month=dialog.getByRole('button',{name:'2026-10 · 1'});
+  await kind.selectOption('reports');
+  await month.click();
+  await expect(dialog.getByRole('listitem')).toContainText('Revision 12 · Edit report');
+  await kind.selectOption('mail');
+  await month.click();
+  await expect(dialog.getByRole('listitem')).toContainText('accepted · 6 recipients');
+  await expect(dialog).not.toContainText('Revision 12');
+  await expect(dialog).toContainText('does not confirm delivery');
+  await page.evaluate(()=>{window.wrongMonth=true;});
+  await month.click();
+  await expect(dialog.getByRole('alert')).toContainText('could not be verified');
+  await expect(dialog.getByRole('listitem')).toHaveCount(0);
+  await expect(dialog).not.toContainText('wrong record');
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
   expect(errors).toEqual([]);
 });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { prepareOpening } from '../server/roster-opening-ledger.mjs';
 import { apply, view } from '../server/suite-roster.mjs';
 test('Roster config moves groups, preserves disabled priorities and applies defaults to new dates', async (t) => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
@@ -14,7 +15,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   const admin = { role: 'admin', email: 'roster@gsps.edu.sg' },
     viewer = { role: 'user', email: 'example@gsps.edu.sg' };
   await page.exposeFunction('store', (data, user) => {
-    doc = apply(data, doc, user);
+    doc = apply(data.openingBalance ? prepareOpening(doc,user,data.openingBalance).next : data, doc, user);
     return view(doc, user);
   });
   await page.route('https://roster.test/**', async (route) => {

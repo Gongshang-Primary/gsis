@@ -366,6 +366,8 @@ function history(sql, current, before = Number.MAX_SAFE_INTEGER) {
   ];
   return {
     thread: current,
+    // The same number can start a new history after an explicit removal.
+    firstId: first(sql, 'SELECT id FROM wa_messages WHERE phone=? ORDER BY id LIMIT 1', current.phone).id,
     messages: rows
       .slice(0, 50)
       .reverse()
@@ -548,6 +550,31 @@ function priorReply(sql, key, digest) {
   return { id: saved.id, status: saved.status, detail: saved.detail };
 }
 
+// A number can be reused after an administrator removes a conversation.
+// Bind an outstanding reply to a message in the original conversation.
+function checkReplyThread(sql, { phone, through }) {
+  if (!digits(phone) || !Number.isSafeInteger(through) || through < 1)
+    throw new Problem('Invalid reply conversation.');
+  if (!first(sql, 'SELECT 1 FROM wa_messages WHERE phone=? AND id=?', phone, through))
+    throw new Problem('The original conversation is no longer available.', 404);
+}
+
+// Read only. A missing record is never permission to submit a message here.
+// Do not ask the browser to send private text or template parameters again.
+function replyStatus(sql, user, body) {
+  const { phone, requestId } = body;
+  if (!uuid(requestId)) throw new Problem('Invalid request ID.');
+  checkReplyThread(sql, body);
+  const row = first(
+    sql,
+    "SELECT id FROM wa_messages WHERE requestKey=? AND phone=? AND actor=? AND direction='out'",
+    user.email + ':' + requestId,
+    phone,
+    user.email,
+  );
+  return row ? receipts(sql, phone, [row.id]).messages[0] : { status: 'missing' };
+}
+
 async function reply(school, user, body, send, lastId) {
   const { sql, env } = school;
   const { phone, requestId, name, language, fields = {}, updatedAt } = body;
@@ -560,6 +587,7 @@ async function reply(school, user, body, send, lastId) {
     await crypto.subtle.digest('SHA-256', bytes(JSON.stringify([phone, isTemplate, text, language, fields]))),
   );
   authorize(school, user, body);
+  if (body.through !== undefined) checkReplyThread(sql, body);
   const previous = priorReply(sql, key, digest);
   if (previous) return previous;
   if (!ready(env)) throw new Problem('WhatsApp sending credential is missing.', 503);
@@ -632,6 +660,7 @@ export async function inbox(school, user, body, send = fetch) {
   authorize(school, user, body);
   const { sql } = school;
   if (body.operation === 'inboxReceipts') return receipts(sql, body.phone, body.ids);
+  if (body.operation === 'inboxReplyStatus') return replyStatus(sql, user, body);
   sql.exec(
     "UPDATE wa_messages SET status='uncertain',detail=? WHERE status='sending' AND at<?",
     uncertain.detail,

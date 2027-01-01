@@ -567,6 +567,9 @@ function periodPicker(starts, draft, changed, type, reportActions) {
   status.setAttribute('aria-live', 'polite');
   const periods = Object.keys(starts).map(Number).sort((a, b) => a - b);
   const allowed = typePeriods(type, starts);
+  // The same reason can become more restrictive after the original save.
+  // Keep the old selections in the editor until the change is confirmed.
+  const blocked = draft.id ? draft.periods.filter(p=>!allowed.includes(p)) : [];
   const buttons = periods.map((p) => {
     const [start, end] = periodTime(p, starts);
     const tile = button(null, () => {
@@ -585,13 +588,14 @@ function periodPicker(starts, draft, changed, type, reportActions) {
     return tile;
   });
   function update(selection) {
-    draft.periods = selection;
+    const eligible = selection.filter(p=>allowed.includes(p));
+    draft.periods = [...eligible,...blocked].sort((a,b)=>a-b);
     buttons.forEach((tile, i) => {
-      const pressed = selection.includes(periods[i]);
+      const pressed = draft.periods.includes(periods[i]);
       tile.classList.toggle('selected', pressed);
       tile.setAttribute('aria-pressed', String(pressed));
     });
-    status.textContent = selection.length + ' of ' + allowed.length + ' selected';
+    status.textContent = eligible.length + ' of ' + allowed.length + ' selected';
     changed?.();
   }
   actions.append(
@@ -599,7 +603,14 @@ function periodPicker(starts, draft, changed, type, reportActions) {
     button('Clear periods', () => update([])),
     status,
   );
-  update((draft.periods || []).filter(p => allowed.includes(p)));
+  update(draft.periods || []);
+  if (blocked.length) {
+    const warning=el('p','This reason no longer allows '+blocked.map(p=>'P'+p).join(', ')+
+      '. These periods stay marked for review. Choose another reason or cancel to keep them. '+
+      'Saving will ask you to confirm their removal.','ops-warning');
+    warning.setAttribute('role','status');
+    node.append(warning);
+  }
   if (reportActions) {
     reportActions.replaceChildren(actions);
     node.append(el('h3', 'Periods and timings'), tiles);
@@ -846,9 +857,10 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       if (row.generalNote) effects.push('The old general note will be removed.');
     }
     if (move && row.otherReason) effects.push('The previous reason details will not move.');
-    const removed=(row.periods || []).filter(p=>move || !input.periods?.includes(p));
-    if (removed.length && row.typeId!==input.typeId && input.typeId)
-      effects.push('Periods removed from the original report · '+removed.map(p=>'P'+p).join(', ')+'.');
+    const dropped=(row.periods || []).filter(p=>!input.periods?.includes(p));
+    const removed=move ? row.periods || [] : dropped;
+    if (dropped.length)
+      effects.push('Periods removed from the original report · '+dropped.map(p=>'P'+p).join(', ')+'.');
     const discarded=(row.plan || []).filter(item=>!required || removed.includes(item.period));
     for (const item of discarded) effects.push('P'+item.period+' · Remove '+
       [item.text && 'lesson instructions',item.staffId && 'colleague proposal'].filter(Boolean).join(' and ')+'.');
@@ -882,7 +894,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (row && !currentReport(row)) return ctx.status('The report changed. Refresh before editing.');
     // Preserve legacy time ranges verbatim. A period entry must never silently become all day.
     if (row?.periods && !starts) return ctx.status('Period timings unavailable. Refresh before editing.');
-    const selection = starts && (!row || row.periods) ? { periods: row?.periods } : null;
+    const selection = starts && (!row || row.periods) ? (row ? {id:row.id,periods:row.periods} : {}) : null;
     const choice = selection || {};
     if (row?.typeId && types.some(t => t.id === row.typeId)) {
       choice.typeId = row.typeId;
@@ -916,6 +928,12 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
           if (retired && input.typeId===row.typeId) delete input.typeId;
           const keepRetired=retired && !input.typeId && input.date===row.date &&
             [row.email,row.email.split('@')[0]].includes(input.alias.toLowerCase());
+          if (row && selection) {
+            const allowed=typePeriods(types.find(type=>type.id===input.typeId),starts);
+            input.periods=selection.periods.filter(p=>allowed.includes(p));
+            if (!input.periods.length)
+              throw Error('Select at least one permitted period or cancel to keep the saved report.');
+          }
           validateAbsenceType(keepRetired ? [] : types, input, starts);
           if (row) reviewMove(row,input,required.value==='Yes');
           else if (required.value==='No') input.reliefRequired=false;

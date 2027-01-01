@@ -407,3 +407,61 @@ test('Previously saved shared IDs remain readable and unsafe venues require rele
     }
   }
 });
+
+test('Editor evidence observes the original priority pool without changing comparisons, ranking or cutoff',()=>{
+  const s=snapshot([
+    person('A',{quota:5,rotation:2}),person('B',{quota:5,rotation:5}),
+    person('C',{quota:5,rotation:2,busy:[6]}),person('D',{quota:4}),person('E',{quota:6,busy:[1]}),
+  ],[1,3,4,5,6]);
+  for (const policy of [defaultPolicy(),capacity()]) {
+    for (const limit of [5,50000]) {
+      policy.maxComparisons=limit;
+      const normal=runEngine(s,policy);
+      const reviewed=runEngine(s,policy,{review:true});
+      if (limit===50000 && policy.ranking==='gap') {
+        const choice=reviewed.comparisons.find(row=>row.selected && row.demandIds.includes('d1'));
+        assert.equal(choice.pool.eligible,4);
+        assert.equal(choice.eligible,2);
+        assert.deepEqual(choice.pool.alternatives,[
+          {staffId:'C',compared:true,reason:'dailyCapacity'},
+          {staffId:'B',compared:false,reason:'later rotation'},
+          {staffId:'D',compared:false,reason:'lower remaining R'},
+        ]);
+      }
+      for (const row of reviewed.comparisons) delete row.pool;
+      assert.deepEqual(reviewed,normal);
+    }
+  }
+});
+
+test('Reviewer evidence counts shared cover once and preserves the actual backfill instead of a superseded choice',()=>{
+  const shared=run(sharedRoom('Hall'),'shared','auto','now').report;
+  assert.equal(shared.review.rows.length,1);
+  assert.match(shared.review.rows[0].text,/Shared cover for 2 teachers.*1 eligible/);
+  const day=emptyDay(date);
+  day.policy=capacity();
+  day.staff=[
+    {id:'away',name:'Away',group:'EO',quota:6,available:'0-16'},
+    {id:'A',name:'Alpha',group:'FAJT',quota:1,available:'2,3'},
+    {id:'B',name:'Beta',group:'EO',quota:6,available:'2'},
+  ];
+  day.lessons=[{id:'one',subject:'Math',className:'1T',teachers:['away'],periods:'2-4'}];
+  day.absences=[{id:'absence',staff:'away',periods:'2-4'}];
+  const report=run(day,'backfill','auto','now').report;
+  assert.match(report.review.summary,/1 backfill/);
+  for (const row of report.review.rows.slice(0,2)) assert.match(row.text,/Backfill moved Alpha from P2 to P3.*Beta/);
+  assert.match(report.review.rows[2].text,/No valid assignment found/);
+});
+
+test('Alternative review remains bounded for many periods and long labels',()=>{
+  const day=emptyDay(date);
+  day.staff=Array.from({length:90},(_,i)=>({id:'p'+i,name:'曹'.repeat(110)+i,group:'EO',quota:6,available:'0-16'}));
+  for (let i=0;i<8;i++) {
+    day.lessons.push({id:'l'+i,subject:'Math',className:'1T',teachers:['p'+i],periods:'0-16'});
+    day.absences.push({id:'a'+i,staff:'p'+i,periods:'0-16'});
+  }
+  const {review,selections}=run(day,'large','auto','now').report;
+  assert.ok(selections.length>64);
+  assert.ok(review.rows.length<64 && review.rows.length>0);
+  assert.ok(Buffer.byteLength(JSON.stringify(review.rows))<=16386);
+});

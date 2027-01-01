@@ -762,6 +762,41 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     });
     return candidates;
   }
+  // Observe a bounded sample at the decision point, before the winner is
+  // added. Never re-rank, warm the search caches or spend allocation checks.
+  // A later layer can have a different continuity rule, so count this layer only.
+  let reviewBudget = options.review ? Math.min(4096,maxComparisons) : 0;
+  let reviewUnits = 64;
+  function poolAtSelection(unit, layer, members, cohort, ranked) {
+    if (!reviewBudget || !reviewUnits) return;
+    reviewUnits--;
+    const [winner] = ranked;
+    const alternatives = ranked.slice(1,4).map(candidate => ({
+      staffId:candidate.p.staffId, compared:true,
+      reason:decidingRule(layer,winner,candidate),
+    }));
+    let eligible = ranked.length;
+    const considered = new Set(cohort);
+    const anchored = unit.anchors[0]?.staffId;
+    for (const p of members) {
+      if (considered.has(p) || (anchored && anchored !== p.staffId)) continue;
+      if (!reviewBudget) return { alternatives };
+      reviewBudget--;
+      const check = eligibility(p,unit.demands,assigned,s,policy,layer,capacityCache.get(p.staffId)?.state);
+      if (check.reasons.length) continue;
+      eligible++;
+      if (alternatives.length === 3) continue;
+      const adHoc = person => person.dailyAdhoc && !person.hasBaseline;
+      const reason = !gapFirst ? 'later spiral round' :
+        priority(p,check.state) === winner.gap ? 'later rotation' :
+        adHoc(winner.p) ? (adHoc(p) ? 'more duties' : 'daily ad hoc priority') : 'lower remaining R';
+      alternatives.push({staffId:p.staffId, compared:false, reason});
+    }
+    return { eligible, alternatives };
+  }
+  function decidingRule(layer,a,b) {
+    return layer.preferences.find(key => a.values[key].some((value,i) => value !== b.values[key][i])) || 'staff ID';
+  }
   for (const layer of policy.layers) {
     layerRows.push({
       layer: layer.id,
@@ -802,9 +837,9 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
         if (exhausted) break;
         if (list.length) {
           const [candidate, runnerUp] = list;
-          const tieBreak = runnerUp && (layer.preferences.find((key) =>
-            candidate.values[key].some((value, i) => value !== runnerUp.values[key][i])) || 'staff ID');
-          choice = { unit, candidate, eligible: list.length, tieBreak };
+          const tieBreak = runnerUp && decidingRule(layer,candidate,runnerUp);
+          const pool = poolAtSelection(unit,layer,members,cohort,list);
+          choice = { unit, candidate, eligible: list.length, tieBreak, pool };
           break;
         }
       }
@@ -826,6 +861,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       audit.push({
         selected: c.p.staffId,
         eligible: choice.eligible,
+        ...(choice.pool && { pool:choice.pool }),
         tieBreak: choice.tieBreak,
         gap: c.p.dailyAdhoc && !c.p.hasBaseline ? null : c.gap,
         turn: previousTurn,

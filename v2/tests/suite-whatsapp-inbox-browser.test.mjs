@@ -64,7 +64,7 @@ async function setup(t, role = 'admin', inbox = true, windowMs = 300000, receipt
           if(op==='inboxTemplates')return state;
           if(op==='preview')return {messages:[{templateKey:'notice',recipient:'***9999',preview:'Preview text',status:'pending'}]};
           if(op==='categories')state.categories[0].enabled=p.enabled.includes('notice');
-          if(op==='inboxReply'||op==='test')return {status:'accepted'};
+          if(op==='inboxReply'||op==='test')return {status:'accepted',id:33};
           if(op==='inboxMedia')return new Blob(['test'],{type:'image/png'});
           return state;
         }

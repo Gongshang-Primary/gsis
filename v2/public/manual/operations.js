@@ -245,6 +245,7 @@ const roster = {
         'At gsps.edupage.org open Timetable online. Select the intended timetable. Choose Export, XLS, then Summary timetable of teachers.',
         'Select Change. Set the rows to Subject, Class, Classroom, Group and Time in that order. Set Background Color to the dash option. Confirm and download the original .xls file.',
         'Choose Baseline upload. Under Timetable validity, set Valid from and Valid till. Both dates count. The latest end date is Friday of the twelfth week, counting the start week as week one.',
+        'To keep both original weeks, choose Complete source for administrators. Check Preview complete source, including periods and any unfamiliar labels. The default keeps selected dates only. View complete source appears only for a file saved with this option. The full source does not create lessons on skipped dates.',
         'Open Form classes and recess. Check each class from both weeks. Add only a verified classroom. For each level choose its recess periods, None for no recess, or Not recorded if you cannot verify the timing.',
         'Under Weekdays to import, read each row from Monday to Sunday. Saturday and Sunday show Unavailable because the Teachers Summary covers weekdays. Leave dates marked In use unticked.',
         'Check each School holiday and Public holiday. Roster leaves the whole date off when the published staff Calendar marks a holiday, even if the event has a start time. Tick Active for each holiday you need, including a test date. If Calendar is unavailable, check the dates yourself. You can still import.',
@@ -288,7 +289,7 @@ const roster = {
         'Choose Apply R. Review who will change. Retain existing values unless replacement is intended. Select Confirm apply R only after checking the preview.',
         'In Opening balances, choose Paste balances to enter rows or open a local CSV. When configured, Open CSV from Drive reads one chosen export. Check the previous day and accounting year. Compare each match and review every exclusion. Applying matches changes the draft only.',
         'Export opening CSV uses whole annual values from this draft. Keep the file private. Use Excel for blanks, fractions or weekly R. A CSV export cannot verify a historical archive.',
-        'Use Opening balances for earlier annual or weekly figures. Only an Admin can edit them. Check the effective date before Save opening balances. Compare the result with Workload.'
+        'Use Opening balances for earlier annual or weekly figures. Only an Admin can edit them. Check the effective date, source and reason before saving. Compare the result with Workload. Use Opening history to check the original values and any later corrections.'
       ], ['A teacher with a baseline timetable and no remaining R is ineligible for automatic relief. Check employment caps and earlier duties again after a deployment change.']),
     chapter('ad-hoc', 'Add an ad hoc teacher and share duties', duty, 'Roster › Manage ad hoc relief',
       'An ad hoc teacher is engaged for one date. A private link is available for eligible published duties today.', [
@@ -313,7 +314,7 @@ const roster = {
         'Open Scheduled drafts to check planned times in Singapore. Check the saved run separately. Use Started periods to protect periods already under way. Choose Fill gaps or Auto relief, then review every unfilled period and any clashes in Class view.',
         'Check proposals for each affected lesson. Open the linked period, check the colleague and decide whether to combine the classes. A proposal leaves the decision with the duty officer.',
         'If a save is interrupted, compare your choice with the online duty. Retry only the reviewed assignment. If the timetable changed, refresh and check the date again.',
-        'Open Allocation log for the evidence behind a run. Recheck changes on Daily Notify before publishing.'
+        'Open Allocation log to see what the run considered. Some runs show a sample of alternatives. A missing entry does not prove the teacher was ineligible. Recheck changes on Daily Notify before publishing.'
       ], ['Auto relief preserves manual, peer and SMC decisions. A combined lesson adds no extra R charge.', 'Reasons marked visible to staff can appear in the allocation log. Do not include private absence details.']),
     chapter('notify', 'Publish relief and check delivery', duty, 'Roster › Daily Notify',
       'Publishing makes the selected timetable, relief assignments and allocation log visible to staff. Enabled alerts may also be queued.', [
@@ -329,6 +330,7 @@ const roster = {
       ], ['Hide roster hides the release inside Roster. Show roster restores the last publication. Unpublished edits remain private. Earlier downloads and shared Drive files can still be read.', 'If a delivery result is uncertain, verify it with the provider before retrying.']),
     chapter('duties', 'Read and acknowledge your duties', staff, 'Roster › My Relief Duties',
       'Read the latest release for the selected date, especially when opening an earlier message.', [
+        'Check the published hours. Older duties may show reference times. If you see a carried acknowledgement and the hours have changed, confirm the new times with the duty officer.',
         'Select the date and check each period, class, room and instruction. Contact the SMC officer on duty if a duty conflicts with your timetable.',
         'Check Today, Upcoming and Past duties. Assigned by shows a recorded source where available. If the account link has changed, ask the duty team to check it before relying on an earlier duty or request. Your timetable requires a verified account link for today’s release. A missing link does not mean a free day.',
         'Review requests from colleagues and requests you sent. If you decline, give a reason for the requester. Leave personal details out.',
@@ -366,6 +368,8 @@ const roster = {
         'Choose Edit multiple cards to change matching periods together. Undo and Redo work until the revision is saved. The Excel day sheet excludes unplaced cards.',
         'In Files, choose Export day to Excel for this date alone. Suspended marks a teacher or class even if a replacement lesson occupies that period. The workbook omits suspension reasons. Review the edited periods and any cells marked Moved or removed.',
         'Administrators can use Export plan week to Excel on a day copied from an imported timetable with school hours. Only the selected day uses the current plan. Other days show their baseline source dates for the same week pattern. Day unavailable means a weekday is missing. Check the heading for Unsaved draft before sharing.',
+        'Use All rows to move a card beyond the first 15 rows. On a phone, use the range selector beside each search field. A search in the teacher grid leaves the class grid unchanged.',
+        'If another planner saved while your edits were interrupted, select Merge changes when available. Compare the original, your change and the current version. Choose each disputed field. Create merged draft keeps the result in this tab. Preview it and save separately.',
         'Open Files and download recovery JSON before making large changes. Store it securely. To recover, start editing, select Import JSON, review the date, names, timings and warnings, then replace the draft. In Review native setup compare any new teachers, classes and period times. Restore compatible setup and lessons adds unlinked teachers and uses the file times only in this draft. A manager must resolve teacher links and school times before Apply. Check each parked recess in the Card Pit. Place it on the grid or reset it before relying on its original time. Review existing relief separately. Keeping the original lesson or converting cover to a timetable card does not file an absence or assign relief. Preview and save separately.',
         'Before replacing a draft, review current cards that change or disappear, including teachers missing from the file. For a shared class check each linked class and its group. A manager must review new class names. For a Classic file with an embedded workbook, the browser checks the selected sheet and weekday locally. Check the school week if prompted.',
         'Review teachers with no cards separately from teachers missing from the workbook. To retain other teachers, choose Keep teachers outside the workbook. This parks any current lessons replaced for workbook teachers. Replace all removes other lessons from the draft. Review the list before continuing.',
@@ -430,6 +434,7 @@ const roster = {
       'Replies go from the school number. Check the full recipient before sending any message.', [
         'Open WhatsApp Inbox. Find the conversation, check the number against Contacts and read the latest inbound message. Use Refresh conversation if needed.',
         'For an open reply window, enter the text and select Review reply. Check the number and message, then choose Send reply. After the reply window closes, use an approved template.',
+        'If you lose a reply confirmation, leave this tab open. Choose Check original reply. Check the conversation before considering Retry same reply. Text and template drafts are separate and clear when you close or reload the page.',
         'Sending means the request is in progress. After one minute without a result, check the conversation before retrying. Roster does not automatically resend. Accepted means Meta took the request. Sent means WhatsApp sent the message. Only Delivered confirms arrival on a device. Read means WhatsApp reported a read receipt.',
         'Rejected means the request was refused. Failed means delivery failed. Uncertain means the outcome is unknown. Check before retrying to avoid sending twice.',
         'Keep the conversation visible to see delivery updates. The Inbox checks pending replies up to eight times. Automatic checks leave your draft in place and never resend a reply.',
@@ -455,7 +460,7 @@ const roster = {
     chapter('roster-health', 'Recover from a missed draft or failed save', admin, 'Roster › System Health',
       'Use the recorded outcome and Singapore time to decide what needs a fresh check.', [
         'Choose Check again. Check the roster date, latest draft outcome and next check. A report receipt and a draft run are separate records.',
-        'Choose Storage and monthly checks. Open a month and use More records to inspect checks older than 30 days. Times are in Singapore time. This view keeps the original receipts in place. It does not delete data or rerun anything.',
+        'Choose Storage and monthly checks. Select scheduled checks, absence report receipts or daily mail receipts. Open a month and use More records to inspect results older than 30 days. Relay acceptance alone does not confirm delivery. Times are in Singapore time. This view keeps the original receipts in place. It does not delete data or rerun anything.',
         'From 4 pm Singapore time the scheduler checks the next calendar day. For example, a Friday evening check can show no active timetable for Saturday even when Monday is saved. Check the next saved date. If a lesson is missing, open Baseline Timetable and inspect Roster days. An earlier check keeps its original result after a later upload.',
         'For a failed draft, check the timetable and staff availability. Open Assign Relief and use Fill gaps to retain existing choices.',
         'For a missing absence response, look for the report before adding another. Use Retry same report on the original form when available.',
