@@ -50,6 +50,7 @@ async function open(page,model,user,day=date,fromHome=false) {
     if (pathname === '/api/stapler' || pathname === '/api/save') {
       const body = route.request().postDataJSON();
       try {
+        if (body.action==='acquire' && model.delayAcquire) await new Promise(resolve=>setTimeout(resolve,350));
         const json = model.request(user,pathname.slice(5),body);
         if (body.action === 'save' && model.dropNextSave) {
           model.dropNextSave = false;
@@ -452,10 +453,13 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
 
 test('Both panes support click, keyboard, drag, Pit, aligned scroll and recess without applying a draft',async ({page})=>{
   const model=school();
+  model.delayAcquire=true;
   try {
     const editor=await open(page,model,admin,date,true);
     await editor.click('Add new suspension date');
     await editor.click('Copy these lessons once');
+    // Both grids also exist in the read only preview while the lease is in flight.
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeEnabled();
     const teachers=page.getByRole('table',{name:'Teachers timetable'});
     const classes=page.getByRole('table',{name:'Classes timetable'});
     const cell=(table,name)=>table.getByRole('cell',{name,exact:true});
