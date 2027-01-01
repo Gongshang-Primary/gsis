@@ -820,7 +820,7 @@ test('Rehearsal checks date receipts against the matching move and recovered ver
       run('movePlan',0,{destination});
       run('restorePlan',1);
       run('resetPlan',2);
-      run('recoverPlan',3,{targetVersion:2});
+      run('recoverPlan',3,{targetVersion:2,reviewedArchive:true});
       if (damage==='move') sql.exec("UPDATE stapler_chunks SET content=json_set(content,'$.dateReceipt.destination',?) WHERE day=? AND version=1",other,date);
       if (damage==='recover') sql.exec("UPDATE stapler_chunks SET content=json_set(content,'$.dateReceipt.targetVersion',1) WHERE day=? AND version=4",date);
     });

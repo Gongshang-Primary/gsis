@@ -571,7 +571,9 @@ export function staplerDates(ui,ctx,date,openPlan) {
   }
   async function manage(row,action) {
     const [title,detail]=descriptions[action];
-    const d=modal(title,action==='recoverPlan');
+    const recovering=action==='recoverPlan';
+    const d=modal(title,recovering);
+    let reviewed;
     const request={action,date:row.date,version:row.version,previousName:row.name,targetVersion:row.targetVersion};
     d.add(el('p',[row.name,row.date,'Revision '+row.version].filter(Boolean).join(' · ')),
       el('p',detail+' The baseline and absences stay unchanged. Review and confirm before applying.'));
@@ -582,14 +584,23 @@ export function staplerDates(ui,ctx,date,openPlan) {
     d.show();
     const current=()=>live() && d.actions.closest('dialog')?.open;
     try {
-      const recovering=action==='recoverPlan';
       const snapshot=await ctx.stapler({...request,action:recovering?'reviewReset':'prepareDateChange',operation:action});
       if (!current()) return;
       checking.remove();
       if (recovering) {
+        if (snapshot.date!==row.date || snapshot.version!==row.version ||
+            snapshot.targetVersion!==row.targetVersion || !snapshot.previewSetup?.canRestore)
+          throw Error('Refresh dates and preview this revision again.');
         const preview=el('div');
         d.add(preview);
         reviewRevision(preview,snapshot.current,snapshot.lessons,snapshot.previewSetup,'Archived revision '+row.targetVersion);
+        const acknowledge=el('label',null,'archive-confirm');
+        reviewed=el('input');
+        reviewed.type='checkbox';
+        reviewed.required=true;
+        acknowledge.append(reviewed,'I reviewed revision '+row.targetVersion+' for '+row.date+
+          '. Back up revision '+row.version+' and restore this archive as an unconfirmed draft.');
+        d.add(acknowledge);
       } else if (snapshot.date!==row.date || snapshot.version!==row.version || snapshot.operation!==action)
         throw Error('Refresh dates to verify this revision.');
     } catch (error) {
@@ -599,14 +610,20 @@ export function staplerDates(ui,ctx,date,openPlan) {
     const kind={movePlan:'Moved',deletePlan:'Deleted',restorePlan:'Restored',resetPlan:'Reset',recoverPlan:'Recovered'}[action];
     d.submit(title,async()=>{
       if (!current()) throw Error('Reopen the suspension dates.');
-      const command={...request,requestId:crypto.randomUUID(),...(destination?{destination:destination.value}:{})};
+      if (recovering && !reviewed.checked) throw Error('Review the archive before restoring.');
+      const command={...request,requestId:crypto.randomUUID(),...(recovering ? {reviewedArchive:true} : {}),
+        ...(destination?{destination:destination.value}:{})};
       const matches=r=>r?.date===row.date && r.version===row.version+1 && r.kind===kind && r.requestId===command.requestId;
       const label=[kind,row.date,command.destination && 'to '+command.destination,'revision '+(row.version+1)].filter(Boolean).join(' · ');
+      if (reviewed) reviewed.disabled=true;
       outcome.replaceChildren();
       let verified=false;
       try { verified=matches(await ctx.stapler(command)); }
       catch(error) {
-        if (error.status>=400 && error.status<500 && error.status!==408) throw error;
+        if (error.status>=400 && error.status<500 && error.status!==408) {
+          if (reviewed) reviewed.disabled=false;
+          throw error;
+        }
       }
       if (!live()) return;
       if (!verified) {
@@ -619,9 +636,15 @@ export function staplerDates(ui,ctx,date,openPlan) {
       } else outcome.textContent=label;
       if (live()) await load();
     });
+    if (reviewed) {
+      const submit=d.actions.lastElementChild;
+      submit.disabled=true;
+      reviewed.onchange=()=>{submit.disabled=!reviewed.checked;};
+    }
   }
   function archive(title,rows,action,today) {
     const box=el('details');
+    if (action==='restorePlan') box.className='deleted-plans';
     box.append(el('summary',title+' ('+rows.length+')'));
     for (const row of rows) {
       const line=el('div',null,'toolbar');
@@ -660,10 +683,24 @@ export function staplerDates(ui,ctx,date,openPlan) {
         released.hidden=false;
       }
       const byDate=new Map(dates.map(row=>[row.date,row]));
+      const retained=new Set(deleted.map(row=>row.date));
       input.oninput=()=>{
         const day=input.value, current=byDate.get(day);
         const manage=ctx.user.role==='admin' || managedDates.includes(day);
         const upcoming=day>=today;
+        if (retained.has(day)) {
+          add.hidden=blank.hidden=seek.hidden=true;
+          guidance.replaceChildren(el('span','This date is in Deleted plans. '+
+            (upcoming ? 'Review the saved plan before restoring it.' : 'Past dates are view only.')),
+            button('Show deleted plans',()=>{
+              const archive=list.querySelector('.deleted-plans');
+              if (archive) {
+                archive.open=true;
+                archive.querySelector('summary').focus();
+              }
+            }));
+          return;
+        }
         add.hidden=blank.hidden=!manage || !upcoming || !!current?.initialised;
         seek.hidden=!upcoming || manage || !!current;
         guidance.textContent=!day ? 'Choose a date.' : current?.initialised && manage ?

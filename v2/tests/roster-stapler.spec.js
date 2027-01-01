@@ -474,6 +474,23 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
     await expect(revision).toContainText('Current plan · 0 cards');
     await revision.getByText('Inspect saved grids and cards').click();
     await expect(revision.getByRole('table',{name:'Saved Teachers'})).toContainText('Math');
+    await expect(revision.getByRole('table',{name:'Saved Classes'})).toContainText('4A');
+    const recoveries=[];
+    page.on('request',request=>{
+      if(request.url().endsWith('/api/stapler') && request.postDataJSON().action==='recoverPlan')
+        recoveries.push(request.postDataJSON());
+    });
+    const restore=revision.getByRole('button',{name:'Restore revision'});
+    await expect(restore).toBeDisabled();
+    const review=revision.getByLabel(/I reviewed revision 1/);
+    await review.check();
+    await expect(restore).toBeEnabled();
+    const search=revision.getByLabel('Find in saved revision');
+    await search.fill('Alex');
+    await search.press('Enter');
+    await expect(search).toBeFocused();
+    await expect(revision).toBeVisible();
+    expect(model.request(admin,'stapler',{date,action:'read'}).lessons).toEqual([]);
     await revision.getByLabel('Saved view').selectOption('Classes');
     const grid=revision.getByRole('table',{name:'Saved Classes'});
     await expect(grid).toContainText('4A');
@@ -484,10 +501,15 @@ test('Home leads to a recoverable date and an undoable Card Pit',async ({page})=
     await revision.getByLabel('Saved view').selectOption('Card Pit');
     await expect(revision).toContainText('No matching rows');
     await expect(revision.getByRole('button',{name:'Restore revision'})).toBeEnabled();
+    expect(recoveries).toHaveLength(0);
     await editor.accept('Restore revision');
+    expect(recoveries).toMatchObject([{reviewedArchive:true,targetVersion:1,version:2}]);
     await editor.click('Delete plan');
     await editor.accept('Delete plan');
-    await page.getByText('Deleted plans (1)',{exact:true}).click();
+    await expect(page.getByRole('button',{name:'Add new suspension date'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Create blank standalone plan'})).toHaveCount(0);
+    await editor.click('Show deleted plans');
+    await expect(page.getByText('Deleted plans (1)',{exact:true})).toBeFocused();
     await editor.click('Restore plan');
     await editor.accept('Restore plan');
     await editor.click('Open plan');

@@ -1,6 +1,7 @@
 import {button,el} from './ui.js';
 import {pick} from './suite-calendar-ui.js';
 import {periods} from './roster-periods.js';
+import {planTime} from './stapler-times.js';
 import {plannerClassMap,resolvedClassNames} from './roster-membership.js';
 import {describeCards} from './stapler-comparison.js';
 
@@ -60,61 +61,78 @@ export function revisionRows(cards,setup,axis) {
 // archived revisions. Do not guess the bell times on an older plan.
 export function revisionBrowser(host,cards,setup,table) {
   const details=el('details',null,'stapler-revision');
+  const axes=['Teachers','Classes','Card Pit','Suspension mats'];
+  const counts=[setup.staff.length,plannerClassMap(cards,[...(setup.customClasses || []),
+    ...(setup.emptyClasses || [])]).size,cards.filter(c=>c.pit).length,cards.filter(c=>c.mat).length];
+  const totals=axes.map((name,i)=>name+' · '+counts[i]).join('   /   ');
   details.append(el('summary','Inspect saved grids and cards'));
-  host.append(details);
+  host.append(el('p',totals),details);
   details.ontoggle=()=>{
     if (!details.open) return;
     details.ontoggle=null;
     const tools=el('div',null,'ops-toolbar'), results=el('div');
-    const axes=['Teachers','Classes','Card Pit','Suspension mats'];
-    const axis=pick('Saved view',axes,axes[0],()=>{ search.value=''; load(); });
+    const axis=pick('Saved view',['All',...axes],'All',()=>{search.value='';filter();});
     const search=el('input');
     search.type='search';
     search.placeholder='Find a name or lesson';
     search.setAttribute('aria-label','Find in saved revision');
-    const count=el('span');
-    count.setAttribute('role','status');
-    const back=button('Previous rows',()=>{offset-=size;draw();});
-    const next=button('Next rows',()=>{offset+=size;draw();});
-    tools.append(axis,search,back,count,next);
+    // A search in a preview must never submit an enclosing restore form.
+    search.onkeydown=e=>{if (e.key==='Enter') e.preventDefault();};
+    tools.append(axis,search);
     details.append(tools,results);
     const size=10;
-    let rows,offset,last;
-    function load() {
-      rows=revisionRows(cards,setup,axis.value);
-      last=(setup.starts?.length || 17)-1;
+    let last=(setup.starts?.length || 17)-1;
+    const views=axes.map(name=>{
+      const rows=revisionRows(cards,setup,name);
       for (const row of rows) {
         row.search=[row.label,...(row.cells?.values() || [])].flat().join(' ').normalize('NFKC').toLowerCase();
         if (row.cells) for (const p of row.cells.keys()) last=Math.max(p,last);
       }
-      filter();
-    }
-    function filter() {
-      offset=0;
-      draw();
-    }
-    function draw() {
-      const term=search.value.normalize('NFKC').trim().toLowerCase();
-      const matching=rows.filter(r=>r.search.includes(term));
-      back.disabled=!offset;
-      next.disabled=offset+size>=matching.length;
-      count.textContent=matching.length ? (offset+1)+' to '+Math.min(offset+size,matching.length)+' of '+matching.length : 'No matching rows';
-      results.replaceChildren();
-      if (!matching.length) return;
-      const headers=[axis.value];
-      if (matching[0].cells) for (let p=0;p<=last;p++) headers.push('P'+p+(setup.starts?.[p]?' · '+setup.starts[p]:''));
-      const body=table(results,headers,'Saved '+axis.value);
-      for (const {label,cells} of matching.slice(offset,offset+size)) {
-        const row=body.insertRow(),title=el('th',label);
-        title.scope='row';
-        row.append(title);
-        if (cells) for (let p=0;p<=last;p++) {
-          const cell=row.insertCell();
-          for (const item of cells.get(p) || []) cell.append(el('div',item));
+      const section=el('section',null,'saved-axis');
+      const heading=el('div',null,'ops-toolbar'), grid=el('div'), count=el('span');
+      count.setAttribute('role','status');
+      let offset=0,matching;
+      const back=button('Previous rows',()=>{offset-=size;draw();});
+      const next=button('Next rows',()=>{offset+=size;draw();});
+      heading.append(el('h4',name),count,back,next);
+      section.append(heading,grid);
+      results.append(section);
+      function draw() {
+        back.hidden=next.hidden=matching.length<=size;
+        back.disabled=!offset;
+        next.disabled=offset+size>=matching.length;
+        count.textContent=matching.length ? (offset+1)+' to '+Math.min(offset+size,matching.length)+' of '+matching.length : 'No matching rows';
+        grid.replaceChildren();
+        if (!matching.length) return;
+        const headers=[name];
+        if (matching[0].cells) for (let p=0;p<=last;p++) {
+          const time=setup.starts?.[p] ? planTime(p,setup.starts,setup.ends).join(' to ') : '';
+          headers.push('P'+p+(time?' · '+time:''));
+        }
+        const body=table(grid,headers,'Saved '+name);
+        for (const {label,cells} of matching.slice(offset,offset+size)) {
+          const row=body.insertRow(),title=el('th',label);
+          title.scope='row';
+          row.append(title);
+          if (cells) for (let p=0;p<=last;p++) {
+            const cell=row.insertCell();
+            for (const item of cells.get(p) || []) cell.append(el('div',item));
+          }
         }
       }
+      return term=>{
+        section.hidden=axis.value!=='All' && axis.value!==name;
+        if (section.hidden) return;
+        offset=0;
+        matching=rows.filter(r=>r.search.includes(term));
+        draw();
+      };
+    });
+    function filter() {
+      const term=search.value.normalize('NFKC').trim().toLowerCase();
+      views.forEach(show=>show(term));
     }
     search.oninput=filter;
-    load();
+    filter();
   };
 }

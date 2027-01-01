@@ -20,6 +20,7 @@ function ordinary(t,date=monday) {
   day.lessons=[
     {id:'original',className:'4A',subject:'Original',venue:'Hall',teachers:[teacher],periods:'1-2'},
     {id:'second',className:'Blue',groupOnly:true,subject:'Language',venue:'Lab',teachers:[teacher],periods:'3'},
+    {id:'class',className:'TG Blue',subject:'Language',venue:'Lab',teachers:[teacher],periods:'4'},
     {id:'other',className:'4C',subject:'Another original',teachers:[other],periods:'5'},
   ];
   rememberBaseline(sql,admin,{date,week:'odd',staffIds:day.staff.map(p=>p.id)}, {[date]:day});
@@ -28,6 +29,7 @@ function ordinary(t,date=monday) {
   day.lessons[0].subject='Amended';
   day.lessons[0].venue='Studio';
   day.lessons[1].suspended=true;
+  Object.assign(day.lessons[2],{className:'Blue',groupOnly:true});
   day.lessons.pop();
   day.absences=[{id:'away',staff:teacher,periods:'2',note:'Private note'}];
   let data={days:{[monday]:day},archive:[],published:{},visibility:{},runs:[]};
@@ -59,8 +61,12 @@ for (const date of [monday,'2026-12-21']) test('Ordinary comparison freezes only
   assert.deepEqual(modified.cells[1],['Amended','4A','Studio','']);
   assert.equal(baseline.cells[2][0],'Original');
   assert.equal(modified.cells[2][0],'Absent');
-  assert.deepEqual(baseline.cells[3],['Language','TG Blue','Lab','']);
+  assert.deepEqual(baseline.cells[3],['Language','','Lab','Blue']);
   assert.equal(modified.cells[3][0],'');
+  // Identical compact labels still represent a real change of membership.
+  assert.deepEqual(baseline.cells[4],['Language','TG Blue','Lab','']);
+  assert.deepEqual(modified.cells[4],['Language','','Lab','Blue']);
+  assert.notDeepEqual(modified.cells[4],baseline.cells[4]);
   assert.doesNotMatch(JSON.stringify(result),/Another original|Private|@/);
   assert.doesNotMatch(JSON.stringify([publishedTimetable(sql,monday),read(monday,user,{daily:false})]),
     /Original|Another original|Hall|Private|@/);

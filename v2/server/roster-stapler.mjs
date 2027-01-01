@@ -315,11 +315,15 @@ function lifecycle(sql,user,body,now,data) {
   const target=recovering ? body.targetVersion : version;
   if (recovering) check(state.history.some(row=>row.source===target && ['Reset','Recovered'].includes(row.kind)),
     'Choose an archived revision.',409);
+  // Older browsers could implicitly submit a restore from the search box.
+  // Require the explicit decision for this exact archive and current draft.
+  if (action==='recoverPlan' && !preparing)
+    check(body.reviewedArchive===true,'Preview this revision and confirm the restore before continuing.',409);
   if (preparing) return {date,version,operation:action};
   const plan=read(sql,date,target);
   if (action==='reviewReset') {
     const prior=read(sql,date,version);
-    return {staff:plan.staff,lessons:plan.lessons,current:{staff:prior.staff,lessons:prior.lessons,
+    return {date,version,targetVersion:target,staff:plan.staff,lessons:plan.lessons,current:{staff:prior.staff,lessons:prior.lessons,
       ...(prior.customClasses ? {customClasses:prior.customClasses} : {}),
       ...(prior.emptyClasses ? {emptyClasses:prior.emptyClasses} : {})},
       previewSetup:previewSetup(prior,plan,true)};

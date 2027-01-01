@@ -1,10 +1,18 @@
 import { periods } from './roster-periods.js';
 import { schoolInterval } from './roster-period-time.js';
-import { lessonLabel } from './roster-arrangements.js';
+import { membership } from './roster-membership.js';
 
 const blank = () => ['', '', '', ''];
-const details = row => [row.subject || '', lessonLabel(row) || '', row.venue || '', row.groupName || ''];
 const combine = (left, right) => left.map((text,i)=>[text,right[i]].filter(Boolean).join(' + '));
+
+// Classic compares four fields. A class called "TG Blue" and the teaching
+// group "Blue" have the same compact label but occupy different fields.
+function details(row) {
+  const [classes,group]=(row.members || [row])
+    .map(({className,classId,groupOnly})=>membership({className:className ?? classId,groupOnly}))
+    .reduce(combine,['','']);
+  return [row.subject || '',classes,row.venue || '',group || row.groupName || ''];
+}
 
 // Match Classic dailyTimetable, including replacement rather than a third
 // row. Only the authenticated teacher's already released data belongs here.

@@ -344,3 +344,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Open [Own arrangements](tests/roster-arrangements.spec.js) with 100 colleagues. Scroll to P16 and the last person. At 320, 390 and 1366 pixels verify the teacher name, period, absent lesson and eligible colleague remain aligned. With little room the lesson must scroll away before it blocks the last colleague.
 2. Select Provide cover in P15 and Combine class in P16. Check the earlier choice, narrow the list and refresh. Remove one from the matrix and check keyboard focus. If the colleague’s class changes under the same ID, require a new choice. Keeping a draft sends no request.
 3. On an existing report, verify that a changed review clears draft selections. Check [the separate Before and After review](tests/roster-saved-instructions.spec.js) and save only in a synthetic school. Live checks remain read only.
+
+## SRC 280 and 281 · Restoring an archive and comparing fields · 2 January 2027 SGT
+
+1. In the [synthetic archive journey](tests/roster-stapler.spec.js), reset a saved revision and open the retained copy. Check teacher and class grids together, Card Pit, suspension mats and totals. Restore stays disabled until the reviewer checks the archived and current revision numbers. Type a name and press Enter even after checking the box. Require zero restore requests. Choose Restore revision and require one reviewed request. The earlier draft stays recoverable.
+2. [Service checks](tests/roster-stapler.test.mjs) must reject the older implicit request. A deleted date must lead to its retained plan with no option to start over. Never perform a live restore for verification.
+3. [Daily comparison](tests/roster-personal-baseline.test.mjs) must distinguish a literal class named TG Blue from the teaching group Blue even when room and subject are identical. Verify subject, class, venue and teaching group in order for a shared class and combined relief.
