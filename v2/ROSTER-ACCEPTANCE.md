@@ -338,3 +338,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Repeat the [publication journey](tests/roster-personal-applied.test.mjs) on a day with no separate week import. Open the teacher, class, directory and all staff views as Administrator. Check the original P3 lesson and the applied P5 lesson. A missing, invalid or repeated starting bell must never prove a personal match.
 2. Compare an edited working day with the original upload. Cancel the working choice. Verify there is no plan. Repeat, choose Start from working day and inspect both grids. Check the source label and ensure the original upload has not changed.
 3. Mark an isolated day unverified. The [service](tests/roster-stapler.test.mjs) permits saving a draft and confirming the intended plan but must block Apply pending a calendar and timetable check.
+
+## Report Absence and saved proposals · 2 January 2027 SGT
+
+1. Open [Own arrangements](tests/roster-arrangements.spec.js) with 100 colleagues. Scroll to P16 and the last person. At 320, 390 and 1366 pixels verify the teacher name, period, absent lesson and eligible colleague remain aligned. With little room the lesson must scroll away before it blocks the last colleague.
+2. Select Provide cover in P15 and Combine class in P16. Check the earlier choice, narrow the list and refresh. Remove one from the matrix and check keyboard focus. If the colleague’s class changes under the same ID, require a new choice. Keeping a draft sends no request.
+3. On an existing report, verify that a changed review clears draft selections. Check [the separate Before and After review](tests/roster-saved-instructions.spec.js) and save only in a synthetic school. Live checks remain read only.

@@ -103,8 +103,12 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
   const filter=el('label','Find colleagues'), input=el('input');
   input.type='search';
   input.placeholder='Enter part of a name';
+  input.autocomplete='off';
   filter.append(input);
-  const refresh=button('Refresh availability',update);
+  const refresh=button('Refresh',update);
+  refresh.setAttribute('aria-label','Refresh availability');
+  refresh.title='Refresh availability';
+  tools.classList.add('arrange-search');
   tools.append(filter,refresh);
   const status=el('p');
   status.setAttribute('role','status');
@@ -122,13 +126,28 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
     }
   },'primary');
   actions.append(el('span',savedChoices ? 'Keep to review your changes. No request is sent or duty assigned.' :
-    'Draft only. No request is sent. The duty team reviews combinations in Assign Relief.'),keep);
+    'Draft only. No request is sent. The duty team reviews class combinations.'),keep);
   panel.append(heading,sub,tools,status,scroll,summary,actions);
   document.body.append(panel);
   const byPeriod=items=>new Map(items.filter(c=>c.staffId).map(c=>[c.period,{...c}]));
   let choices=byPeriod(selected), original, review, data, active;
   input.oninput=()=>{if (data) draw();};
-  panel.onclose=()=>panel.remove();
+  // Keep the lesson directly below its period when the roster scrolls.
+  // Large text and short screens must still leave room for a colleague.
+  function pin() {
+    const header=table.tHead, owner=table.tBodies[0]?.rows[0];
+    if (!header || !owner) return;
+    const height=header.getBoundingClientRect().height;
+    const space=scroll.clientHeight-height-owner.getBoundingClientRect().height;
+    const row=table.tBodies[0].rows[1];
+    const pinned=space>=Math.max(64,row?.offsetHeight || 0);
+    scroll.classList.toggle('pin-lesson',pinned);
+    scroll.style.setProperty('--period-heading',height+'px');
+    scroll.style.scrollPaddingTop=(height+(pinned ? owner.offsetHeight : 0))+'px';
+    scroll.style.scrollPaddingLeft=owner.cells[0].offsetWidth+'px';
+  }
+  const size=new ResizeObserver(pin);
+  panel.onclose=()=>{size.disconnect();panel.remove();};
   panel.showModal();
   update();
   return panel;
@@ -137,6 +156,7 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
     data=null;
     active=null;
     refresh.disabled=keep.disabled=true;
+    size.disconnect();
     status.textContent='Checking availability…';
     table.replaceChildren();
     summary.replaceChildren();
@@ -166,6 +186,13 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
     }
   }
 
+  function focusLesson(period) {
+    const lesson=table.tBodies[0].rows[0].cells[period+1].querySelector('button');
+    if (!lesson) return input.focus();
+    lesson.focus({preventScroll:true});
+    lesson.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+
   function draw() {
     const {lessons,colleagues}=data;
     const currentStarts=data.periodStarts || starts;
@@ -173,21 +200,25 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
     const query=input.value.trim().toLowerCase();
     const visible=colleagues.filter(c=>c.name.toLowerCase().includes(query));
     status.textContent=active ?
-      'For P'+active.period+', choose a blank slot for cover or an existing class to combine. Availability is checked again when you submit.' :
-      'Choose your lesson in the first row, then a colleague in the same period column.';
+      'P'+active.period+' · Choose Provide cover or Combine class. We check again on submission.' :
+      'Choose your lesson in the first row, then a colleague in that column.';
     if (data.message) status.append(el('span',' '+data.message));
     const left=scroll.scrollLeft, top=scroll.scrollTop;
     table.replaceChildren();
     const header=table.createTHead().insertRow();
-    header.append(el('th','Teacher'));
+    const teacher=el('th','Teacher');
+    teacher.scope='col';
+    header.append(teacher);
     for (const p of periods) {
       const th=el('th','P'+p,p===active?.period ? 'current-period' : '');
+      th.scope='col';
       if (currentStarts?.[p]) th.append(el('br'),currentStarts[p],el('br'),periodEnd(p,currentStarts));
       header.append(th);
     }
     const body=table.createTBody();
     const first=body.insertRow();
     const label=el('th',data.name || name);
+    label.scope='row';
     label.append(el('br'),el('small','Absent teacher'));
     first.append(label);
     for (const p of periods) {
@@ -206,27 +237,32 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
     }
     for (const c of visible) {
       const tr=body.insertRow();
-      tr.append(el('th',c.name));
+      const nameCell=el('th',c.name);
+      nameCell.scope='row';
+      tr.append(nameCell);
       for (const p of periods) {
         const cell=tr.insertCell();
         const text=c.lessons.filter(l=>l.period===p).map(describe).join(' / ');
-        if (active?.period===p) {
-          cell.className='current-period';
-          const combine=c.combine?.includes(p);
+        const choice=choices.get(p);
+        const chosen=choice?.staffId===c.id && validChoice(data,choice);
+        if (active?.period===p || chosen) {
+          if (active?.period===p) cell.className='current-period';
+          const combine=chosen ? choice.combine : !c.available.includes(p) && c.combine?.includes(p);
           if (combine || c.available.includes(p)) {
-            const chosen=choices.get(p)?.staffId===c.id && validChoice(data,choices.get(p));
-            const b=button(text,()=>{
+            const b=button(combine && text ? text : '',()=>{
               if (chosen) choices.delete(p);
               else choices.set(p,{period:p,lessonId:active.id,staffId:c.id,
                 ...(combine ? {combine:true,combineDetails:combinationDetails(c,p)} : {})});
               draw();
-              table.tBodies[0].rows[visible.indexOf(c)+1].cells[p+1].querySelector('button').focus({preventScroll:true});
+              const target=table.tBodies[0].rows[visible.indexOf(c)+1].cells[p+1].querySelector('button');
+              if (target) target.focus({preventScroll:true});
+              else focusLesson(p);
             });
             b.title=(combine ? 'Combine with ' : 'Cover by ')+c.name+' · P'+p;
             b.setAttribute('aria-label',b.title);
             b.setAttribute('aria-pressed',String(chosen));
-            b.className=chosen ? 'arrange-chosen' : '';
-            if (chosen) b.prepend('✓ ');
+            b.className=chosen ? 'arrange-chosen' : combine ? 'arrange-combine' : 'arrange-cover';
+            b.append(el('span',(chosen?'Selected · ':'')+(combine?'Combine class':'Provide cover')));
             cell.append(b);
             continue;
           }
@@ -235,17 +271,26 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
         cell.textContent=text;
       }
     }
+    size.disconnect();
+    size.observe(scroll);
+    size.observe(table.tHead);
+    size.observe(first);
+    pin();
     scroll.scrollTop=top;
     scroll.scrollLeft=left;
     summary.replaceChildren();
     if (!visible.length && lessons.length) summary.append(el('span',query ? 'No matching colleagues.' : 'No eligible colleagues.'));
     keep.disabled=!!original && !lessons.some(l=>!sameProposal(original.get(l.period),choices.get(l.period)));
-    for (const choice of choices.values()) {
+    for (const choice of [...choices.values()].sort((a,b)=>a.period-b.period)) {
       const colleague=colleagues.find(c=>c.id===choice.staffId);
       const valid=validChoice(data,choice);
       if (!valid && !sameProposal(original?.get(choice.period),choice)) keep.disabled=true;
       const label='P'+choice.period+' · '+(valid ? (choice.combine ? 'Combine · ' : '')+colleague.name : 'Unavailable. Remove this choice.');
-      const remove=button(label+' ×',()=>{choices.delete(choice.period);draw();});
+      const remove=button(label+' ×',()=>{
+        choices.delete(choice.period);
+        draw();
+        focusLesson(choice.period);
+      });
       remove.setAttribute('aria-label','Remove '+label);
       summary.append(remove);
     }
