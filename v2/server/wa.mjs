@@ -553,7 +553,7 @@ async function timedNotices(sql, now) {
     enqueue(sql,jobs.filter(job=>!job.summaryState || stageSummary(sql,job,digest)),data,'Roster');
   }
 }
-function valid(sql, job, now) {
+function valid(sql, job, now, pending=false) {
   if (now >= job.expiresAt) return false;
   const prefs = preferences(sql);
   if (job.menu)
@@ -567,13 +567,14 @@ function valid(sql, job, now) {
   const directory = contacts(sql);
   const resolver = noticeDirectory(directory);
   const current = resolver(recipient.id);
-  if (
-    !current ||
-    current.mobile !== recipient.mobile ||
-    current.email !== recipient.email ||
-    current.name !== recipient.name
-  )
-    return false;
+  if (!current || current.email!==recipient.email || current.name!==recipient.name) return false;
+  if (current.mobile!==recipient.mobile) {
+    // Only an unsent operational notice follows the same uniquely linked
+    // school employee. Manual approvals and retries bind the reviewed number.
+    if (!pending || job.retried || job.key?.startsWith('manual:') ||
+        !hasSchoolLogin(current,resolver)) return false;
+    job.recipient=current;
+  }
   if (bookingId) {
     const saved = first(sql, "SELECT data FROM suite_documents WHERE module='venues'");
     const state = saved && JSON.parse(saved.data);
@@ -728,7 +729,7 @@ export async function dispatch(school, send = fetch, now = Date.now()) {
       const row = first(sql, "SELECT payload FROM wa_jobs WHERE id=? AND status='queued'", id);
       if (!row) continue;
       const job = JSON.parse(row.payload);
-      if (!valid(sql, job, Math.max(now,Date.now()))) {
+      if (!valid(sql, job, Math.max(now,Date.now()),true)) {
         finish(sql, id, {
           status: 'cancelled',
           detail:
@@ -749,9 +750,10 @@ export async function dispatch(school, send = fetch, now = Date.now()) {
       }
       // The output gate persists the claim before a network request can leave the Worker.
       sql.exec(
-        "UPDATE wa_jobs SET status='sending',at=?,name=?,payload=NULL WHERE id=?",
+        "UPDATE wa_jobs SET status='sending',at=?,name=?,recipient=?,payload=NULL WHERE id=?",
         Date.now(),
         template.name,
+        masked(job.recipient.mobile),
         id,
       );
       const outcome = await submit(env, job.recipient.mobile, template, send);
@@ -767,7 +769,7 @@ export async function dispatch(school, send = fetch, now = Date.now()) {
           crypto.randomUUID(),
           id,
           Math.min(job.expiresAt, Date.now() + 15 * minute),
-          row.payload,
+          JSON.stringify(job),
         );
       }
     }

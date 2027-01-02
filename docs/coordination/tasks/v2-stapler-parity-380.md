@@ -311,3 +311,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Personal details and signature
 
 [Protect Contacts self service and refresh signature names on download](v2-contacts-preferred-name-515.md)
+
+### 3 January 2027 · Queued school notices
+
+[Recheck the current mobile for unsent school notices](v2-contacts-queued-routing-516.md)

@@ -16,6 +16,10 @@ Use a school account linked to exactly one active profile. A successful save rec
 
 Open **My signature** after saving. V2 uses the preferred name when set, otherwise the existing statutory name. Preview and Download PNG both check the latest authorised profile. If access changes, refresh Contacts. The school template and designation stay in place. Use the Outlook or Gmail guide to install the new image. Downloading it leaves your email settings unchanged.
 
+## Mobile changes and pending notices
+
+Roster and Venues check the current staff identity, school account, mobile and notice rules when they dispatch. A queued automatic notice follows a changed number only for the same uniquely linked school account. Removing a number, changing the account, losing eligibility or sharing a number stops the affected send. A manually selected number or retry requires fresh review after a change. Previous provider results keep the original masked number. Changing a number does not replay earlier notices.
+
 ## Combine directory filters
 
 To find who teaches Social Studies to 4Rp, choose **+ Add filter → SS → 4Rp**. Tick **3P** as well for either class. Use **Match ALL** to find teachers who teach SS to both. You can also type **4Rp SS** or **3P SS** in Search contacts.
