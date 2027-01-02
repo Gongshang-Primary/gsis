@@ -756,6 +756,10 @@ for (const [label,change] of [
 test('offline recovery keeps proposal link revisions separate from the original teaching note',async t=>{
   const f=fixture(t,2,(_db,sql)=>{
     const roster=readRoster(sql);
+    // Make the actual applied staff verifiable. A saved period string
+    // cannot establish a valid colleague link in a restored school.
+    const teachers=roster.days[date].staff.map(p=>({id:'deploy'+p.id,staffId:p.id,status:'Deploy',ttbName:p.name}));
+    sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({teachers}));
     roster.visibility[date]=false;
     writeRoster(sql,roster);
     reportWithInstructions(sql);

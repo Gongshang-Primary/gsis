@@ -1,3 +1,4 @@
+import { reliefPeriods,settingsPeriods } from './roster-periods.js';
 import { button, el, modal } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
 import { defaultPolicy, matches, validatePolicy } from './suite-roster-engine.js';
@@ -91,7 +92,7 @@ function choices(subjects, picked, label, save) {
   return join('div', '', field(label, '', render, { type: 'search', placeholder: 'Search subjects' }), list);
 }
 
-export function editSetting(day, save, defaultsOnly = false) {
+export function editSetting(day, save, defaultsOnly = false,ctx={}) {
   const readonly = !save;
   const policy = validatePolicy(day.policy);
   day = { ...day, policy };
@@ -413,6 +414,21 @@ export function editSetting(day, save, defaultsOnly = false) {
         );
     }
     updateShared(!!policy.sharedCoverSubjects.length);
+    const numbers=settingsPeriods(day,ctx.periodStarts,ctx.rosterPeriodLimits?.[day.date]);
+    const visible=new Set(numbers);
+    const kept=values=>{
+      const hidden=values.filter(n=>!visible.has(n));
+      return hidden.length ? el('small','Saved outside this timetable · '+hidden.map(n=>'P'+n).join(', '),'hint') : '';
+    };
+    const required=join('div','roster-choices',...numbers.map(n=>
+      check('P'+n,reliefPeriods(policy).includes(n),on=>{
+        const changed=new Set(reliefPeriods(policy));
+        if(on) changed.add(n);
+        else changed.delete(n);
+        policy.reliefPeriods=[...changed].sort((a,b)=>a-b);
+      })));
+    required.setAttribute('role','group');
+    required.setAttribute('aria-label','Relief periods');
     const restrict = el('div');
     const rules = Object.entries(policy.employmentRestrictedPeriods);
     const allowedGroups = tags.filter((g) => g !== 'Daily ad hoc');
@@ -448,7 +464,7 @@ export function editSetting(day, save, defaultsOnly = false) {
           const times = join(
             'div',
             'roster-choices',
-            ...Array.from({ length: 40 }, (_, period) =>
+            ...numbers.map(period =>
               check('P' + period, values.includes(period), (on) => {
                 rules[i][1] = on
                   ? [...rules[i][1], period].sort((a, b) => a - b)
@@ -457,7 +473,7 @@ export function editSetting(day, save, defaultsOnly = false) {
               }),
             ),
           );
-          return join('div', 'roster-rule', row(select, del), times);
+          return join('div', 'roster-rule', row(select, del), times, kept(values));
         }),
         add,
       );
@@ -470,6 +486,9 @@ export function editSetting(day, save, defaultsOnly = false) {
         : field('Started periods on ' + day.date, day.started, (v) => (day.started = v), {
             placeholder: '0-3,6',
           }),
+      group('Periods requiring relief',
+        el('p','Select the periods that need cover on '+day.date+'. Other lessons stay on the timetable. Existing decisions stay visible for review.'),
+        required,kept(reliefPeriods(policy))),
       group('Subjects excluded from automatic relief', excluded),
       group('Shared lesson cover', shared),
       group(

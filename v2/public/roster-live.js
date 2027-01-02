@@ -125,7 +125,8 @@ export function liveRoster(ctx,api,current) {
         return;
       }
       Object.assign(ctx,{
-        staff:[], absenceContacts:[], adHocContacts:[], reliefExclusions:[], datedReliefOnly:[], quotaInputs:undefined, issuedClock:undefined,
+        staff:[], absenceContacts:[], adHocContacts:[], reliefExclusions:[], reliefDefaults:{}, rosterPeriodLimits:{},
+        datedReliefOnly:[], quotaInputs:undefined, issuedClock:undefined,
         issuedByDate:{}, waCancellations:{},
         allocationFolderId:'', allocationLogs:[], allocationTrail:{}, dutyHistory:[], exchange:{}, waDuties:{}, timetableAbsences:[],
       },state);

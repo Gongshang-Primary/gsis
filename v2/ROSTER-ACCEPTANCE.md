@@ -738,6 +738,12 @@ Check a January and February date and the previous December. Files must sort by 
 Run [daily upload tests](tests/roster-daily-drive.test.mjs) against the in memory Roster and simulated provider. Interleave two administrator tabs and a second publication. Lose both create and update responses. Expect one create, one extension, one file identifier and two verified publication receipts. A changed file, missing validator, wrong reader group or public permission must stop an update. A provider refusal and a lost response need separate tests. Confirm the independent report and private backup checks.
 
 Before enabling this path, verify membership, folder and file access and conditional replacement with a fictional file in an isolated Shared Drive. Verify the provider returns a strong tag and refuses a stale update. No successful synthetic check establishes live Drive support or permission. Leave the group unset until these checks pass.
+### Dated relief window · SRC 315 and 317
+
+1. Compare a timetable through P16 and one through P18. Check the general window and employment lists. Save a later setting and change another rule on the shorter timetable. Verify the later setting survives.
+2. Exercise P0, P12 and P13. Allow P13, assign it and close that period again. Confirm the commitment stays protected and blocks an unreviewed release. Clearing it must restore the regular lesson without generating a new duty.
+3. Test a blank selection, an activated daily ad hoc teacher, a shifted bell, configured wildcard exclusions and a consecutive break. Check common meeting periods independently.
+
 ### Actual timetable and regular staff · SRC 316
 
 1. Open a real dated source with two regular teachers. Verify a P2 gap remains eligible when an old Staff row lists only P7 or marks no periods. A missing link, absence, teaching, reservation, zero R or active exclusion must block automatic cover.

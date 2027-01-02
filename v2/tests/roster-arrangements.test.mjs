@@ -981,6 +981,7 @@ test('one teacher can be free on the next date while their local ID was absent o
 
 test('P0 remains locked when editing the unstarted P16 instruction',t=>{
   const {day,sql,data,post,aliases,review,read}=batchSchool(t);
+  day.policy.reliefPeriods=[0,16];
   day.lessons=[{id:'endpoints',teachers:['teacher'],periods:'0,16',subject:'Math',className:'4A',venue:'Room'}];
   writeRoster(sql,data);
   const actor=user('teacher');

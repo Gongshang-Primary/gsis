@@ -1973,6 +1973,7 @@ test('A parked half hour can use two short school periods without changing anoth
 
 test('Follow recess keeps a short P16 ending at midnight and rejects a longer replacement',t=>{
   const f=fixture(t), day=followRecess(f);
+  day.policy.reliefPeriods=[...Array.from({length:13},(_,i)=>i),16];
   day.baselineRecess={4:[16]};
   writeRoster(f.sql,f.data);
   setupDispatch(f.sql);

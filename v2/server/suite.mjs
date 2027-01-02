@@ -154,7 +154,8 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
   const {blocked:excluded,datedOnly}=reliefExclusions(sql);
   const dates=new Set(Object.values(state.days || {}).filter(day=>!day.staplerDate &&
     (user.role==='admin' || state.onDuty?.[day.date]?.includes(user.email))).map(day=>day.date));
-  const defaults=regularDefaults(sql,{periodStarts,plan,inputs,profiles,dates,settings:state.quotaSettings});
+  const rosterPeriodLimits={};
+  const defaults=regularDefaults(sql,{periodStarts,plan,inputs,profiles,dates,rosterPeriodLimits,settings:state.quotaSettings});
   const reliefDefaults={};
   const visibleIds=new Set(inputs.staff.map(p=>p.id)), datedIds=new Set();
   for (const day of Object.values(state.days || {})) {
@@ -181,6 +182,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     absenceContacts,
     ...rosterCalendar(sql),
     ...(blocked.length ? {reliefExclusions:blocked} : {}),
+    ...(Object.keys(rosterPeriodLimits).length ? {rosterPeriodLimits} : {}),
     ...(Object.keys(reliefDefaults).length ? {reliefDefaults} : {}),
     ...(datedIds.size ? {datedReliefOnly:[...datedIds]} : {}),
     periodStarts,

@@ -176,6 +176,7 @@ async function start() {
           ctx.quotaInputs = saved.quotaInputs;
           ctx.reliefExclusions = saved.reliefExclusions || [];
           ctx.reliefDefaults = saved.reliefDefaults || {};
+          ctx.rosterPeriodLimits = saved.rosterPeriodLimits || {};
           ctx.datedReliefOnly = saved.datedReliefOnly || [];
           ctx.staff = saved.staff || [];
           ctx.adHocContacts = saved.adHocContacts || [];
@@ -255,7 +256,7 @@ async function start() {
           status('Roster changed. Open the page again.');
           return false;
         }
-        Object.assign(ctx,{brief:false,absenceContacts:[],reliefExclusions:[],reliefDefaults:{},datedReliefOnly:[],state:fresh},fresh);
+        Object.assign(ctx,{brief:false,absenceContacts:[],reliefExclusions:[],reliefDefaults:{},rosterPeriodLimits:{},datedReliefOnly:[],state:fresh},fresh);
         return true;
       } catch (e) {
         if (e.status===403) clearSession();

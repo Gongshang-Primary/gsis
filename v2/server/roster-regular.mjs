@@ -80,6 +80,15 @@ export function regularDefaults(sql,context={}) {
   return function defaults(day,blocked) {
     if (!day?.staff?.length) return;
     if (!day.staplerDate && !day.staff.some(p=>p.calculatedR) && !(managed ??= hasImports())) return;
+    const {date}=day;
+    if (!sources.has(date)) {
+      if (context.dates?.size>1 && !review) review=reviewImports(sql,context.dates);
+      const source=day.staplerDate===date ? null : staffBaseline(sql,date,false,review?.get(date));
+      if (context.rosterPeriodLimits && Number.isInteger(source?.maxPeriod))
+        context.rosterPeriodLimits[date]=source.maxPeriod;
+      sources.set(date,day.staplerDate===date ? appliedMembers(sql,date) ?? new Set() :
+        new Set(source?.day.staff.map(p=>p.id)));
+    }
     if (day.verified===false || day.schoolDay===false || !day.lessons?.some(l=>!l.suspended)) return [];
     const rows=[];
     for (const p of day.staff) {
@@ -92,13 +101,6 @@ export function regularDefaults(sql,context={}) {
       const shortDay=[p.group,...tags].some(tag=>tag==='FAJT' || tag==='SRE');
       const evidence={id:p.id,group:p.group,...(tags.length && {tags}),
         ...(shortDay && {lastPeriod:cutoff}),...(hold && {reviewR:true})};
-      const {date}=day;
-      if (!sources.has(date)) {
-        if (context.dates?.size>1 && !review) review=reviewImports(sql,context.dates);
-        const ids=day.staplerDate===date ? appliedMembers(sql,date) ?? new Set() :
-          new Set(staffBaseline(sql,date,false,review?.get(date))?.day.staff.map(p=>p.id));
-        sources.set(date,ids);
-      }
       if (sources.get(date).has(p.id)) rows.push(evidence);
     }
     return rows;

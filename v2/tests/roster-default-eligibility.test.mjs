@@ -70,8 +70,8 @@ for(const [title,options,change] of [
     "UPDATE contact_profiles SET data=json_set(data,'$.contactsOverride.edition',1,'$.contactsOverride.status','Inactive') WHERE staff=?",provider)],
   ['outside original import, added by Apply R',{listed:false}],
   ['a second active class after STAPLER Apply',{stapler:true,busy:2}],
-  ['FAJT restricted P13',{employment:'FAJT',required:13}],
-  ['SRE restricted P13',{employment:'SRE',required:13}],
+  ['FAJT restricted P13',{employment:'FAJT',required:13},f=>f.edit(d=>{d.policy.reliefPeriods=[13];})],
+  ['SRE restricted P13',{employment:'SRE',required:13},f=>f.edit(d=>{d.policy.reliefPeriods=[13];})],
 ]) test(title+' excludes automatic cover despite a linked provider and an open demand',t=>{
   const f=defaultSchool(t,options);
   change?.(f);
@@ -199,7 +199,7 @@ for(const [name,change] of [
 
 test('a shifted or empty employment list cannot permit an FAJT duty past 13:30',t=>{
   const f=defaultSchool(t,{employment:'FAJT',required:13});
-  f.edit(day=>{day.policy.employmentRestrictedPeriods.FAJT=[];});
+  f.edit(day=>{day.policy.reliefPeriods=[13];day.policy.employmentRestrictedPeriods.FAJT=[];});
   assert.deepEqual(f.capacity().green,[]);
   f.allocate();
   assert.deepEqual(chosen(f.read().days[date]),[]);
