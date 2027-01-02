@@ -363,6 +363,7 @@ const roster = {
         'Check the date, unfilled periods, deliberate no cover decisions and changes since the visible release. Review staff facing reasons.',
         'Use Review by teacher to check cover by absent teacher or relief teacher. This view does not select message recipients.',
         'Choose Publish and check the date. Use Changed duties and cancellations for corrections. All eligible teachers also includes unchanged duties that have no previous notice.',
+        'If the applied timetable, teacher accounts or attendance change during review, check the updated list before publishing. A teacher opening a release link sees the lessons saved with that release. Timetable shows later applied changes.',
         'Choose Quiet to publish without release messages. Separate scheduled reminders keep their settings.',
         'If the publication response is lost, choose Check saved publication. This checks the original release without sending it again. Check the archive and WhatsApp status separately before any further action.',
         'Select Review publication. Check the recipients and exclusions. Choose Publish and queue or Publish quietly. Verify the published day and the WhatsApp status. A queued notice still needs delivery.',
