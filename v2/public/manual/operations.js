@@ -197,7 +197,7 @@ const roster = {
         'Check the Roster date, SMC on duty and timetable status. Use Find a task to open a page by name. If Roster stays open past midnight in Singapore, a reminder shows both dates. Save unfinished work before changing the selected date.',
         'Open Manage school-wide absences. Review incoming reports and confirm the periods that need cover. Check Manage ad hoc relief for available teachers.',
         'Open Assign Relief. Review existing choices and unfilled periods. Use Fill gaps if current assignments should stay.',
-        'The evening check starts at 16:00 Singapore time for tomorrow only. A closed day does not move the check to a later date. The last draft check is at 06:29. The 06:30 outcome is a separate duty team notice. Check the recorded result and delivery status.',
+        'The usual evening checks start at 16:00 Singapore time for tomorrow only. Confirm the current times in WhatsApp settings. A closed day does not move the check to a later date. The last draft check is at 06:29. The 06:30 outcome is a separate duty team notice. Check the recorded result and delivery status.',
         'Check Daily Notify and publish when ready. Verify what staff can see and review WhatsApp status separately.'
       ], ['A scheduled draft can prepare cover. The duty team decides when to release it.']),
     chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',
@@ -543,6 +543,8 @@ const roster = {
       ], ['A connection check verifies the sender. Incoming replies and delivery receipts also depend on the callback.']),
     chapter('roster-config', 'Set rules and recurring instructions', admin, 'Roster › System config',
       'Review settings before the first duty run of a term. Check which dates and staff each change affects.', [
+        'In System rules, open Duty SMC WhatsApp summaries and Edit summary times. Enter Singapore times separated by commas or spaces. Evening checks cover tomorrow. Morning checks cover today. An empty field switches off that group of checks.',
+        'Restore default summary times puts the Classic times in the draft. Review times, check both lists, then Save summary times. This applies to all dates immediately. Cancel changes in the outer window cannot undo it. Removed times lose their queued summaries and retry options. Check dispatch and both categories separately in WhatsApp settings.',
         'Open System config. Review staff groups, layer order, exclusions and limits for total, relief and consecutive periods. Check any date specific settings before saving.',
         'Under System rules, check Periods requiring relief. P0 through P12 are selected by default. The timetable and bells determine which periods you see. Unticked lessons still count as teaching. Existing duties remain for review. Settings saved outside the displayed range are retained.',
         'An employment restriction removes a period from a group. It cannot open a period outside the general selection. The saved wildcard patterns govern excluded subjects and breaks in consecutive teaching.',

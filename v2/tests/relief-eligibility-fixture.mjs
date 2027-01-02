@@ -58,5 +58,5 @@ export function school(t,modifier,profile={},extra={}) {
     updateChoice(data.days[date],schedule(day).demands[0].id,id,'','assign');
     return save(data);
   };
-  return {sql,read,state,publish,contacts,save,manual,current,admin};
+  return {sql,suite,read,state,publish,contacts,save,manual,current,admin};
 }

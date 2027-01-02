@@ -395,3 +395,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Duty edit receipt
 
 [Hold relief choices until the previous save receipt arrives](v2-duty-receipt-gate-536.md)
+
+### 3 January 2027 · Duty summary times
+
+[Review and save the Duty SMC check times safely](v2-duty-summary-slots-537.md)

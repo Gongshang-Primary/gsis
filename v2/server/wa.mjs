@@ -1,3 +1,4 @@
+import { currentSummaryTimes } from '../public/duty-summary-times.js';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { publicationAuthors } from './roster-allocation-log.mjs';
 import { dutyAudience, linkedPublication, uniqueAccounts } from './roster-duty-accounts.mjs';
@@ -23,7 +24,7 @@ import { readRoster, noticeRoster, visiblePredecessor, reportIndex } from './sui
 import { mergeTemplates, snapshotTemplates, renderTemplate, templateFor } from './wa-catalog.mjs';
 import { ready, phone, retrieve, submit, submitMenu, submitText, schoolMenu } from './wa-provider.mjs';
 import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
-import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
+import { preferences, setupOptions, describe, savePreferences, saveSummaryTimes } from './wa-settings.mjs';
 import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
 import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher, startFor, reminderPeriod,
   instructionForNotice, currentDutiesLink, eveningTarget,
@@ -261,6 +262,23 @@ export async function whatsapp(school, user, body, send = fetch) {
   if (!['admin', 'power'].includes(role))
     throw new Problem('Roster Administrator or Power User required.', 403);
   const now = Date.now();
+  if (op === 'summaryTimes' || op === 'saveSummaryTimes') {
+    if (role !== 'admin') throw new Problem('Administrator required.',403);
+    if (op === 'saveSummaryTimes') school.ctx.storage.transactionSync(() => {
+      const {smcSummaryTimes} = saveSummaryTimes(sql,body);
+      log(sql,crypto.randomUUID(),email,'Duty SMC summary times','','updated',JSON.stringify(smcSummaryTimes));
+    });
+    const {revision,smcSummaryTimes,enabled} = preferences(sql);
+    return {
+      revision,
+      smcSummaryTimes:smcSummaryTimes ?? currentSummaryTimes(),
+      custom:!!smcSummaryTimes,
+      enabled:!!config(sql).enabled,
+      ready:ready(env),
+      evening:enabled.includes('relief_evening'),
+      morning:enabled.includes('relief_morning'),
+    };
+  }
   recover(sql, now);
   if (op === 'state') return report(sql, env);
   if(op==='checkConnection'||op==='connect'){
@@ -504,16 +522,22 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
 // Compare with the most recent notice for this duty officer and school
 // date. A return to an earlier state is a change after an intervening send.
 // Only a fingerprint survives in the job ID after the payload is cleared.
-function stageSummary(sql,job,digest) {
-  const prefix='duty-summary:'+job.date+':'+encodeURIComponent(job.recipient.id)+':';
+function summaryPrefix(job) {
+  return 'duty-summary:'+job.date+':'+encodeURIComponent(job.recipient.id)+':';
+}
+function priorSummary(sql,prefix) {
   // Retries have separate IDs. Keep the original content key but check the
   // linked submission. An unresolved attempt holds this officer and date,
   // including after a deployment that already staged a newer summary.
-  const prior=first(sql,`SELECT j.id,coalesce(a.status,j.status) AS status
+  return first(sql,`SELECT j.id,coalesce(a.status,j.status) AS status
     FROM wa_jobs j LEFT JOIN wa_retry_attempts l ON l.original=j.id
     LEFT JOIN wa_jobs a ON a.id=l.attempt
     WHERE j.id>=? AND j.id<? AND j.status NOT IN ('queued','cancelled','blocked')
     ORDER BY coalesce(a.status,j.status) IN ('sending','uncertain') DESC,j.rowid DESC LIMIT 1`,prefix,prefix+'~');
+}
+function stageSummary(sql,job,digest) {
+  const prefix=summaryPrefix(job);
+  const prior=priorSummary(sql,prefix);
   const state=prefix+digest+':';
   job.summaryId=state+job.dueAt;
   sql.exec(`UPDATE wa_jobs SET status='cancelled',payload=NULL,detail='Summary superseded.'
@@ -528,7 +552,8 @@ function stageSummary(sql,job,digest) {
 
 async function timedNotices(sql, now) {
   const today = singapore(now);
-  const tomorrow=eveningTarget(now);
+  const {timing,smcSummaryTimes}=preferences(sql);
+  const tomorrow=eveningTarget(now,smcSummaryTimes);
   const data=noticeRoster(sql,today,tomorrow || today);
   for (const date of [today,tomorrow]) {
     if (!date || !data.days?.[date]) continue;
@@ -539,7 +564,7 @@ async function timedNotices(sql, now) {
     };
     const directory = contacts(sql);
     const jobs = rosterNotices({
-      ...preferences(sql).timing,
+      ...timing,smcSummaryTimes,
       mode: 'scheduled',
       dutyStarts:dutyStarts(publishedTimes(sql,id)),
       date,
@@ -629,7 +654,11 @@ function valid(sql, job, now, pending=false) {
     if (now >= deadline || !configuredSchoolDay(data.days?.[date])) return false;
     // Compare with the same slot against the current timetable. Suppress a
     // stale success, gap or missed-run warning even on an open school day.
-    const currentReport = rosterNotices({...prefs.timing,date,data,now:job.dueAt,
+    if (job.summaryState) {
+      const prior=priorSummary(sql,summaryPrefix(job));
+      if (prior?.status==='sending' || prior?.status==='uncertain') return false;
+    }
+    const currentReport = rosterNotices({...prefs.timing,smcSummaryTimes:prefs.smcSummaryTimes,date,data,now:job.dueAt,
       mode:'scheduled',contacts:directory}).find(r=>r.key===job.key);
     if (currentReport?.templateKey !== job.templateKey || currentReport.summaryState!==job.summaryState ||
         JSON.stringify(currentReport.fields) !== JSON.stringify(job.fields)) return false;
@@ -835,10 +864,10 @@ function preview(sql, date, now, user) {
     throw new Problem('Choose a valid date.');
   const data = noticeRoster(sql, date, date);
   const messages = [];
-  const enabled = preferences(sql).enabled;
+  const {enabled,timing,smcSummaryTimes} = preferences(sql);
   const templates = catalogue(sql);
   const common = {
-    ...preferences(sql).timing,
+    ...timing,smcSummaryTimes,
     date,
     data,
     now,

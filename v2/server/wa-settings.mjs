@@ -1,3 +1,4 @@
+import { currentSummaryTimes, normalizeSummaryTimes, summarySlot } from '../public/duty-summary-times.js';
 import { typeTimingIssue } from '../public/roster-rules.js';
 import { absenceTypeSettings } from './suite-roster-storage.mjs';
 import { Problem } from './classes.mjs';
@@ -66,9 +67,10 @@ export function preferences(sql) {
   return row ? JSON.parse(row.settings) : structuredClone(defaults);
 }
 export function describe(sql) {
-  const { enabled, menu, revision, timing } = preferences(sql);
+  const { enabled, menu, revision, timing, smcSummaryTimes } = preferences(sql);
   return {
     revision,
+    smcSummaryTimes:smcSummaryTimes ?? currentSummaryTimes(),
     timing,
     categories: Object.entries(rules).map(([key, [label, description]]) => ({
       key,
@@ -148,7 +150,7 @@ export function savePreferences(sql, body) {
   });
   sql.exec(
     'INSERT OR REPLACE INTO wa_preferences VALUES (1,?)',
-    JSON.stringify({ enabled, revision, timing, menu: { enabled: menu.enabled, links } }),
+    JSON.stringify({ ...previous, enabled, revision, timing, menu: { enabled: menu.enabled, links } }),
   );
   for (const row of [...sql.exec("SELECT id,payload FROM wa_jobs WHERE status='queued'")]) {
     const job = JSON.parse(row.payload);
@@ -164,4 +166,33 @@ export function savePreferences(sql, body) {
       );
   }
   sql.exec('DELETE FROM wa_menu_sessions');
+}
+
+
+// Change only the two Duty SMC checks. Other preferences use the same revision
+// so an older WhatsApp form cannot silently reverse a reviewed change.
+export function saveSummaryTimes(sql, body) {
+  const previous = preferences(sql);
+  if (body.revision !== previous.revision)
+    throw new Problem('WhatsApp settings changed. Refresh and review before saving.',409);
+  let smcSummaryTimes;
+  try {
+    smcSummaryTimes = normalizeSummaryTimes(body.smcSummaryTimes);
+  } catch (error) {
+    throw new Problem(error.message);
+  }
+  const changes = { revision:previous.revision+1, smcSummaryTimes };
+  sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES (1,?)',JSON.stringify({...previous,...changes}));
+  const removed = row => {
+    const job = JSON.parse(row.payload);
+    return summarySlot(job.templateKey,job.dueAt,smcSummaryTimes) === false;
+  };
+  for (const row of [...sql.exec("SELECT id,payload FROM wa_jobs WHERE status='queued' AND payload IS NOT NULL")]) {
+    if (removed(row)) sql.exec(
+      "UPDATE wa_jobs SET status='cancelled',payload=NULL,detail='Duty summary time removed.' WHERE id=? AND status='queued'",
+      row.id);
+  }
+  for (const row of [...sql.exec('SELECT id,payload FROM wa_retry')])
+    if (removed(row)) sql.exec('DELETE FROM wa_retry WHERE id=?',row.id);
+  return changes;
 }

@@ -1,3 +1,4 @@
+import { summaryReadout } from './duty-summary-editor.js';
 import { button, el, modal } from './ui.js';
 import { actions } from './suite-calendar-ui.js';
 
@@ -408,6 +409,8 @@ export function dispatchSettings({ state, ui, admin, content, save }) {
     });
     dialog.show();
   }
+  if (state.smcSummaryTimes) content.append(el('h3','Duty SMC checks · Singapore time'),
+    summaryReadout(state.smcSummaryTimes),el('p','Administrators can change these times in System config › System rules.'));
   content.append(el('h3', 'Notice categories'));
   function selectAll(value) {
     enabled.clear();
