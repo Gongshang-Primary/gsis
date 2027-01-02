@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 275, 280 and 282 · Review recess changes · 2 January 2027 SGT
+
+Model: Codex. [Check the complete date range and moved breaks](../docs/coordination/tasks/v2-recess-review-429.md). The confirmation should distinguish added supervision from a duty already required by another plan.
+
 ## SRC 275 and 282 · Custom Notifications · 2 January 2027 SGT
 
 Model: Codex. [Review teaching group names across dates](../docs/coordination/tasks/v2-roster-notices-428.md). Check which classes share a group name before activating directions. Older rules and past publications keep the original scope.

@@ -559,31 +559,44 @@ function typeEditor(host, types, starts, submit, mark) {
   draw();
 }
 
-function reviewRecessEdit(row, next, days, published, save) {
-  const removing = !next.activations.some(a=>a.id===row.id);
+function reviewRecessEdit(row, next, days, published, starts, save) {
+  const proposed = next.activations.find(a=>a.id===row.id);
+  const removing = !proposed;
   const dialog = modal(removing ? 'Deactivate recess plan?' : 'Review recess changes');
   const list = el('ul');
   let blocked = false;
   const today = singaporeToday();
-  for (const date of Object.keys(days).sort()) {
-    if (date < today || date < row.from || date > row.to) continue;
+  const others = {...next,activations:next.activations.filter(a=>a.id!==row.id)};
+  const upcoming = new Map();
+  if (proposed) for (const entry of recessRange(proposed,days,starts,today)) upcoming.set(entry.date,entry);
+  const dates = new Set(Object.keys(days).filter(d=>d>=today && d>=row.from && d<=row.to));
+  for (const date of upcoming.keys()) dates.add(date);
+  for (const date of [...dates].sort()) {
+    const entry = upcoming.get(date);
+    if (entry?.note) list.append(el('li',date+' · '+entry.note));
     const day = days[date];
-    const retained = new Set(recessSlots(next,day).map(s=>s.id));
+    if (!day) continue;
+    const retained = new Map(recessSlots(next,day).map(s=>[s.id,s]));
     const assigned = new Map((day.assignments || []).map(a=>[a.demandId,a.staffId]));
     const visible = new Map((published[date] || []).map(r=>[r.id,r]));
     const prior = resolveRecess({...next,activations:[row]},day);
     for (const issue of prior.issues) list.append(el('li',date+' · Previous plan · '+issue,'ops-warning'));
-    for (const slot of prior.slots) {
+    const previous = new Set(prior.slots.map(s=>s.id));
+    const added = (entry?.slots || []).filter(s=>!previous.has(s.id));
+    const shared = new Set(added.length ? recessSlots(others,day).map(s=>s.id) : []);
+    for (const slot of [...prior.slots,...added]) {
       const kept = retained.has(slot.id), staff = assigned.get(slot.id);
       const skipped = day.manualNoCover?.includes(slot.id);
       const supervisor = day.staff?.find(p=>p.id===staff)?.name;
       const status = skipped ? 'No relief' : supervisor || (staff ? 'Assigned' : 'Unfilled');
       const conflict = !kept && (staff || skipped);
       if (conflict) blocked = true;
-      const result = kept ? 'Retained' : conflict ? 'Clear in Assign Relief first' : 'Removed';
+      const result = !previous.has(slot.id) ? (shared.has(slot.id) ? 'Already in another plan' : 'Added') :
+        kept ? 'Retained' : conflict ? 'Clear in Assign Relief first' : 'Removed';
       const live = visible.get(slot.id);
       list.append(el('li',[date, slot.className, 'P'+slot.period, status, result,
-        ...(live ? ['Published ' + (live.cover || live.origin || 'duty')] : [])].join(' · ')));
+        ...(live ? ['Published ' + (live.cover || live.origin || 'duty')] : []),
+        (retained.get(slot.id) || slot).sources.join(', ')].join(' · ')));
     }
   }
   dialog.add(el('p','Past duties and published copies stay unchanged. Review and publish separately.'),
@@ -613,7 +626,7 @@ function recessEditor(host, recess, day, starts, submit, days, published, mark) 
     if (originalName!==recess.baseName) throw Error('Choose Save name or restore the group name before changing recess plans.');
     if (!savingPlan && !discardPlan()) return;
     if (!existing) return {recess:next};
-    reviewRecessEdit(existing,next,days,published,()=>submit(()=>({recess:next})));
+    reviewRecessEdit(existing,next,days,published,starts,()=>submit(()=>({recess:next})));
   });
   top.append(button('Save name', () => submit(() => ({
     recess:validateRecess({baseName:recess.baseName.trim(),activations:recess.activations}),

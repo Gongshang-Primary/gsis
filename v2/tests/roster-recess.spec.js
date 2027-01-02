@@ -128,6 +128,34 @@ const followedDays = {
 };
 const starts={6:'10:00',7:'10:30',8:'11:00',9:'11:30'};
 
+test('the final review includes new dates, a closure and the source of each moved break',async({page})=>{
+  const writes=await open(page,[fromPlan],followedDays,starts);
+  await page.getByRole('button',{name:'Edit'}).click();
+  await page.getByLabel('To',{exact:true}).fill('2099-01-07');
+  await page.getByRole('button',{name:'Save changes'}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('2099-01-05 · 4A · P8 · Unfilled · Retained · Applied STAPLER v3');
+  await expect(dialog).toContainText('2099-01-06 · School closed. No duties.');
+  await expect(dialog).toContainText('2099-01-07 · 4A · P7 · Unfilled · Added · Baseline');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  expect(writes).toEqual([]);
+  await expect(page.getByLabel('To',{exact:true})).toHaveValue('2099-01-07');
+});
+
+test('the same supervision from a second plan is not an added duty',async({page})=>{
+  const overlap={...fromPlan,id:'other',from:'2099-01-07',to:'2099-01-07'};
+  const writes=await open(page,[fromPlan,overlap],followedDays,starts);
+  await page.getByRole('button',{name:'Edit'}).first().click();
+  await page.getByLabel('To',{exact:true}).fill('2099-01-07');
+  await page.getByRole('button',{name:'Save changes'}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('2099-01-07 · 4A · P7 · Unfilled · Already in another plan');
+  await expect(dialog).not.toContainText('Added');
+  await dialog.getByRole('button',{name:'Save changes'}).click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0].recess.activations).toEqual([{...fromPlan,to:'2099-01-07'},overlap]);
+});
+
 test('follow timetable previews individual moved breaks and dated defaults, and preserves fixed period selections',async({page})=>{
   const writes=await open(page,[],followedDays,starts);
   const preview=page.locator('.ops-recess-groups');
@@ -161,6 +189,7 @@ test('editing a follow plan can switch to fixed periods and cancel without rewri
   await save.click();
   const dialog=page.getByRole('dialog');
   await expect(dialog).toContainText('4A · P8 · Unfilled · Removed');
+  await expect(dialog).toContainText('4A · P6 · Unfilled · Added · Explicit periods');
   await expect(dialog).toContainText('4B · P6 · Unfilled · Retained');
   await dialog.getByRole('button',{name:'Cancel'}).click();
   expect(writes).toEqual([]);
