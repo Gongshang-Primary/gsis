@@ -126,8 +126,9 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     // to this whole report until the author explicitly switches it off.
     if (memory.scope !== scope) {
       if (memory.general?.trim()) memory.generalCleared=true;
-      Object.assign(memory,{scope,general:''});
+      Object.assign(memory,{scope,general:'',generalTeachers:new Map()});
     }
+    const generalTeachers = memory.generalTeachers ??= new Map();
     const included = (day,address) => dates.includes(day) && addresses.includes(address);
     const selection = JSON.stringify([scope,input.periods,input.reliefRequired,input.start,input.end]);
     if (memory.selection !== selection) Object.assign(memory,{selection,drafts:new Map()});
@@ -193,7 +194,8 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     const multiple = people.length * dates.length > 1;
     note.append(el('small','For duty review. Enter teaching instructions in the lesson table for the assigned relief teacher.'));
     if (multiple) note.append(el('small','Applies to every selected teacher and date unless you enter a separate note below.'));
-    note.append(general,noteCounter(general).counter);
+    const generalCount=noteCounter(general);
+    note.append(general,generalCount.counter);
     const override = el('label','Note for this teacher and date');
     const individual = el('textarea');
     individual.rows = 2;
@@ -338,6 +340,16 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
         }
       }
       if (ticket !== current) return;
+      // An unchanged email address can now refer to another teacher. Track
+      // each date separately because a STAPLER day can use a local ID.
+      if (generalTeachers.has(key) && generalTeachers.get(key).staffId !== result.staffId && general.value.trim()) {
+        memory.general = general.value = '';
+        memory.generalCleared = true;
+        generalCount.update();
+        note.append(cleared);
+      }
+      if (result.staffId) generalTeachers.set(key,{date:day,email:address,staffId:result.staffId});
+      else generalTeachers.delete(key);
       const previous = personal.get(key);
       const changedTeacher = previous?.reviewedStaff && previous.reviewedStaff !== result.staffId;
       individual.disabled = false;
@@ -356,7 +368,6 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
         const pick = choices.get(id);
         if (pick?.colleagueReview && pick.colleagueReview !== active.colleagues.find(c=>c.id===pick.staffId)?.review) {
           active.message = 'A colleague changed or is no longer available. Choose a colleague again.';
-          choices.delete(id);
         } else if (pick) active.selected.push(pick);
       }
       drafts.set(key, active);
@@ -404,8 +415,13 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       };
       if (input.reliefRequired !== false && !memory.omit && [...notes.keys()].some(unreviewed) &&
           !window.confirm('Some unsaved notes have no matching lesson in this review. Submit without those notes?')) return;
-      if (input.reliefRequired !== false && [...choices.keys()].some(unreviewed) &&
-          !window.confirm('Some arrangements have no matching lesson in this review. Submit without those arrangements?')) return;
+      const missingChoice = key => {
+        const [day,address,,period] = JSON.parse(key);
+        if (!included(day,address) || !input.periods?.includes(period)) return false;
+        return unreviewed(key) || !drafts.get(day+'|'+address).selected.includes(choices.get(key));
+      };
+      if (input.reliefRequired !== false && [...choices.keys()].some(missingChoice) &&
+          !window.confirm('Some arrangements no longer match the lesson or colleague. Submit without those arrangements?')) return;
       for (const draft of drafts.values()) {
         if (draft.selected.some(pick=>!validChoice(draft,pick))) {
           status.textContent = draft.name+' · '+dateText(draft.date)+': a colleague is no longer available. Open Own arrangements to remove or replace the choice.';
@@ -426,6 +442,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       try {
         await commit({...input, ...(memory.omit ? {instructionsNA:true} : {}),
           ...(plan.length ? {plan} : {}), ...(generalNote ? {generalNote} : {}),
+          ...(generalNote && generalTeachers.size ? {generalTeachers:[...generalTeachers.values()]} : {}),
           ...(generalNotes.length ? {generalNotes} : {})});
       } catch (error) {
         status.textContent = error.message;

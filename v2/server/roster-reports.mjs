@@ -147,9 +147,10 @@ export function reportReceipts(sql, user, {pending}) {
 }
 
 function prepareReports(sql,user,input,previous,reviewedHours) {
-  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], reliefRequired=true, instructionsNA, ...base}=input;
+  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], generalTeachers=[],
+    reliefRequired=true, instructionsNA, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
-  if(editing && ['aliases','plan','generalNote','generalNotes','instructionsNA'].some(k=>Object.hasOwn(input,k)))
+  if(editing && ['aliases','plan','generalNote','generalNotes','generalTeachers','instructionsNA'].some(k=>Object.hasOwn(input,k)))
     throw new Problem('Review this report separately before editing.');
   if (editing && Object.hasOwn(input,'reliefRequired')) base.reliefRequired=input.reliefRequired;
   if(!Array.isArray(aliases) || !aliases.length || aliases.length>366 ||
@@ -177,6 +178,15 @@ function prepareReports(sql,user,input,previous,reviewedHours) {
   }
   if(editing) return data;
   const rows=data.absenceCalendar.slice(offset);
+  const teachers=new Map();
+  if (!Array.isArray(generalTeachers) || generalTeachers.length>rows.length || (generalTeachers.length && !generalNote.trim()))
+    throw new Problem('Check the teachers for the general note.');
+  for (const person of generalTeachers) {
+    const row=rows.find(r=>r.email===person?.email && r.date===person?.date);
+    if (!row || teachers.has(row) || typeof person.staffId!=='string' || !person.staffId)
+      throw new Problem('Check the teachers for the general note.');
+    teachers.set(row,person.staffId);
+  }
   const notes=new Map();
   if(!Array.isArray(generalNotes) || generalNotes.length>rows.length) throw new Problem('Check the general notes.');
   for(const note of generalNotes){
@@ -197,14 +207,15 @@ function prepareReports(sql,user,input,previous,reviewedHours) {
     if(instructionsNA) row.instructionsNA=true;
     if(!reliefRequired) row.reliefRequired=false;
     const items=plan.filter(i=>i?.email===row.email && i.date===row.date);
-    if(!items.length && !note?.reviewedStaff) continue;
+    const reviewedStaff=note?.reviewedStaff || teachers.get(row);
+    if(!items.length && !reviewedStaff) continue;
     if(date!==row.date) {
       date=row.date;
       projected=arrangementBatch(sql,user,{date,email:row.email,periods:row.periods,batch});
     }
     const view=projected.review(row.email);
-    if (note?.reviewedStaff && note.reviewedStaff !== view.staffId)
-      throw new Problem('The teacher for a dated note changed. Review that teacher and date again.',409);
+    if (reviewedStaff && reviewedStaff !== view.staffId)
+      throw new Problem('The teacher for a note changed. Review that teacher and date again.',409);
     if(!items.length) continue;
     if(new Set(items.map(i=>i.period)).size!==items.length) throw new Problem('Choose one request per period.');
     row.plan=items.map(({period,lessonId,text='',staffId,combine=false})=>{
