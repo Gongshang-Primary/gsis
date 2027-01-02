@@ -348,10 +348,12 @@ export function renderDirectory(root, state, { status, temp = false }) {
   keys.push(...subjectKeys());
   function classSearch(text) {
     const parts = text.trim().split(/\s+/);
-    if (parts.length !== 2) return;
-    const [code, subject] = /^[1-6]/.test(parts[0]) ? parts : parts.reverse();
+    if (parts.length < 2) return;
+    // Keep published subjects such as CCE EL intact in either word order.
+    const code = /^[1-6]/.test(parts[0]) ? parts.shift() : parts.pop();
     if (!/^[1-6]\S+$/.test(code)) return;
-    const key = keys.find((k) => isClassKey(k) && normal(labelFor(k)) === normal(subject));
+    const subject = normal(parts.join(' '));
+    const key = keys.find((k) => isClassKey(k) && normal(labelFor(k)) === subject);
     if (key) return { key, code };
   }
   function classHint(key, code) {

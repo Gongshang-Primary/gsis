@@ -85,6 +85,11 @@ async function openDirectory(page, prefix, width, multiple = false) {
           { subject: 'SS', level: 3, groupName: '3P' },
           { subject: 'EL', level: 4, groupName: fourth },
         );
+        if (subjects === 'compound') {
+          state.subjectHeaders.push('CCE EL', 'CCE');
+          state.people[0].teachingAssignments.push({ subject: 'CCE EL', level: 4, groupName: fourth });
+          state.people[1].teachingAssignments.push({ subject: 'CCE', level: 4, groupName: fourth });
+        }
         state.people.push({
           id: 'third', name: 'Gamma', active: 'Y', teachingAssignments: [
             { subject: 'SS', level: 3, groupName: 'Blue', classNames: ['3P'] },
@@ -184,6 +189,34 @@ test('Both subject menus distinguish an empty published class from an unknown co
   await dialog.getByRole('checkbox',{name:'3P',exact:true}).check();
   await button(dialog,'Show 2 contacts').click();
   await expect(rows.locator('[data-field="classes:SS"]')).toHaveText(['3P','3P, 4Rp']);
+});
+
+test('CCE EL has its own classes and accepts only an exact class in either search order', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 360);
+  await page.evaluate(() => window.deploymentReady('compound', ['3P', '4Rp', '4R'], '4Rp'));
+  const dialog = page.getByRole('dialog');
+  await button(page, 'Tools').click();
+  await button(page, 'Columns').click();
+  await dialog.getByLabel('CCE EL', { exact: true }).check();
+  await button(dialog, 'Apply').click();
+  const rows = page.locator('.sheet-grid tbody tr:visible');
+  const search = page.getByRole('searchbox', { name: 'Search contacts' });
+  for (const query of ['CCE EL 4R', '4R CCE EL']) {
+    await search.fill(query);
+    await expect(rows).toHaveCount(0);
+    await expect(page.locator('.directory .empty')).toContainText('0 contacts for 4R CCE EL');
+  }
+  for (const query of ['4Rp CCE EL', 'cce   el  4rp']) {
+    await search.fill(query);
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Alpha');
+    await expect(rows.locator('[data-field="classes:CCE EL"]')).toHaveText('4Rp');
+  }
+  for (const query of ['4Rp CCE', 'EL 4Rp']) {
+    await search.fill(query);
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('Beta');
+  }
 });
 
 test('Columns offers late subject headers without losing pending choices', async ({ page }) => {
