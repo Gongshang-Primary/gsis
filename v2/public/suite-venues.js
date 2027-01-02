@@ -1335,6 +1335,8 @@ export function mount(root, ctx) {
         field.max=max || '2099-12-31';
         // Native date fields fire change for individual digits. Replace
         // only the results so the active segment and caret stay intact.
+        let original=value;
+        field.onfocus=()=>{original=value;};
         field.onchange=()=>{
           if (!field.validity.valid || field.value===value) return;
           value=field.value;
@@ -1343,7 +1345,13 @@ export function mount(root, ctx) {
           if (field === start) end.min=mineFrom || '2000-01-01';
           renderBookings();
         };
-        field.onblur=()=>{if (!field.validity.valid) field.value=value;};
+        field.onblur=()=>{
+          if (field.validity.valid) return;
+          // An earlier digit may itself have been valid. Roll the whole
+          // edit back, including the results and the opposite bound.
+          field.value=original;
+          field.onchange();
+        };
         return field;
       }
       const start=filterDate('From date',mineFrom,'',mineTo,v=>{mineFrom=v;});
