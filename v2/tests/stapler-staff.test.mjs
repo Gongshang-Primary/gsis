@@ -58,14 +58,28 @@ function fixture(t,staff=[]) {
   return {call,run,link,apply,publish,profile,teacher,sql};
 }
 
+// Check the actual profile fields and both forms of the fixture number.
+// Quotes also catch an isolated or masked prefix in nested JSON.
+const contactEvidence=/mobile|directoryMk|contact_profiles|Outside directory|8999[ -]?9000|"8999["\\*•]/i;
+test('the contact check detects copied values, masked prefixes and private keys',()=>{
+  for (const value of ['89999000','+65 8999 9000','6589999000','8999','8999****',{mobile:''},{directoryMk:'MK'}]) {
+    assert.match(JSON.stringify({value}),contactEvidence);
+    assert.match(JSON.stringify({content:JSON.stringify({value})}),contactEvidence);
+  }
+});
+
 test('Planning choices require published unique eligible staff and stay outside the saved plan',t=>{
+  // Reproduce the CI lock expiry containing the first four phone digits.
+  t.mock.method(Date,'now',()=>1798899875649);
   const f=fixture(t);
   const ready=f.call(officer,'read');
   assert.deepEqual(ready.staff.map(p=>p.name),['Alex','Fran','Tess']);
   assert.equal(ready.staffChoices,undefined);
   const start=f.run('acquire',stand);
+  assert.equal(start.lock.expiresAt,1798899995649);
   assert.deepEqual(start.staffChoices,{edition:1,names:['Alex','Fran','Tess']});
-  assert.doesNotMatch(JSON.stringify(start),/private_|8999|Outside directory|contact_profiles|directoryMk/);
+  assert.doesNotMatch(JSON.stringify(start),/private_/);
+  assert.doesNotMatch(JSON.stringify(start),contactEvidence);
   for (const name of ['Cam','Drew','Mel','Pat','Sam','Inactive','Active','Copy','Third','Other','Outside directory'])
     assert.throws(()=>f.link(name),/published Deploy/);
   const linked=f.link(' ＡＬＥＸ ',{edition:1});
@@ -76,7 +90,9 @@ test('Planning choices require published unique eligible staff and stay outside 
   f.call(officer,'decide',{id,decision:'approve'});
   assert.equal(f.call(editor,'read').staffChoices,undefined);
   assert.equal(f.call(admin,'read').staffChoices,undefined);
-  assert.doesNotMatch(JSON.stringify(f.sql.exec('SELECT content FROM stapler_chunks')),/8999|staffChoices|directoryMk|Tess/);
+  const saved=JSON.stringify(f.sql.exec('SELECT content FROM stapler_chunks'));
+  assert.doesNotMatch(saved,/staffChoices|Tess/);
+  assert.doesNotMatch(saved,contactEvidence);
 });
 
 test('Explicit guest conversion retains shared lessons, mats, cover and parked cards without a second row',t=>{
