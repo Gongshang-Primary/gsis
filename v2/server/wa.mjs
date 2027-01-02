@@ -29,7 +29,7 @@ import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, ls
   instructionForNotice, currentDutiesLink, eveningTarget,
   reportDeadline, accountWarning, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
 import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary, automaticKey, heldDutyNotices } from './wa-publication.mjs';
-import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
+import { venueMailConnected, venueMailQueue, venueMailHealth } from './venue-mail.mjs';
 import { approvalFields, approvalOwners, cancellationFields, notifiedOwners, noticeRoom, venueMembers, venueNotices } from './wa-venues.mjs';
 
 const minute = 60000,
@@ -215,6 +215,7 @@ function report(sql, env) {
     updatedAt,
     ready: ready(env),
     connection: connectionState(sql,env),
+    venueMail: venueMailHealth(sql,env),
     venueReview: first(sql, 'SELECT at,revision FROM wa_venue_review WHERE id=1') || null,
     webhookReady: !!(env.WHATSAPP_APP_SECRET?.trim() && env.WHATSAPP_VERIFY_TOKEN?.trim()),
     ...describe(sql),
@@ -434,14 +435,16 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
     const whatsApp = config(sql).enabled;
     const mail = venueMailConnected(env);
     if (!mail && !whatsApp) return;
-    const queueMail = mail ? (b, address, until) =>
-      queueVenueMail(sql, b, address, until, revision, now, env.VENUE_MAIL_EMAIL) : undefined;
+    const receipts=mail && env.VENUE_MAIL_RECEIPTS==='true';
+    const directory=whatsApp || receipts ? contacts(sql) : [];
+    const queueMail=mail ? venueMailQueue(sql,revision,now,env.VENUE_MAIL_EMAIL,directory) : undefined;
     const jobs = venueNotices({
       data, previous, revision, now, members: venueMembers(sql),
-      contacts: whatsApp ? contacts(sql) : [],
+      contacts: whatsApp ? directory : [],
       onBlocked: whatsApp ? blocked(sql, actor) : undefined,
       onApproval: queueMail,
       onCancellation: queueMail,
+      onReceipt: receipts ? queueMail : undefined,
     });
     if (whatsApp) enqueue(sql, jobs, data, actor);
     return;

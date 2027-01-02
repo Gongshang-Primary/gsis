@@ -74,6 +74,28 @@ export function connectionPanel(state, admin, load, stamp) {
       list,
       el('p', 'Both switches and a working sender are required. Check dispatch history for individual results.'),
     );
+    const mail=state.venueMail;
+    if (mail) {
+      const summary=el('dl');
+      const counts=mail.counts || {};
+      for (const [label,value] of [
+        ['Last relay check',mail.lastPoll ? stamp(mail.lastPoll)+' SGT' : 'No verified check'],
+        ['Waiting',counts.queued || 0],
+        ...(mail.oldest ? [['Oldest waiting',stamp(mail.oldest)+' SGT']] : []),
+        ['Sending',counts.claimed || 0],
+        ['Accepted by mail service',counts.accepted || 0],
+        ['Blocked',counts.blocked || 0],
+        ['Uncertain',counts.uncertain || 0],
+        ['Superseded or withdrawn',counts.cancelled || 0],
+        ['Expired',counts.expired || 0],
+      ]) summary.append(el('dt',label),el('dd',String(value)));
+      panel.append(el('strong','Venues email'),
+        el('p',!mail.enabled ? 'Email off' : mail.receipts ? 'Approvals, confirmations and cancellations on' :
+          'Approvals and timetable cancellations only'),
+        el('p','All pending notices and results from the last 24 hours. Mail service acceptance does not confirm inbox delivery.'),
+        summary);
+      if (counts.uncertain) panel.append(el('p','Check uncertain messages with the school sender before taking action.','wa-warn'));
+    }
     const review = state.venueReview;
     if (review && review.at === state.updatedAt)
       panel.append(el('p', 'Venues approvals refreshed from Meta at ' + stamp(review.at) + ' SGT.'));
