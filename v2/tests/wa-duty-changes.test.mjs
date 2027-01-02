@@ -356,3 +356,68 @@ test('A different assignment still waits for an uncertain submission to be resol
     ['uncertain'],
   );
 });
+test('Only the preceding calendar day can start a Monday summary',async t=>{
+  const f=setup(t);
+  const sent=[];
+  for(const stamp of ['2027-01-01T16:00','2027-01-02T16:00','2027-01-03T15:59','2027-01-03T16:00','2027-01-03T16:30']) {
+    const now=Date.parse(stamp+':00+08:00');
+    t.mock.timers.setTime(now);
+    await dispatch(f.school,async (_,opts)=>{
+      const m=JSON.parse(opts.body);
+      sent.push([stamp,m.to===('65'+f.contacts[3].mobile)?'Monday officer':'other']);
+      return Response.json({messages:[{id:crypto.randomUUID()}]});
+    },now);
+  }
+  assert.deepEqual(sent,[['2027-01-03T16:00','Monday officer']]);
+});
+
+test('a premature evening job retained from an earlier build stops before the provider',async t=>{
+  const f=setup(t);
+  const [job]=rosterNotices({date,now:at('16:00'),contacts:f.contacts,mode:'scheduled',data:f.data});
+  const friday=at('16:00','2027-01-01');
+  job.dueAt=friday;
+  f.sql.exec("INSERT INTO wa_jobs(id,name,status,due,payload) VALUES(?,?,'queued',?,?)",
+    job.key,job.templateKey,friday,JSON.stringify(job));
+  t.mock.timers.setTime(friday+60000);
+  let attempts=0;
+  await dispatch(f.school,async()=>{attempts++;return Response.json({messages:[{id:'wrong-day'}]});},friday+60000);
+  assert.equal(attempts,0);
+  assert.equal(f.history()[0].status,'cancelled');
+});
+
+test('an explicitly unverified day cannot trigger a scheduled status',async t=>{
+  const f=setup(t);
+  f.day.verified=false;
+  f.save();
+  assert.deepEqual(targets(await f.tick('16:00')),[]);
+  assert.deepEqual(targets(await f.tick('06:30')),[]);
+});
+test('six assigned officers alone receive an empty day status, without adding an administrator',async t=>{
+  const f=setup(t);
+  const officers=Array.from({length:6},(_,i)=>contact('officer'+i,i,{mobile:'8100000'+i}));
+  f.contacts.push(...officers);
+  f.sync();
+  f.day.absences=[];
+  f.day.assignments=[];
+  f.data.onDuty[date]=officers.map(person=>person.email);
+  f.save();
+  assert.deepEqual(targets(await f.tick('15:59')),[]);
+  assert.deepEqual(targets(await f.tick('16:00')),officers.map(p=>'65'+p.mobile));
+  assert.deepEqual(targets(await f.tick('16:30')),[]);
+  assert.equal(f.data.published[date],undefined);
+});
+test('a Saturday school day with lessons can receive its own Friday evening status',async t=>{
+  const f=setup(t);
+  const saturday='2027-01-02', friday=at('16:00','2027-01-01');
+  f.data.days[saturday]={...f.day,date:saturday,verified:true,schoolDay:true,assignments:[],absences:[]};
+  f.data.onDuty[saturday]=[email('T')];
+  f.save();
+  const sent=[];
+  t.mock.timers.setTime(friday);
+  await dispatch(f.school,async (_,opts)=>{
+    sent.push(JSON.parse(opts.body).to);
+    return Response.json({messages:[{id:crypto.randomUUID()}]});
+  },friday);
+  assert.deepEqual(sent,['65'+f.contacts[4].mobile]);
+  assert.deepEqual(targets(await f.tick('16:00')),['65'+f.contacts[3].mobile]);
+});

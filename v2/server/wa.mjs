@@ -26,7 +26,7 @@ import { inbox, setupInbox, settleReceipt } from './wa-inbox.mjs';
 import { preferences, setupOptions, describe, savePreferences } from './wa-settings.mjs';
 import { setupConnection, connectionState, checkConnection } from './wa-connection.mjs';
 import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher, startFor, reminderPeriod,
-  instructionForNotice, currentDutiesLink,
+  instructionForNotice, currentDutiesLink, eveningTarget,
   reportDeadline, accountWarning, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
 import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary, automaticKey, heldDutyNotices } from './wa-publication.mjs';
 import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
@@ -501,11 +501,9 @@ function stageSummary(sql,job,digest) {
 
 async function timedNotices(sql, now) {
   const today = singapore(now);
-  const data = noticeRoster(sql, today, singapore(now + 7 * day));
-  const nextSchoolDay = Object.keys(data.days || {})
-    .filter((d) => d > today && d <= singapore(now + 7 * day))
-    .sort()[0];
-  for (const date of [today, nextSchoolDay]) {
+  const tomorrow=eveningTarget(now);
+  const data=noticeRoster(sql,today,tomorrow || today);
+  for (const date of [today,tomorrow]) {
     if (!date || !data.days?.[date]) continue;
     const id = latest(data, date);
     const acks = id ? [...sql.exec('SELECT staff FROM wa_ack WHERE publication=?', id)] : [];
@@ -518,7 +516,6 @@ async function timedNotices(sql, now) {
       mode: 'scheduled',
       dutyStarts:dutyStarts(publishedTimes(sql,id)),
       date,
-      nextSchoolDay,
       now,
       data,
       acknowledgements,
@@ -604,7 +601,7 @@ function valid(sql, job, now) {
     // Compare with the same slot against the current timetable. Suppress a
     // stale success, gap or missed-run warning even on an open school day.
     const currentReport = rosterNotices({...prefs.timing,date,data,now:job.dueAt,
-      mode:'scheduled',nextSchoolDay:date,contacts:directory}).find(r=>r.key===job.key);
+      mode:'scheduled',contacts:directory}).find(r=>r.key===job.key);
     if (currentReport?.templateKey !== job.templateKey || currentReport.summaryState!==job.summaryState ||
         JSON.stringify(currentReport.fields) !== JSON.stringify(job.fields)) return false;
   }

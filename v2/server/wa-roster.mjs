@@ -538,6 +538,13 @@ function rosterChange(c) {
     );
   }
 }
+// Classic evening preparation targets tomorrow in Singapore. Do not jump
+// over a closure or use the next record found in an incomplete calendar.
+export function eveningTarget(now) {
+  const clock=Math.floor((now-dayStart(local(now).slice(0,10)))/minute);
+  return clock>=960 && clock<1290 && clock%30===0 ? local(now+86400000).slice(0,10) : null;
+}
+
 function scheduled(c, o) {
   const { data, date, day, now, today, clock, latest, start, link, starts, smc, emit } = c;
   const { reminderMinutes, escalationMinutes } = c;
@@ -607,7 +614,7 @@ function scheduled(c, o) {
   }
   // Published duties above still require acknowledgement if the working
   // timetable changes. Routine summaries require a current teaching day.
-  if (!configuredSchoolDay(day)) return;
+  if (day.verified===false || !configuredSchoolDay(day)) return;
   if (date === today && clock === 390) {
     const final = (data.runs || []).some(
       (r) =>
@@ -646,11 +653,7 @@ function scheduled(c, o) {
       );
     return;
   }
-  const evening =
-    date === (o.nextSchoolDay || local(now + 86400000).slice(0, 10)) &&
-    clock >= 960 &&
-    clock < 1290 &&
-    clock % 30 === 0;
+  const evening = date===eveningTarget(now) && (!o.nextSchoolDay || date===o.nextSchoolDay);
   const morning = date === today && [345, 360, 375].includes(clock);
   if (!evening && !morning) return;
   const { totals, health,rows,demands } = currentDay(c);

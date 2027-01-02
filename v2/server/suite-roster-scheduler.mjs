@@ -36,7 +36,7 @@ export function runScheduledDraft(sql, now = Date.now()) {
     return outcome === 'draft';
   };
   const data = noticeRoster(sql,date,date);
-  if (!configuredSchoolDay(data.days?.[date])) return receipt('no timetable');
+  if (data.days?.[date]?.verified===false || !configuredSchoolDay(data.days?.[date])) return receipt('no timetable');
   if (data.runs.some(r => r.date === date && Date.parse(r.at) >= start && Date.parse(r.at) <= now))
     return receipt('already run');
   const starts = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_preferences'")].length

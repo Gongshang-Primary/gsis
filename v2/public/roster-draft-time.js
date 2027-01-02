@@ -29,6 +29,7 @@ export function draftWindow(now) {
 // A timetable of expected checks, never a receipt for an executed job.
 export function draftStatus(day,now=Date.now()) {
   if (day.schoolDay===false) return 'School closed';
+  if (day.verified===false) return 'School day unverified';
   if (!day.lessons?.some(row=>!row.suspended)) return 'No active lessons';
   const first=Date.parse(day.date+'T00:00:00+08:00')-8*3600000;
   if (now<first) return 'First check '+new Date(first+singapore).toISOString().slice(0,10)+' at 16:00 SGT';

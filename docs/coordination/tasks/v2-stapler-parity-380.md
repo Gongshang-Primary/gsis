@@ -203,3 +203,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Closed rooms and occupancy
 
 [Show open rooms first and preserve dated access to closed room schedules](v2-venues-closed-488.md)
+
+### 2 January 2027 · Duty summary date boundaries
+
+[Record Sunday duty summary checks and release boundaries](v2-duty-calendar-488.md)

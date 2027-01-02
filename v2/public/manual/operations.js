@@ -197,6 +197,7 @@ const roster = {
         'Check the Roster date, SMC on duty and timetable status. Use Find a task to open a page by name. If Roster stays open past midnight in Singapore, a reminder shows both dates. Save unfinished work before changing the selected date.',
         'Open Manage school-wide absences. Review incoming reports and confirm the periods that need cover. Check Manage ad hoc relief for available teachers.',
         'Open Assign Relief. Review existing choices and unfilled periods. Use Fill gaps if current assignments should stay.',
+        'The evening check starts at 16:00 Singapore time for tomorrow only. A closed day does not move the check to a later date. The last draft check is at 06:29. The 06:30 outcome is a separate duty team notice. Check the recorded result and delivery status.',
         'Check Daily Notify and publish when ready. Verify what staff can see and review WhatsApp status separately.'
       ], ['A scheduled draft can prepare cover. The duty team decides when to release it.']),
     chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',
