@@ -9,3 +9,5 @@ Study the actual v0.9.9y code. Test the original move and reset through native i
 Local evidence includes 423 Classic, STAPLER and recess checks, 132 recovery cases and 24 browser checks. A synthetic recovery rehearsal continued to verify the original break after the school hours changed. An early rehearsal incorrectly modified synthetic settings after inserting deliberately invalid message fixtures. The corrected fixture changes the clock after Apply and before those fixtures are inserted. No live data used.
 
 Stage this revision as the compatible recovery point before enabling the additional V2 board controls. Earlier Workers cannot reopen a saved unequal count break. After new records exist use a version with this reader or a forward correction. Do not restore old school data. The separate V2 board and authenticated saved date UAT remain open.
+
+Independent testing found that the offline day snapshot stripped the original bell evidence. Both offline routes now copy the validated seventeen school starts only when needed. All seven offline day tests passed, including missing timing rejection.

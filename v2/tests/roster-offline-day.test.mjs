@@ -123,6 +123,26 @@ test('Both offline routes preserve calendar verification and the form classroom 
   }
 });
 
+test('Both offline routes retain only the school bells proving equal minutes for a moved break',()=>{
+  const day=emptyDay(date);
+  const starts=Array.from({length:17},(_,p)=>String(7+(p>>1)).padStart(2,'0')+(p%2?':30':':00'));
+  starts[9]='11:15';
+  starts[10]='11:30';
+  day.staplerDate=date;
+  day.appliedRecess={version:5,forms:[{name:'1A',level:1}],defaults:{1:[6]},
+    periodStarts:{...starts,note:'private'},breaks:[{className:'1A',periods:[8,9],defaultPeriods:[6]}]};
+  day.recess={baseName:'Lunch',activations:[
+    {id:'auto',from:date,to:date,levels:[1],followLevels:[1],periodsByLevel:{}}]};
+  const snapshot=staplerSnapshot(day).data.days[date];
+  for (const copy of [snapshot,standaloneDay(day),standaloneDay(JSON.parse(JSON.stringify(snapshot)))]) {
+    assert.deepEqual(copy.appliedRecess.periodStarts,starts);
+    assert.deepEqual(schedule(copy).demands.map(d=>d.period),[8,9]);
+  }
+  delete day.appliedRecess.periodStarts[9];
+  assert.throws(()=>staplerSnapshot(day),/period times|timing/);
+  assert.throws(()=>standaloneDay(day),/period times|timing/);
+});
+
 test('Both offline routes keep applied recess timing and explicit overrides without private fields',()=>{
   const day=emptyDay(date);
   const form={name:'1A',level:1,suffix:'Apple',venue:'Room A',contact:'hidden@school'};
