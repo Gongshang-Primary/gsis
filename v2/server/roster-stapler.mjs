@@ -75,7 +75,7 @@ function save(sql,date,version,actor,at,kind,source,snapshot) {
   }
   // Keep export evidence on the starting version only. A later draft,
   // reset or independent copy cannot supply a different import identity.
-  const {weekBasis:stamp,...contents}=snapshot;
+  const {weekBasis:stamp,classSource,...contents}=snapshot;
   const text = JSON.stringify(version ? contents : snapshot);
   // Version zero is the initial date snapshot. A new date may be empty.
   sql.exec('INSERT INTO stapler_versions VALUES(?,?,?,?,?,?)',date,version,actor,at,kind,source);
@@ -169,6 +169,13 @@ function startLinksVerified(initial,plan) {
       return a?.member.id && a.member.id===b?.member.id && !!a.member.guest===!!b.member.guest &&
         a.person?.name && a.person.name===b.person?.name && !!a.person.guest===!!b.person.guest;
     }));
+}
+// A previously scheduled lesson still generates relief when absent.
+function originalPlacements(state,initial,plan,starts) {
+  const start=state.history.at(-1);
+  if (start?.version===0 && start.kind==='Day timetable' && initial?.initialStarts &&
+      same(initial.initialStarts,starts) && startLinksVerified(initial,plan)) return initial.lessons;
+  return [];
 }
 const fields = ['id','className','groupOnly','subject','venue','periods','teachers','suspended','pit','mat','recess','defaultPeriods','coverFor','coverRefs'];
 export const operationalLesson = row => !row.pit && !row.mat && !row.recess;
@@ -568,11 +575,15 @@ function uploadedStart(sql,date,day,previewSource=false) {
 }
 
 function startingGrid(startDay,plan) {
-  const initial={...plan,lessons:seedBreaks(startDay,plan.lessons)};
+  // Save explicit absence of a catalogue or default too. A later import
+  // cannot fill either gap for an existing plan.
+  const forms=recessForms({formClasses:startDay.formClasses}).map(({name,level,venue,suffix})=>({name,level,venue,suffix}));
+  const classSource={forms,...(startDay.baselineRecess && {defaults:structuredClone(startDay.baselineRecess)})};
+  const initial={...plan,classSource,lessons:seedBreaks(startDay,plan.lessons)};
   if (startDay.formClasses?.length) {
     // Keep the dated rows even after the final lesson or recess is removed.
     // Form names identify the rows. Preserve each card's source spelling.
-    const catalogue=recessForms({formClasses:startDay.formClasses}).map(form=>form.name);
+    const catalogue=forms.map(form=>form.name);
     if (catalogue.length) {
       check(validClasses(catalogue,1000),'Check the form class names before copying.');
       initial.emptyClasses=catalogue;
@@ -973,7 +984,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     delete output.canApplyPlan;
   }
   const day=data.days?.[date];
-  let initial=rights.planStart>0 ? read(sql,date,rights.planStart) : initialPlan(sql,date,state);
+  const original=initialPlan(sql,date,state);
+  let initial=rights.planStart>0 ? read(sql,date,rights.planStart) : original;
   let proposedSetup;
   const published=staffDirectory(sql,day);
   let plan=state.version ? read(sql,date,state.version) : initial;
@@ -1200,13 +1212,13 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     const starts=output.schoolPeriodStarts;
     const proposed={date,staplerDate:date,lessons:operationalLessons(plan.lessons)};
     try {
-      const members=reviewedMembers(plan.members,initialPlan(sql,date,state));
+      const members=reviewedMembers(plan.members,original);
       const reviewDay=day || {...emptyDay(date),recess:data.recess};
       output.blocked=blocked(sql,data,date,now) || setupIssue(sql,plan) || '';
       if (!output.blocked && (staffIssue({...plan,members},reviewDay,published,operationalLesson) ||
           placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,
-            currentAbsences(sql,date,revision,state.version,now,plan,day)) ||
-          (reviewDay.recess && reviewBreaks(reviewDay,plan,state.version,starts)?.issues.length)))
+            currentAbsences(sql,date,revision,state.version,now,plan,day),originalPlacements(state,original,plan,starts)) ||
+          (reviewDay.recess && reviewBreaks(reviewDay,plan,state.version,starts,original)?.issues.length)))
         output.blocked=sponsoredReview;
       if (!output.blocked)
         output.venueImpact={date,version:state.version,...venueImpact(sql,day,proposed,starts,now)};
@@ -1250,7 +1262,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     const proposed=action==='validate' ? {...(proposedSetup || plan),lessons:output.preview} : plan;
     const reviewDay=day || {...emptyDay(date),recess:data.recess};
     if (initial && reviewDay.recess) {
-      const review=reviewBreaks(reviewDay,proposed,state.version+(action==='validate'?1:0),preferences(sql).timing.periodStarts);
+      const review=reviewBreaks(reviewDay,proposed,state.version+(action==='validate'?1:0),output.schoolPeriodStarts,initial);
       if (review) output.recessReview=review;
     }
     let staffBlock='';
@@ -1268,9 +1280,11 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       }
     }
     output.blocked=blocked(sql,data,date,now) || setupIssue(sql,proposed) || staffBlock || output.recessReview?.issues[0] || '';
+    const starting=originalPlacements(state,initial,proposed,output.schoolPeriodStarts);
+    if (starting.length) output.canCheckOriginalPlacement=true;
     if (!output.blocked) {
       output.blocked=placementIssue(proposed.lessons,
-        operational.lessons,proposed.staff,output.currentAbsences);
+        operational.lessons,proposed.staff,output.currentAbsences,starting);
       if (output.blocked) output.placementBlocked=true;
     }
   }
@@ -1328,7 +1342,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   // A tab opened before clock review cannot show which bells the editor
   // checked. Keep its confirmed version and ask the editor to refresh.
   check(Array.isArray(command.reviewedStarts),'Refresh Roster and review the school times before applying.',409);
-  reviewedClock(sql,command.reviewedStarts);
+  const starts=reviewedClock(sql,command.reviewedStarts);
   const reason=blocked(sql,previous,date,now);
   check(!reason,reason,409);
   const day=previous.days?.[date] || {
@@ -1338,7 +1352,8 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   const plan=read(sql,date,state.version);
   const issue=setupIssue(sql,plan);
   check(!issue,issue,409);
-  const members=plan.members ? reviewedMembers(plan.members,initialPlan(sql,date,state)) :
+  const initial=initialPlan(sql,date,state);
+  const members=plan.members ? reviewedMembers(plan.members,initial) :
     [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
   const published=staffDirectory(sql,day);
   const staffBlock=staffIssue({...plan,members},day,published,operationalLesson);
@@ -1348,7 +1363,8 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   let availability;
   try { availability=currentAbsences(sql,date,revision,state.version,now,plan,day); }
   catch { throw new Problem('Current absences are unavailable. Refresh the plan before applying.',503); }
-  const conflict=placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,availability);
+  const conflict=placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,availability,
+    originalPlacements(state,initial,plan,starts));
   check(!conflict,sponsored ? sponsoredReview : conflict,409);
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
   const lessons=operationalLessons(validated(date,plan.staff,plan.lessons,plan)).map(row=>({...row,teachers:row.teachers.map(id=>{
@@ -1357,7 +1373,8 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   })}));
   // Preserve the operational staff and every existing absence. New staff
   // enter with blank availability and weekly R, never inherited balances.
-  const staff=day.staff.slice();
+  const labels=new Map(plan.staff.filter(p=>!p.guest).map(p=>[teachers.get(p.id),p.name]));
+  const staff=day.staff.map(p=>labels.has(p.id) ? {...p,name:labels.get(p.id)} : p);
   const present=new Map(staff.map(p=>[p.id,p]));
   const needed=new Set(lessons.flatMap(row=>row.teachers));
   const missing=plan.staff.filter(p=>!p.guest && !present.has(teachers.get(p.id)));
@@ -1367,13 +1384,13 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
     const row=directory || member?.fromDeploy ? directory?.byId.get(member?.id) : member;
     if (!row?.group && !needed.has(member?.id)) continue;
     check(row?.group && row.group!=='Daily ad hoc','Check this plan’s missing teacher in Deploy before applying.',409);
-    staff.push({id:row.id,name:row.name || p.name,group:row.group,...openingCap(row),
+    staff.push({id:row.id,name:p.name,group:row.group,...openingCap(row),
       baseline:true,available:'',quota:''});
   }
   for (const id of needed) check(present.get(id)?.group!=='Daily ad hoc',
     'A planned teacher is now marked daily ad hoc. Review the staff list.',409);
-  const updated={...day,staff,lessons,staplerDate:date,appliedRecess:appliedBreaks(day,plan,state.version)};
-  if (updated.recess) checkBreaks(updated,preferences(sql).timing.periodStarts);
+  const updated={...day,staff,lessons,staplerDate:date,appliedRecess:appliedBreaks(day,plan,state.version,initial)};
+  if (updated.recess) checkBreaks(updated,starts);
   try { schedule(updated); }
   catch (e) { throw new Problem(e.message); }
   sql.exec('INSERT INTO stapler_applied VALUES(?,?,?,?)',date,state.version,user.email,now);
@@ -1404,6 +1421,13 @@ export function guardStapler(sql,previous,data,importing=false) {
     if (!before && !after) continue;
     check(before && after && same(before.lessons,after.lessons),
       'Edit the applied timetable in STAPLER for '+day+'.',409);
+    const names=new Map(after.staff.map(p=>[p.id,p.name]));
+    const changed=before.staff.filter(p=>names.get(p.id)!==p.name);
+    if (changed.length) {
+      const members=appliedMembers(sql,day);
+      check(members && changed.every(p=>!members.has(p.id) && !before.lessons.some(row=>row.teachers.includes(p.id))),
+        'Edit applied teacher names in STAPLER for '+day+'.',409);
+    }
   }
 }
 
@@ -1427,6 +1451,7 @@ export function originalSource(sql,date) {
   const lessons=operationalLessons(plan?.lessons || []);
   if (!lessons?.length) return null;
   const grid={date,staff:plan.staff,lessons};
+  if (plan.classSource) grid.formClasses=plan.classSource.forms.map(({name,level})=>({name,level}));
   // The oldest direct snapshots predate private planner membership.
   if (!Object.hasOwn(plan,'members')) return {grid};
   const aliases=new Map();

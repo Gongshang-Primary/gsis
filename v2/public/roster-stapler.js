@@ -1810,7 +1810,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       const {operational}=state;
       refreshPlacement=()=>{
         const availability=absences.snapshot();
-        const issue=placementIssue(lessons,operational || [],staff,availability);
+        const issue=placementIssue(lessons,operational || [],staff,availability,
+          state.canCheckOriginalPlacement ? state.startLessons : []);
         const stale=availability && availability.revision!==revision && confirmedVersion===version && !changed();
         warning.textContent=issue || (stale ? 'Refresh Roster before applying this version.' : '');
         warning.hidden=!warning.textContent;

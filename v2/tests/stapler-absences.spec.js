@@ -21,6 +21,11 @@ async function open(page,role='manager') {
     window.snapshot=(revision,p)=>({date,version:1,revision,checkedAt:new Date(4070872800000+revision).toISOString(),
       records:[{staffId:'a',periods:[p]}]});
     window.liveData=snapshot(3,2);
+    window.changedBaseline=()=>{
+      base.operational=[];
+      base.canCheckOriginalPlacement=true;
+      window.liveData={...snapshot(3,1),records:[{staffId:'a',periods:[1,2]}]};
+    };
     window.revoke=()=>{base.canApply=false;};
     window.refresh=()=>snapshot(4,4);
     const ctx={user,status(){},stapler:async input=>{
@@ -146,4 +151,17 @@ test('A changed placement updates its warning on move, refresh, undo and retry w
   await expect(warning).toContainText('One · P2');
   await expect(page.locator('body')).not.toContainText('Private details');
   await expect(page.getByRole('button',{name:'Undo'})).toBeEnabled();
+});
+test('A verified original lesson remains valid after a baseline edit but a new period is blocked',async({page})=>{
+  await open(page);
+  await page.evaluate(()=>window.changedBaseline());
+  await click(page,'Start editing');
+  await expect(cell(page,1)).toContainText('Reported absent');
+  const warning=page.getByText(/Reassign new lessons for absent teachers/);
+  await expect(warning).toBeHidden();
+  await cell(page,1).getByRole('button').click();
+  await cell(page,2).click();
+  await expect(warning).toContainText('One · P2');
+  await click(page,'Undo');
+  await expect(warning).toBeHidden();
 });

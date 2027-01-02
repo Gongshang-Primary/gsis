@@ -7,6 +7,7 @@ import { rowKey } from '../server/wa-roster.mjs';
 import { checkOpeningRecord } from '../server/roster-opening-ledger.mjs';
 import {validateSavedPattern} from '../server/roster-source-evidence.mjs';
 import { importedLessonsByTeacher } from '../server/roster-baselines.mjs';
+import {recessForms,validateBaselineRecess} from '../public/roster-rules.js';
 import {appliedBreaks} from '../server/stapler-recess.mjs';
 import {validClasses} from '../public/stapler-classes.js';
 import {validFormLevels} from '../public/stapler-cohorts.js';
@@ -333,6 +334,14 @@ function plans(table,data,sql) {
       }
       check(Object.keys(receipt).every(key=>keys.includes(key)));
     }
+    if (plan.classSource!==undefined) {
+      const {forms,defaults}=plan.classSource;
+      check(version===0 && kind==='Day timetable' && Array.isArray(forms) &&
+        Object.keys(plan.classSource).every(k=>k==='forms' || k==='defaults') &&
+        same(forms.map(f=>f.name),plan.emptyClasses || []) &&
+        same(forms,recessForms({formClasses:forms}).map(({key,...form})=>form)));
+      if (defaults!==undefined) validateBaselineRecess(defaults);
+    }
     if (plan.customClasses!==undefined) check(validClasses(plan.customClasses));
     if (plan.formLevels!==undefined) {
       check(validFormLevels(plan.formLevels,plan.customClasses) && validClasses(plan.emptyClasses,1000));
@@ -411,7 +420,8 @@ function plans(table,data,sql) {
     if (day.staplerDate) check(active.has(day.date) && day.staplerDate===day.date);
     if (day.appliedRecess!==undefined) {
       const version=appliedVersions.get(day.date);
-      check(version && same(day.appliedRecess,appliedBreaks(day,records.get(byDay(day.date,version)),version)));
+      check(version && same(day.appliedRecess,appliedBreaks(day,records.get(byDay(day.date,version)),version,
+        records.get(byDay(day.date,0)))));
     }
   }
   return {baselines:saved.length,versions:versions.length,appliedDays:active.size};

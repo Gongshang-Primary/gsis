@@ -2397,3 +2397,97 @@ test('A scoped approval without explicit Apply authority never acquires it from 
     venueReview:{date,version:2,count:0}}),denied);
   assert.equal(f.call(author).appliedVersion,null);
 });
+test('A saved date retains baseline labels, empty forms and recess defaults while operational R stays current',t=>{
+  const f=fixture(t), day=followRecess(f);
+  const start=f.acquire(officer);
+  const saved=f.call(officer,'save',{...command(start),lessons:start.lessons.filter(r=>!r.recess)});
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  const original=structuredClone(day);
+  day.staff[0].name='Later label';
+  day.staff[0].quota='9';
+  day.formClasses=[{name:'4Z',level:4}];
+  day.baselineRecess={4:[9]};
+  writeRoster(f.sql,f.data);
+  const reopened=f.call(officer);
+  assert.deepEqual(reopened.staff,start.staff);
+  assert.deepEqual(reopened.recessReview.after,confirmed.recessReview.after);
+  const activated=f.activate(officer,command(confirmed,start.token));
+  const applied=activated.days[date];
+  assert.equal(applied.staff[0].name,original.staff[0].name);
+  assert.equal(applied.staff[0].quota,'9');
+  assert.deepEqual(applied.appliedRecess.defaults,original.baselineRecess);
+  assert.deepEqual(applied.appliedRecess.forms.map(r=>r.name),['4A','4B']);
+  assert.deepEqual(duties(applied),duties(original));
+  assert.equal(publishedTimetable(f.sql,date).day.staff[0].name,original.staff[0].name);
+  const changed=structuredClone(activated);
+  changed.days[date].staff[0].name='After activation';
+  assert.throws(()=>guardStapler(f.sql,activated,changed),conflict);
+  changed.days[date].staff[0].name=original.staff[0].name;
+  changed.days[date].staff[0].quota='3';
+  assert.doesNotThrow(()=>guardStapler(f.sql,activated,changed));
+  assert.deepEqual(activated.days[other],f.data.days[other]);
+  assert.equal(day.staff[0].name,'Later label');
+});
+
+test('A verified starting assignment still needs cover after its baseline lesson disappears',t=>{
+  const f=fixture(t), open=f.acquire();
+  const lessons=open.lessons.map(l=>({...l,venue:'Outdoor event'}));
+  const draft=f.call(officer,'save',{...command(open),lessons});
+  const day=f.data.days[date];
+  day.lessons=[];
+  writeRoster(f.sql,f.data);
+  const approved=f.call(officer,'confirm',command(draft,open.token));
+  assert.equal(approved.blocked,'');
+  const updated=f.activate(officer,command(approved,open.token)).days[date];
+  assert.equal(updated.lessons[0].venue,'Outdoor event');
+  assert.equal(schedule(updated).demands.filter(d=>d.period===1).length,1);
+  assert.deepEqual(updated.absences,day.absences);
+});
+
+test('An independent copy from another date cannot assign a new class to an absent teacher',t=>{
+  const f=fixture(t);
+  const source=confirm(f);
+  f.call(officer,'release',source);
+  f.data.days[other].lessons=[];
+  writeRoster(f.sql,f.data);
+  const opened=f.call(officer,'acquire',{date:other,revision:1,version:0,copy:{date,version:source.version}});
+  const saved=f.call(officer,'save',{...command(opened),lessons:opened.lessons});
+  const ready=f.call(officer,'confirm',command(saved,opened.token));
+  assert.match(ready.blocked,/Reassign new lessons/);
+  assert.throws(()=>f.activate(officer,command(ready,opened.token)),conflict);
+});
+test('A later catalogue or default cannot fill a gap in the original evidence',t=>{
+  const f=fixture(t), ready=confirm(f);
+  const changed=f.data.days[date];
+  changed.formClasses=[{name:'4Z',level:4}];
+  changed.baselineRecess={4:[9]};
+  changed.lessons=[{...changed.lessons[0],className:'4Z'}];
+  writeRoster(f.sql,f.data);
+  const applied=f.activate(officer,ready).days[date];
+  assert.equal(applied.appliedRecess.defaults,undefined);
+  assert.deepEqual(applied.appliedRecess.forms.map(row=>row.name),['4A']);
+  assert.deepEqual(applied.appliedRecess.originalForms,['4A']);
+  assert.deepEqual(originalGrid(f.sql,date).formClasses,[]);
+  assert.equal(f.call(officer).classSource,undefined);
+});
+
+test('A changed lesson for an absent teacher cannot inherit the starting slot',t=>{
+  const f=fixture(t), open=f.acquire(), day=f.data.days[date];
+  day.lessons=[];
+  writeRoster(f.sql,f.data);
+  const lessons=open.lessons.map(l=>({...l,subject:'Music'}));
+  const saved=f.call(officer,'save',{...command(open),lessons});
+  const ready=f.call(officer,'confirm',command(saved,open.token));
+  assert.match(ready.blocked,/Reassign new lessons/);
+  assert.throws(()=>f.activate(officer,command(ready,open.token)),conflict);
+});
+
+test('Earlier snapshots without recorded forms still use their existing Apply rules',t=>{
+  const f=fixture(t), day=followRecess(f), ready=confirm(f);
+  f.sql.exec("UPDATE stapler_chunks SET content=json_remove(content,'$.classSource') WHERE version=0");
+  const activated=f.activate(officer,ready);
+  const applied=activated.days[date];
+  assert.deepEqual(applied.appliedRecess.defaults,day.baselineRecess);
+  assert.deepEqual(applied.appliedRecess.forms.map(row=>row.name),['4A','4B']);
+  assert.equal(originalGrid(f.sql,date).formClasses,undefined);
+});
