@@ -1,3 +1,4 @@
+import { adaptEditorModel } from './classic-model.mjs';
 // Embed the original 0.9.9y editor without its online or local storage clients.
 import { readFile, writeFile } from 'node:fs/promises';
 import { adaptTeachers, teacherPicker } from './classic-teachers.mjs';
@@ -54,6 +55,8 @@ function workspace(source,bridge) {
   replace("dateListCache=null;s.undo.push({plan:s.plan", "s.ctx.checkEdit(next);dateListCache=null;s.undo.push({plan:s.plan");
   // Only Classic move and pit commands change exactly one lesson. Carry
   // that fact along the history edge in either direction, never on a plan.
+  replace('apply(previous,value,{previous:s.nativeImport?previous:s.data.plan})',
+    'apply(previous,value,{localLesson:true,previous:s.nativeImport?previous:s.data.plan})');
   replace('mark(s,next);tell(s,(unplaced',
     "mark(s,next,s.nativeImport,['move','pit'].includes(value.type)?value.tileId:null);tell(s,(unplaced");
   replace('function mark(s,next,nativeImport=s.nativeImport){',
@@ -77,7 +80,8 @@ function workspace(source,bridge) {
     "if(!slots.size)return;root.querySelectorAll('[data-target=\"teacher\"][data-row][data-period]').forEach(cell=>");
   // A V2 draft uses the same conversion as a file import. The verified
   // dated snapshot decides comparison eligibility.
-  replace('if(!s.showComparison||s.nativeImport)return [];','if(!s.showComparison)return [];');
+  replace('if(!s.showComparison||s.nativeImport)return [];',
+    'if(!s.showComparison)return [];if(Array.isArray(s.data.comparisonGhosts))return s.data.comparisonGhosts;');
   replace("const available=!s.nativeImport&&s.data.comparisonAvailable===true,issues=s.nativeImport?['Save the imported draft to refresh baseline comparison for its own periods and identities.']:s.data.comparisonIssues||[];",
     'const available=s.data.comparisonAvailable===true,issues=s.data.comparisonIssues||[];');
   // Blank and retimed plans can have staff with no matching original card.
@@ -170,29 +174,11 @@ function workspace(source,bridge) {
 const bridge=await readFile(new URL('../offline/editor-bridge.js',import.meta.url),'utf8');
 const scripts=await Promise.all(['jszip.min.js','converter.js','roster-model.js','roster-export.js',
   'roster-stapler-model.js','roster-stapler-export.js'].map(read));
-scripts[4]=adaptComparison(adaptBulkModel(scripts[4]));
+scripts[4]=adaptEditorModel(adaptBulkModel(scripts[4]));
 scripts.push(teacherPicker(await read('roster-operations-ui.js')));
 scripts.push(workspace(await read('roster-stapler-ui.js'),bridge));
 await write('js',scripts.join('\n;\n'));
 
-function adaptComparison(model) {
-  function change(anchor,value) {
-    if(model.split(anchor).length!==2) throw Error('Review STAPLER model near '+anchor);
-    model=model.replace(anchor,()=>value);
-  }
-  // Both outputs describe the same effective day. Resolve normalised class
-  // names once per comparison, including the first match used by Classic.
-  change('effective=new Map(effectiveDay(plan).teachers.map(t=>[t.staffId,t]));',
-    'current=effectiveDay(plan),effective=new Map(current.teachers.map(t=>[t.staffId,t])),byName=new Map();'+
-    'for(const row of plan.classes){const key=classKey(row.name);if(!byName.has(key))byName.set(key,row);}');
-  change('const cls=plan.classes.find(c=>classKey(c.name)===classKey(name));if(cls)classIds.push(cls.id);',
-    'const cls=byName.get(classKey(name));if(cls)classIds.push(cls.id);');
-  change('after=slots(effectiveDay(plan))','after=slots(current)');
-  // Rechecking a frozen history item against the V2 baseline must not
-  // discard its immutable status. Mutable imports still need fresh proof.
-  change('  return acceptStored(plan);','  return validated.get(plan)?.immutable?plan:acceptStored(plan);');
-  return model;
-}
 const css=await Promise.all(['roster.css','roster-operations.css','roster-stapler.css'].map(read));
 css.push(await readFile(new URL('../offline/editor-bridge.css',import.meta.url),'utf8'));
 await write('css',css.join('\n'));

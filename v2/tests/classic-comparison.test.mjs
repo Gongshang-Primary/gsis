@@ -23,12 +23,14 @@ test('Classic compares unsaved teacher, class, venue and group edits against the
   assert.equal(clean.comparisonAvailable,true);
   assert.deepEqual(clean.comparisonIssues,[]);
   assert.deepEqual(clean.comparisonDifferences,[]);
+  assert.deepEqual(clean.comparisonGhosts,[]);
   assert.ok(clean.comparisonTiles.every(t=>!t.changedMembership));
   assert.deepEqual(clean.comparisonTiles.map(t=>[t.teacherId,t.period,t.classIds,t.group]),
     [2,3].map(p=>['a',p,['form:4a','form:4b'],'Blue']));
   const tileId=plan.tiles.find(t=>t.period===2).id;
   const edit=model.apply(plan,{type:'edit',tileId,patch:{group:'Red',venue:'Gym',classIds:['form:4a']}});
   const before=structuredClone(edit), changed=compare(edit).comparisonDifferences;
+  assert.deepEqual(compare(edit).comparisonGhosts.map(t=>t.period),[2]);
   assert.deepEqual(changed,[{kind:'changed',staffId:'a',name:'One',period:2,startMinutes:480,endMinutes:510,
     before:['Art','4A, 4B','Hall','Blue'],after:['Art','4A','Gym','Red']}]);
   assert.deepEqual(edit,before);
@@ -78,6 +80,7 @@ test('Classic cannot mistake a copy, altered source, broken link or unverifiable
     const result=classicComparison(source,draft,model);
     assert.equal(result.comparisonAvailable,false);
     assert.deepEqual(result.comparisonTiles,[]);
+    assert.deepEqual(result.comparisonGhosts,[]);
     assert.deepEqual(result.comparisonDifferences,[]);
     assert.ok(result.comparisonIssues.length);
   };
