@@ -2305,6 +2305,44 @@ test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a coh
     await expect(lower.locator('[data-recess-group]')).toHaveCount(5);
     await expect(frame.locator('[data-comparison-status]')).toContainText('available for comparison');
     await expect(frame.locator('[data-cell-differences] summary')).toContainText('Cell differences (0)');
+    const samples=await frame.locator('body').evaluate(async(body,count)=>{
+      const cells=[...body.querySelectorAll('.planner-grid tbody td')];
+      const frames=[];
+      const at=(view,p)=>body.querySelector('[data-pane="'+view+'"] tbody tr [data-period="'+p+'"]');
+      const frame=()=>new Promise(requestAnimationFrame);
+      const measure=async(action,element)=>{
+        await frame();
+        const start=performance.now();
+        element.click();
+        const script=performance.now();
+        void body.offsetHeight;
+        const layout=performance.now();
+        await frame();
+        frames.push({action,script:script-start,layout:layout-start,frame:performance.now()-start});
+      };
+      for(let i=0;i<count;i++){
+        const pane=i%2?'teacher':'class', card=at(pane,0).querySelector('[data-tile]');
+        const id=card.dataset.tile;
+        if(card.classList.contains('selected')) card.click();
+        await measure('select',card);
+        for(const [action,element,p] of [
+          ['move',at(pane,9),9],['undo',body.querySelector('[data-undo]'),0],
+          ['redo',body.querySelector('[data-redo]'),9],['restore',body.querySelector('[data-undo]'),0],
+        ]){
+          await measure(action,element);
+          for(const view of ['teacher','class']){
+            const selected=at(view,p).querySelector('[data-tile][aria-pressed="true"]');
+            if(selected?.dataset.tile!==id || Boolean(at(view,0).querySelector('.ghost'))!==(p===9))
+              throw Error(action+' did not update the selected card and comparison in '+view);
+          }
+          if(cells.some(cell=>!cell.isConnected)) throw Error(action+' replaced grid cells');
+        }
+      }
+      return frames;
+    },Number(process.env.STAPLER_BENCHMARK || 1));
+    if(process.env.STAPLER_BENCHMARK) console.log('STAPLER timings in ms',JSON.stringify(samples));
+    await frame.getByRole('button',{name:'Clear selection'}).click();
+    await expect(frame.locator('[data-cell-differences] summary')).toContainText('Cell differences (0)');
     await expect.poll(()=>upper.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThan(3);
     await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(1080);
     await page.setViewportSize({width:1280,height:720});

@@ -111,3 +111,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Dated sources
 
 [Worksheet review](v2-stapler-dated-rows-464.md) follows SRC 291 and 292. Classic first. Keep each date separate, preserve original comparison and review all name, venue and duty differences. Only synthetic verification belongs in source control. The school drafts remain separate from release authority.
+
+### 2 January 2027 · Grid performance
+
+[Measure a single lesson move](v2-stapler-grid-performance-465.md) covers both original grids, selection, history, keyboard focus and recovery. No Classic changes.
