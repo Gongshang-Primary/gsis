@@ -4,7 +4,9 @@ import ExcelJS from 'exceljs';
 import { readFile } from 'node:fs/promises';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
-import { emptyDay } from '../public/suite-roster-policy.js';
+import { emptyDay, display } from '../public/suite-roster-policy.js';
+import { whatsapp } from '../server/wa.mjs';
+import { preferences } from '../server/wa-settings.mjs';
 import { reviewItems } from './reviewed-plan.mjs';
 
 const first='2099-01-05', second='2099-01-06';
@@ -41,7 +43,7 @@ async function harness(page,{socket=false,incoming=false,confirmed=false,dropDec
         JSON.stringify({directoryName:p.name,email:p.id+'@gsps.edu.sg'}));
     } else day.absences=day.staff.map(p=>({id:p.id,staff:p.id,periods:'2-3'}));
   }
-  const viewer=incoming ? {email:'peer@gsps.edu.sg',role:'user'} : admin;
+  let viewer=incoming ? {email:'peer@gsps.edu.sg',role:'user'} : admin;
   if (incoming) {
     day.staff.push({...day.staff[0],id:'peer',name:'Peer'});
     sql.exec('INSERT INTO contact_profiles VALUES(?,?)','peer',
@@ -76,8 +78,8 @@ async function harness(page,{socket=false,incoming=false,confirmed=false,dropDec
     if (pathname==='/v2/api/session') return route.fulfill({json:{...viewer,enabled:true}});
     if (pathname.startsWith('/v2/roster/api/')) {
       const action=pathname.split('/').at(-1);
-      if(action==='whatsapp') return route.fulfill({json:{pending:[]}});
       const body=route.request().postDataJSON();
+      if(action==='whatsapp' && body?.operation!=='ack') return route.fulfill({json:{pending:[]}});
       traffic.push({action,body});
       if (dropDecisionCheck && action==='decision-check') {
         dropDecisionCheck=false;
@@ -89,7 +91,9 @@ async function harness(page,{socket=false,incoming=false,confirmed=false,dropDec
       }
       db.exec('BEGIN');
       try {
-        const result=suite.run('roster',action,viewer,body);
+        const result=action==='whatsapp'
+          ? await whatsapp({sql,suite,env:{}},viewer,body,()=>{throw Error('Unexpected outbound request');})
+          : suite.run('roster',action,viewer,body);
         db.exec('COMMIT');
         if (dropDecision && action==='save' && body.operationId) return route.abort();
         if (dropPublication && action==='save' && body.data?.archive?.length) return route.abort();
@@ -109,6 +113,10 @@ async function harness(page,{socket=false,incoming=false,confirmed=false,dropDec
       name.endsWith('.css')?'text/css':name.endsWith('.js')?'text/javascript':'image/png'});
   });
   return {sql,traffic,errors,read:()=>readRoster(sql),releaseReport:firstReport?.resolve,
+    as(user){viewer=user;},
+    state:(user=admin)=>suite.run('roster','state',user),
+    save:(data,user=admin)=>suite.run('roster','save',user,{
+      expectedActor:user.email,expectedRole:user.role,revision:suite.run('roster','state',user).revision,data}),
     restart(){suite=start({...sql});},
     close(){firstReport?.resolve();db.close();},
     reports:absenceCalendar=>writeRoster(sql,{...readRoster(sql),absenceCalendar}),
@@ -392,6 +400,121 @@ test('two teachers can review a shared class with separate instructions and a si
     expect(f.read().days[first].assignments).toEqual([]);
     expect(f.read().exchange?.requests || []).toEqual([]);
     expect(f.traffic.filter(r=>r.action==='report')).toHaveLength(2);
+    expect(f.errors).toEqual([]);
+  } finally {f.close();}
+});
+
+test('two shared reports reach the right published colleagues without private notes',async({page})=>{
+  test.setTimeout(120000);
+  const f=await harness(page,{batch:true});
+  const button=(name,scope=page)=>scope.getByRole('button',{name,exact:true});
+  const dialog=page.getByRole('dialog');
+  const enter=async(user,hash)=>{
+    await page.goto('about:blank');
+    f.as(user);
+    await page.goto(opener+hash);
+  };
+  const colleague=id=>({role:'user',email:id+'@gsps.edu.sg'});
+  try {
+    await page.goto(opener+'#Report');
+    const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+    for (const name of ['teacher','second']) {
+      await alias.fill(name);
+      await alias.press('Enter');
+      await expect(alias).toHaveValue('');
+    }
+    for (const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+    await button("I'm not available during the above selected periods").click();
+    for (const [name,p,cover] of [['teacher',2,'Spare'],['second',3,'Free']]) {
+      await page.getByLabel('Absent teacher',{exact:true}).selectOption(name+'@gsps.edu.sg');
+      await page.getByLabel('Instructions for P2 to P3').fill('Activities from '+name);
+      await page.getByLabel('Note for this teacher and date').fill('Confidential office note for '+name);
+      await button('Own arrangements').click();
+      await button('P'+p+' · Math · 2A + 2B · Hall').click();
+      await button('Cover by '+cover+' Example · P'+p).click();
+      await button('Keep arrangements').click();
+    }
+    f.releaseReport();
+    await button('Submit absence').click();
+    await expect(page.locator('#status')).toContainText('Absence saved · '+first);
+    const reports=f.read().absenceCalendar;
+    expect(reports).toHaveLength(2);
+    for (const staffId of ['second','teacher']) {
+      const report=reports.find(r=>r.email===colleague(staffId).email);
+      expect(report.generalNote).toBe('Confidential office note for '+staffId);
+      f.save({confirmRelief:{date:first,id:report.id,staffId,periods:[2,3],confirmed:true}});
+      const data=f.read();
+      expect(display(data.days[first]).map(row=>row.period)).toEqual(staffId==='second'?[]:[2,3]);
+      expect(data.exchange.requests).toEqual([]);
+    }
+    await enter(admin,'#Lesson%20cover');
+    for (const p of [2,3]) {
+      await button('Review request for P'+p).click();
+      await button('Send request',dialog).click();
+      await expect(dialog).toHaveCount(0);
+    }
+    const peers=[['spare',2],['free',3]];
+    const requests=f.read().exchange.requests;
+    expect(requests).toHaveLength(2);
+    for (const [index,[id]] of peers.entries()) {
+      await enter(colleague(id),'&peerRequest='+requests[index].id+'#myReliefDuties');
+      await button('Accept').click();
+      await button('Accept',dialog).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(button('Accept')).toHaveCount(0);
+    }
+    await enter(admin,'#assignRelief');
+    await button('Publish').click();
+    await dialog.getByRole('combobox').selectOption('quiet');
+    await button('Review publication',dialog).click();
+    await button('Publish quietly',dialog).click();
+    await expect(dialog).toHaveCount(0);
+    expect(f.read().archive[0].noticeMode).toBe('quiet');
+    for (const [id,p] of peers) {
+      await enter(colleague(id),'#myReliefDuties');
+      const assigned=page.getByRole('row').filter({hasText:'Peer arrangement'});
+      await expect(assigned).toHaveCount(1);
+      await expect(assigned).toContainText('P'+p);
+      await expect(page.locator('body')).not.toContainText('Confidential');
+      await page.getByRole('heading',{name:'Updates to acknowledge · 1'}).click();
+      await button('Review '+first).click();
+      const rows=dialog.locator('li');
+      await expect(rows).toHaveCount(1);
+      for (const label of ['P'+p,'2A','2B','Math','Hall',p===2?'08:00':'08:30',p===2?'08:30':'09:00'])
+        await expect(rows).toContainText(label);
+      const text=await rows.innerText();
+      for (const who of ['teacher','second']) expect(text.split('Activities from '+who)).toHaveLength(2);
+      expect(text).not.toContain('Confidential');
+      await button('Acknowledge',dialog).click();
+      await expect(dialog).toHaveCount(0);
+      expect(f.state(colleague(id)).waDuties[first].acknowledged).toBe(true);
+    }
+    const previous=f.read(), rows=display(previous.days[first]);
+    const original=previous.archive[0].id;
+    const acknowledgements=()=>f.sql.exec('SELECT publication,staff FROM wa_ack ORDER BY staff').toArray();
+    for(const [id] of peers) expect(JSON.stringify(f.state(colleague(id)))).not.toContain('Confidential');
+    expect(acknowledgements()).toEqual(['free','spare'].map(staff=>({publication:original,staff})));
+    expect(f.errors).toEqual([]);
+    // Only P3 ends later. P2 must keep its original receipt.
+    const settings=preferences(f.sql);
+    settings.timing.periodStarts[4]='09:10';
+    f.sql.exec('INSERT OR REPLACE INTO wa_preferences VALUES(1,?)',JSON.stringify(settings));
+    const latest={id:crypto.randomUUID(),date:first,rows,at:new Date().toISOString(),noticeMode:'quiet'};
+    f.save({...previous,archive:[...previous.archive,latest],published:{[first]:rows}});
+    const peer=colleague('free');
+    await expect(whatsapp({sql:f.sql,suite:{role:()=>peer.role}},peer,
+      {expectedActor:peer.email,date:first,publication:original,operation:'ack'},
+      ()=>{throw Error('Unexpected outbound request');})).rejects.toMatchObject({status:409});
+    expect(f.state(peer).waDuties[first]).toMatchObject({publication:latest.id,acknowledged:false});
+    expect(f.state(colleague('spare')).waDuties[first]).toMatchObject({publication:latest.id,acknowledged:true});
+    expect(acknowledgements()).toHaveLength(3);
+    await enter(peer,'&publication='+original+'#myReliefDuties');
+    await button('Acknowledge my duties').first().click();
+    await expect(dialog).toContainText('Now 08:30 to 09:10 · Earlier 08:30 to 09:00');
+    await expect(dialog).toContainText('This message links to an earlier roster');
+    await button('Acknowledge',dialog).click();
+    await expect(dialog).toHaveCount(0);
+    expect(acknowledgements()).toHaveLength(4);
     expect(f.errors).toEqual([]);
   } finally {f.close();}
 });
