@@ -240,6 +240,9 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy(), decis
     for (const n of a.periods) recorded.get(a.staffId).add(n);
   }
   const absent = (id, p) => recorded.get(id)?.has(p) === true;
+  // With no active absence there is no cover to classify. Empty staff
+  // lists still need the usual shared lesson handling.
+  const checkOnly = !recorded.size && lessons.every(l => l.staffIds?.length);
   // A single effective lesson may be entered as one row per period. Follow
   // V1 lessonIdentity across identical timetable cells, including the full
   // co-teacher set. Keep individual lesson and demand IDs for saved decisions.
@@ -274,6 +277,7 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy(), decis
   for (const l of lessons) {
     if (!identity(l.id) || !integer(l.period, 0, 39) || !Array.isArray(l.staffIds))
       fail('Invalid effective lesson.');
+    if (checkOnly) continue;
     if (matches(l.subject, policy.noReliefSubjects)) continue;
     if (!l.classId || l.groupOnly || !matches(l.subject, policy.sharedCoverSubjects) || !l.venueId) {
       individual(l);
