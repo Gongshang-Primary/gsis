@@ -92,3 +92,38 @@ test('partial additions retain general notes and instructions outside the replac
   assert.deepEqual(next.worksheet.entries.map(e=>e.instruction),['Unlock first','Meet visitors']);
   assert.throws(()=>checkWorksheet(next.worksheet,'2027-01-07',next.lessons));
 });
+
+test('a day of explicit blanks clears those active rows only and needs a nonempty teacher list',()=>{
+  const p=structuredClone(plan);
+  p.lessons.push({...p.lessons[0],id:'keep',teachers:['b']});
+  const f={...input(),mode:'teachers',represented:['Example One'],rows:[],notes:[]};
+  const result=prepareRows(f,p);
+  assert.deepEqual(result.issues,[]);
+  assert.deepEqual(result.removed.map(r=>r.id),['old']);
+  assert.deepEqual(result.lessons,p.lessons.slice(1));
+  for(const represented of [undefined,[],['Example One','Example One'],['Example']])
+    assert.ok(prepareRows({...f,represented},p).issues.length);
+  for(const mode of ['replace','overlay'])
+    assert.ok(prepareRows({...input(),mode,rows:[]},p).issues.length);
+});
+
+test('an unrelated overlay preserves a changed duty as a dated note without assigning its instructions',()=>{
+  const p=structuredClone(plan),initial=prepareRows(input(),p);
+  Object.assign(p,{lessons:initial.lessons,worksheet:initial.worksheet});
+  const duty=p.lessons.find(r=>r.subject==='Gate duty');
+  duty.venue='Classroom';
+  const f={...input(),notes:[],mode:'overlay',rows:[
+    {ref:'H3',periods:[9],subject:'Duty',classes:[],teachers:['Example Two'],instruction:'Bring folder'},
+  ]};
+  const next=prepareRows(f,p);
+  assert.deepEqual(next.issues,[]);
+  assert.equal(next.archived,1);
+  assert.deepEqual(next.worksheet.entries.map(e=>e.ref),['H3']);
+  assert.match(next.worksheet.notes.at(-1),/B6.*Example One.*Gate duty.*Side gate.*\nMeet visitors/);
+  assert.doesNotMatch(next.worksheet.notes.at(-1),/Classroom/);
+  assert.deepEqual(instructionStatus(next.worksheet,next.lessons),[true]);
+  assert.equal(initial.worksheet.entries[0].instruction,'Meet visitors');
+  assert.throws(()=>checkWorksheet(initial.worksheet,date,p.lessons),/B6/);
+  const repeat=prepareRows(f,{...p,...next});
+  assert.deepEqual(repeat.worksheet.notes,next.worksheet.notes);
+});

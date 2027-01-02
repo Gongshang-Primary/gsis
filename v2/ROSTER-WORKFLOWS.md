@@ -220,3 +220,7 @@ The following example replaces one teacher’s entire day, including blank perio
 ```
 
 Planning notes are private to people with plan access. They stay with the saved revision. Open Planning notes inside the planner or expand them in Plan management. A changed duty must be reviewed again. Recovery JSON and timetable exports do not include these notes. Retain the source file privately. A different date needs its own reviewed source.
+
+Check every assigned name, including exact matches and listed blank days. Keep distinct people separate even if only a role or suffix differs. Stop if a verified match is missing. To clear only the active lessons of specified teachers, use `mode` set to `teachers`, a nonempty `represented` list and `rows` set to `[]`. Check the names in the clearing warning. Omitted people keep their lessons. A shared lesson requires all its teachers.
+
+If an instruction no longer matches a duty, choose **Review changed instructions** in Plan management. Check each source reference, teacher and period. Choose **Keep as notes in local draft** to retain the original text separately, or undo the change. A partial import shows these notes before you accept it. Linking a guest keeps affected instructions under the original names as previous notes, even if the displayed name stays the same. Use a fresh reviewed row to attach directions to a new duty.

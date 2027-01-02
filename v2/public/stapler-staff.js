@@ -65,6 +65,8 @@ export function planStaff(dialog,state,configure,publishedName) {
         person.name+' → '+target.value+' · Keep all '+rows.length+' related cards, including '+
         rows.filter(r=>r.pit).length+' in the Card Pit. The previous version stays in History.' :
         'Choose both names. Check the teacher before saving the link.';
+      const affected=state.worksheet?.entries.filter(e=>e.teachers.includes(guest.value)).length;
+      if(affected) detail.textContent+=' Related instructions ('+affected+') will stay as notes under the original names. Review them before assigning instructions to the linked teacher.';
     }
   }
   action.onchange=()=>{

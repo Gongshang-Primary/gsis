@@ -3958,3 +3958,56 @@ test('Dated timetable rows preview, undo and save separate instructions without 
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('Dated timetable review keeps names distinct and can detach an instruction after a local move',async({page})=>{
+  const model=school([],true);
+  try {
+    const before=model.read();
+    const {click,accept}=await open(page,model,admin);
+    await startInManagement(page);
+    await page.getByText('Files',{exact:true}).click();
+    await click('Import timetable rows');
+    const dialog=page.getByRole('dialog');
+    const file={format:'gsis-stapler-rows-v1',date,mode:'teachers',represented:['Alex','Alex (Music)'],rows:[]};
+    const input=dialog.getByLabel('Dated timetable JSON',{exact:true});
+    const review=dialog.getByRole('button',{name:'Review rows'});
+    await input.fill(JSON.stringify(file));
+    await review.click();
+    const match=dialog.getByLabel('Teacher · Alex (Music)');
+    await expect(match.locator('option')).toHaveText(['Choose a verified match','Beta']);
+    await expect(match).toHaveValue('');
+    await input.fill(JSON.stringify({...file,represented:['Alex']}));
+    await review.click();
+    await expect(dialog).toContainText('Entire day cleared for Alex');
+    await expect(dialog.getByRole('button',{name:'Use rows in local draft'})).toBeDisabled();
+    const row={ref:'A1',subject:'Welcome',teachers:['Alex'],classes:['4A'],periods:[0],venue:'Lobby',instruction:'Meet visitors'};
+    await input.fill(JSON.stringify({...file,represented:['Alex'],rows:[row]}));
+    await review.click();
+    await dialog.getByRole('checkbox').check();
+    await accept('Use rows in local draft');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const first=frame.locator('[data-pane=teacher] tbody tr').first();
+    await first.locator('[data-period="0"] [data-tile]').click();
+    await first.locator('[data-period="3"]').click();
+    await expect(first.locator('[data-period="3"]')).toContainText('Welcome');
+    await frame.locator('[data-manage]').click();
+    await click('Review changed instructions');
+    await expect(dialog).toContainText('A1 · P0 · Alex · Welcome');
+    await accept('Keep as notes in local draft');
+    await click('Undo');
+    await expect(page.locator('main')).toContainText('Original duty changed');
+    await click('Redo');
+    await click('Preview draft');
+    await click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft · Version 1');
+    const saved=model.request(admin,'stapler',{date,action:'read'});
+    expect(saved.worksheet.entries).toEqual([]);
+    expect(saved.worksheet.notes[0]).toContain('A1 · P0 · Alex · Welcome');
+    expect(saved.worksheet.notes[0]).toContain('Meet visitors');
+    expect(saved.lessons[0].periods).toBe('3');
+    expect(saved.confirmedVersion).toBeFalsy();
+    expect(model.read()).toEqual(before);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

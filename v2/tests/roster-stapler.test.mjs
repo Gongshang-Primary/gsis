@@ -330,6 +330,27 @@ function deploy(f) {
 }
 
 const standalone={blank:true,standalone:true,name:'Science Day',version:0,revision:1};
+test('linking a guest keeps their original instructions separate from the new identity',t=>{
+  const f=fixture(t), day='2099-01-12';
+  deploy(f);
+  const start=f.call(admin,'acquire',{...standalone,date:day});
+  const guest=f.call(admin,'configure',{...command(start),teacher:'Andrea (Music)'});
+  const id=guest.staff[0].id;
+  const duty={className:'4A',subject:'Duty',periods:'1',venue:'Hall',teachers:[id]};
+  const worksheet={date:day,notes:['Plan only'],entries:[{...duty,ref:'R1',instruction:'Check piano'}]};
+  const draft=f.call(admin,'save',{...command(guest,start.token),lessons:[{id:'gate',...duty}],worksheet});
+  const linked=f.call(admin,'configure',{...command(draft,start.token),teacher:'Andrea',
+    edition:draft.staffChoices.edition,guestAlias:id,link:true});
+  assert.equal(linked.staff[0].id,id);
+  assert.equal(linked.staff[0].name,'Andrea');
+  assert.deepEqual(linked.lessons,draft.lessons);
+  assert.deepEqual(linked.worksheet.entries,[]);
+  assert.equal(linked.worksheet.notes[0],'Plan only');
+  assert.match(linked.worksheet.notes[1],/R1.*Andrea \(Music\).*Duty.*Hall.*\nCheck piano/);
+  assert.deepEqual(f.call(admin,'read',{date:day}).worksheet,linked.worksheet);
+  const prior=f.call(admin,'preview',{...command(linked,start.token),targetVersion:draft.version});
+  assert.deepEqual(prior.previewSetup.worksheet,worksheet);
+});
 function intervals(n,step=15) {
   const clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
   const times=Array.from({length:n+1},(_,i)=>clock(420+i*step));

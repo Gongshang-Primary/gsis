@@ -621,3 +621,10 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 1. Run `npm run assets` followed by `STAPLER_BENCHMARK=5 npx playwright test tests/roster-stapler.spec.js -g 'Original STAPLER keeps 100 teachers'` with Singapore time. Compare the same Chromium environment and viewport. Record synchronous script, cumulative time through layout and the next frame callback in milliseconds. The next callback does not measure physical display latency.
 2. Check 480 lessons, 100 teachers, 40 classes and five shared recesses. Move P0 to P9 in either view. Undo, Redo and Undo again. Both views must show one selection and the expected grey original. Existing grid cells must remain connected. Recess movement must still refresh the full cohort.
 3. Use Enter and Space to move a lesson while local storage is full. Focus must reach the moved lesson. Verify the recovery warning, reentry, both differences and the original card. Check drag to Card Pit, return by click and save on synthetic records.
+
+## Dated teachers and instruction review
+
+1. Try a source name that differs from an existing exact name only by a role. An explicit blank listed under the exact name reserves it. The other teacher must remain unresolved unless a different verified match is selected. An empty represented list or empty replacement file must fail.
+2. Move an instructed duty in the original editor. Return to Plan management. Review the old teacher, period, room and text. Keep as notes, Undo, Redo, preview and save a synthetic draft. Reopen and verify that the new slot has no inherited instructions.
+3. Link a guest to a published teacher in a synthetic plan. Preserve the old label and instructions in previous notes, including for a shared duty. Verify the same card IDs and the earlier revision. An unrelated partial import must retain the changed duty text as a note and must reject a new mismatched instruction.
+4. Reconcile four dates. Verify omitted rows, explicit blanks, classless duties, groups, custom venues and instructions. Compare the initial timetable and working day before and after. No confirmation or application during entry.
