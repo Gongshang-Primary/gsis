@@ -1,4 +1,5 @@
 import { readerState } from './deploy-reader.mjs';
+import { setupPublications, publicationRequest, recordPublication } from './publication.mjs';
 import { linkTeacher } from './teacher-link.mjs';
 import { setup, history, snapshot, changes as recordChanges } from './recovery.mjs';
 import { dutyConflicts } from '../public/safety-policy.js';
@@ -158,7 +159,7 @@ export class Store {
     sql.exec('CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, data TEXT NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS audit(plan TEXT NOT NULL, data TEXT NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS plan_history ON audit(plan)');
-    sql.exec('CREATE TABLE IF NOT EXISTS publications(data TEXT NOT NULL)');
+    setupPublications(sql);
   }
 
   read(user, internal = false) {
@@ -225,6 +226,8 @@ export class Store {
       const permitted = ['expectedActor','id','revision','clientId',action==='pal'?'enabled':'changes'];
       if (Object.keys(body).some(key=>!permitted.includes(key))) throw new Problem('Save PAL changes separately.');
     }
+    const publication = publicationRequest(this.sql, user.email, action, body);
+    if (publication?.replay) return { ...this.read(user), ...publication.replay };
     const { plans, published } = this.read(user, true);
     if (action === 'recover') {
       const [entry] = this.sql.exec('SELECT data FROM recovery WHERE id=?', body.point);
@@ -255,10 +258,9 @@ export class Store {
       if (dutyConflicts(edition.safety ?? []).size)
         throw new Problem('Resolve overlapping safety duties.', 409);
       const at = new Date().toISOString();
-      this.sql.exec(
-        'INSERT INTO publications VALUES(?)',
-        JSON.stringify({ ...edition, publishedAt: at, publishedBy: user.email }),
-      );
+      const publicationReceipt = recordPublication(this.sql, publication, {
+        ...edition, publishedAt: at, publishedBy: user.email,
+      });
       this.sql.exec(
         'INSERT INTO audit VALUES(?,?)',
         edition.id,
@@ -270,7 +272,7 @@ export class Store {
           detail: 'Republished revision ' + edition.revision,
         }),
       );
-      return this.read(user);
+      return { ...this.read(user), publicationReceipt };
     }
     const source = plans.find((p) => p.id === body.id);
     if (action !== 'create' && !source) throw new Problem('Plan not found.', 404);
@@ -713,15 +715,10 @@ export class Store {
     );
     this.sql.exec('INSERT INTO audit(plan,data) VALUES(?,?)', plan.id, JSON.stringify(event));
     if (action === 'publish') {
-      this.sql.exec(
-        'INSERT INTO publications(data) VALUES(?)',
-        JSON.stringify({
-          ...plan,
-          audit: [],
-          publishedAt: event.at,
-          publishedBy: user.email,
-        }),
-      );
+      const publicationReceipt = recordPublication(this.sql, publication, {
+        ...plan, audit: [], publishedAt: event.at, publishedBy: user.email,
+      });
+      return { ...this.read(user), publicationReceipt };
     }
     return this.read(user);
   }

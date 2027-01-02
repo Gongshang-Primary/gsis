@@ -339,3 +339,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Concurrent room changes
 
 [Review conflicting venue edits and keep new room identities distinct](v2-deploy-room-edits-522.md)
+
+### 3 January 2027 · Publication receipts
+
+[Keep one Deploy publication per confirmation after a lost reply](v2-deploy-publication-receipts-523.md)

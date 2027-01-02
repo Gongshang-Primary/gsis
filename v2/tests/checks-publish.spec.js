@@ -33,7 +33,9 @@ test('Checks uses the saved revision and the same confirmation and blockers as P
   await publish.click();
   const confirm = dialog.getByRole('button', { name: 'Publish', exact: true });
   await confirm.click();
-  expect(await page.evaluate(() => window.calls)).toEqual([['publish', { id: 'draft', revision: 2 }]]);
+  expect(await page.evaluate(() => window.calls)).toEqual([
+    ['publish', { id: 'draft', revision: 2, operationId: expect.any(String) }],
+  ]);
   await page.evaluate(() => {
     window.ctx.state.published = { id: 'draft', revision: 2 };
     window.checksView.update();

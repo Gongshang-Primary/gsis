@@ -1,4 +1,5 @@
 import { el, button, modal, alias } from './ui.js';
+import { confirmPublication } from './publication.js';
 import { sheet } from './table.js';
 import { prepareDrive, connectDrive, uploadPrivate } from './suite-drive.js';
 
@@ -13,10 +14,7 @@ function restore(ctx, entry, publication) {
         'This immediately replaces the published version for connected modules. Saved plans stay unchanged.',
       ),
     );
-    m.submit('Republish', async () => {
-      await ctx.mutate('republish', { edition: entry.id });
-      ctx.status('Republished ' + entry.name + ' · r' + entry.revision);
-    });
+    confirmPublication(m, ctx, 'Republish', { edition: entry.id }, 'Republished ' + entry.name + ' · r' + entry.revision);
   } else {
     const input = m.field('Plan name', entry.name.slice(0, 180) + ' recovered');
     input.required = true;

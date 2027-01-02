@@ -172,6 +172,7 @@ const deploy = {
       'Decide whether you need a separate draft for review or an immediate change to the live publication.', [
         'Check Plan history for the affected plan and time. Record which revision is currently in force.',
         'To inspect a saved copy, find the relevant Recovery point or entry in Trash and choose Recover as new plan. Give it a distinct name and review it in Checks.',
+        'If the connection fails during Publish or Republish, retry in the same window. A receipt shows if it succeeded earlier and a newer edition stays live. If you closed the window, check Publications before starting again.',
         'To restore a previous publication immediately, open Plans › Publications. Verify the exact publication and choose Republish. Check the live revision afterward.',
         'Use Back up to Drive for a separate copy of the saved plan. Confirm the file in the intended school Drive account.'
       ], ['Republish leaves the working draft in place. Drive backups include plan identifiers and notes but exclude history. Keep the file private.']),

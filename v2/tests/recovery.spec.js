@@ -135,3 +135,31 @@ test('Drive backup verifies a private JSON copy and keeps a local recovery point
   await button(page, 'Recovery points').click();
   await expect(dialog(page)).toContainText(name);
 });
+test('retrying a lost Publish or Republish reply reuses the same confirmation', async ({ page }) => {
+  const name = await create(page);
+  const row = page.locator('tbody tr').filter({ hasText: name });
+  await button(row, 'Publish').click();
+  for (const label of ['Publish', 'Republish']) {
+    if (label === 'Republish') {
+      await button(page, 'Publications').click();
+      await button(dialog(page).locator('tr').filter({ hasText: name }), label).click();
+    }
+    const attempts = [];
+    await page.route('**/deploy/api/' + label.toLowerCase(), async route => {
+      const response = await route.fetch();
+      expect(response.ok()).toBeTruthy();
+      const result = await response.json();
+      attempts.push(result.publicationReceipt);
+      if (attempts.length === 1) return route.abort();
+      await route.fulfill({ response });
+    });
+    const prompt = dialog(page);
+    await button(prompt, label).click();
+    await expect(prompt.getByRole('alert')).not.toBeEmpty();
+    await button(prompt, label).click();
+    await expect(page.locator('#history')).toContainText('Edition ' + attempts[0].edition + ' was already published. No duplicate created');
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0].edition).toBeGreaterThan(0);
+    expect(attempts[1]).toEqual(attempts[0]);
+  }
+});

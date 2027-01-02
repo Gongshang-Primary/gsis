@@ -1,4 +1,5 @@
 import { button, el, modal } from './ui.js';
+import { confirmPublication } from './publication.js';
 import { sheet } from './table.js';
 import { excelExport } from './excel.js';
 import { classRows, rowName, tgLoad, allowed } from './ip-policy.js';
@@ -186,10 +187,7 @@ export function publishPlan(ctx, plan, reviewing = false) {
     }
   }
   if (!blocked) {
-    m.submit('Publish', async () => {
-      await ctx.mutate('publish', { id: plan.id, revision: plan.revision });
-      ctx.status('Snapshot published');
-    });
+    confirmPublication(m, ctx, 'Publish', { id: plan.id, revision: plan.revision }, 'Snapshot published');
   }
   m.show();
 }

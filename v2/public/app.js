@@ -517,6 +517,7 @@ async function mutate(op, data) {
       ].includes(op)
     )
       render();
+    return next;
   } finally {
     writing = false;
     if (changed) {

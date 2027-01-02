@@ -419,7 +419,7 @@ export class School extends DurableObject {
       const state = this.ctx.storage.transactionSync(() =>
         this.store.apply(user, action, body, locks),
       );
-      this.send({ type: 'changed' });
+      if (!state.publicationReplay) this.send({ type: 'changed' });
       return json(this.state(user, state));
     } catch (error) {
       if (error instanceof Problem) return fail(error.message, error.status);
