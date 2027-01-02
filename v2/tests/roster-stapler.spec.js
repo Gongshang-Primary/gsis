@@ -3071,6 +3071,49 @@ test('A shared class move from an upload survives V2 save, confirmation and relo
   } finally {model.db.close();}
 });
 
+test('Original STAPLER saves two short recess periods in one, then restores both without replacing teaching',async({page})=>{
+  const model=school([],false,day=>{
+    day.formClasses=[{name:'4A',level:4,traditional:true}];
+    day.baselineRecess={4:[8,9]};
+    day.lessons[0].periods='6';
+  });
+  try {
+    setupDispatch(model.sql);
+    const settings=preferences(model.sql);
+    settings.timing.periodStarts[9]='11:15';
+    settings.timing.periodStarts[10]='11:30';
+    savePreferences(model.sql,settings);
+    model.periodStarts=settings.timing.periodStarts;
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const cell=p=>frame.locator('[data-pane=class] tbody tr').first().locator('[data-period="'+p+'"]');
+    const pit=frame.locator('[data-pit-cards]');
+    await frame.locator('[data-recess-mode]').selectOption('individual');
+    await cell(8).locator('[data-tile]').click();
+    await frame.locator('[data-pit-selected]').click();
+    await expect(pit).toContainText('Recess');
+    await pit.locator('[data-tile]').dragTo(cell(6));
+    await expect(pit).toContainText('Math');
+    await expect(cell(6).locator('[data-tile]')).toContainText('Recess');
+    page.on('dialog',d=>d.accept());
+    await frame.locator('[data-save]').click();
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft');
+    await expect(pit).toContainText('Math');
+    const online=model.request(admin,'stapler',{action:'read',date});
+    expect(online.lessons.find(row=>row.recess)).toMatchObject({periods:'6',defaultPeriods:'8,9'});
+    expect(online.lessons.find(row=>row.subject==='Math').pit).toBe(true);
+    await frame.locator('[data-reset-recess]').click();
+    await expect(cell(8)).toContainText('Recess');
+    await expect(cell(9)).toContainText('Recess');
+    await expect(pit).toContainText('Math');
+    expect(model.read().days[date].lessons[0].periods).toBe('6');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
 test('Whole cohort movement keeps the displaced original lesson visible in both projections',async({page})=>{
   const model=school([],false,day=>{
     day.formClasses=['4A','4B'].map(name=>({name,level:4,traditional:true}));

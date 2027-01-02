@@ -59,3 +59,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 12:53 Singapore. [Historical identity and annual opening sources](v2-roster-evidence-430.md) follows PR 430. Keep historical source checks separate from daily and weekly balances.
 
 2 January 2027 at 13:05 Singapore. [STAPLER break duration and recovery](v2-stapler-duration-431.md) follows PR 431. Preserve exact minutes and reset periods in the original editor and V2 service.
+
+2 January 2027 at 13:13 Singapore. [Recess placement on the V2 board](v2-stapler-place-432.md) follows PR 432. Test the original embedded save and the additional V2 controls.

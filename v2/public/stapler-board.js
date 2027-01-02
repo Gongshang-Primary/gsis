@@ -155,7 +155,7 @@ export function moveRecess(rows,card,target,cohort,starts,ends,{from,key,formLev
   if (original.at(-1)-original[0]+1!==original.length) throw Error('Choose one continuous recess block.');
   const offset=from==null ? 0 : original.indexOf(from);
   if (offset<0) throw Error('The recess period has changed. Select it again.');
-  if (!Number.isInteger(target) || target<offset || target-offset+original.length>count)
+  if (!Number.isInteger(target) || target<offset || target>=count || (!card.pit && target-offset+original.length>count))
     throw Error('Recess must fit within P0 to P'+(count-1)+'.');
   target-=offset;
   const level=recessLevel({formLevels,customClasses});
@@ -175,11 +175,17 @@ export function moveRecess(rows,card,target,cohort,starts,ends,{from,key,formLev
   if (card.pit) {
     // A parked break has no vacated slot. Retain the exact original marker
     // and park overlapping teaching for review, just like a new break.
-    const span=original.map((_,i)=>target+i);
-    if (ends && span.some((p,i)=>i && ends[p-1]!==starts[p]))
+    const span=[];
+    let remaining=original.reduce((n,p)=>n+duration(p),0);
+    for (let p=target;p<count && remaining>0;p++) {
+      if (ends && p>target && ends[p-1]!==starts[p])
+        throw Error('Recess cannot span a gap between periods.');
+      span.push(p);
+      remaining-=duration(p);
+    }
+    if (remaining!==0) throw Error('Recess needs matching period lengths. Choose a start that fits the full break.');
+    if (ends && span.length!==original.length && original.some((p,i)=>i && ends[p-1]!==starts[p]))
       throw Error('Recess cannot span a gap between periods.');
-    const length=slots=>slots.reduce((n,p)=>n+duration(p),0);
-    if (length(span)!==length(original)) throw Error('Recess needs matching period lengths.');
     const marker=atRecess(card,span.join(','));
     return clearRecessSlots(rows.map(r=>r===card ? marker : r),[marker],count);
   }

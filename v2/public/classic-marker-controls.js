@@ -55,7 +55,7 @@ export function markerControls(ready,model) {
     if (action==='reset') {
       const d=dialog('Reset recesses');
       d.add(el('p','Return all breaks to their original times, including individual breaks in the Card Pit. Review displaced lessons before continuing.'));
-      d.submit('Reset recesses',()=>changeRecess(dialog,lessons,resetRecess(lessons,plan.periods.length),edit,names));
+      d.submit('Reset recesses',()=>changeRecess(dialog,lessons,resetRecess(lessons,plan.periods.length),edit,names,false,starts,ends));
       return d.show();
     }
     if (action==='recess' || action==='drop') {
@@ -65,7 +65,7 @@ export function markerControls(ready,model) {
       if (action==='drop') {
         if(target.type==='pit') return edit(parkRecess(lessons,card));
         const next=moveRecess(lessons,card,target.period,false,starts,ends,cohorts);
-        return changeRecess(dialog,lessons,next,edit,names);
+        return changeRecess(dialog,lessons,next,edit,names,false,starts,ends);
       }
       return recessDialog(dialog,lessons,edit,card,starts,classes,ends,names,cohorts);
     }

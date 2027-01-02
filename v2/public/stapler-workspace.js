@@ -26,12 +26,14 @@ export function changeRecess(dialog,rows,next,edit,teachers,level=false,starts,e
   const moved=level ? next.filter(row=>row.recess && row.periods!==prior.get(row.id)?.periods) : [];
   if (!displaced.length && moved.length<2) return apply();
   const review=dialog('Review recess change');
+  const interval=row=>{
+    const slots=periods(row.periods);
+    const start=planTime(slots[0],starts,ends)[0],end=planTime(slots.at(-1),starts,ends)[1];
+    return 'P'+row.periods+' ('+start+' to '+end+')';
+  };
+  const placed=next.filter(row=>row.recess && !row.pit && prior.get(row.id)?.pit);
+  if (placed.length===1) review.add(el('p','Place recess for '+placed[0].className+' at '+interval(placed[0])+'.'));
   if (moved.length) {
-    const interval=row=>{
-      const slots=periods(row.periods);
-      const start=planTime(slots[0],starts,ends)[0],end=planTime(slots.at(-1),starts,ends)[1];
-      return 'P'+row.periods+' ('+start+' to '+end+')';
-    };
     review.add(el('p',moved.length+(moved.length===1?' class':' classes')+
       ' · '+moved.map(row=>row.className).join(', ')),
       el('p','Move recess from '+interval(prior.get(moved[0].id))+' to '+interval(moved[0])+'. This includes classes outside the current view.'));
@@ -106,7 +108,7 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends,t
       }));
       d.add(el('p','Reset returns each class to its first recess time. Overlapping lessons move to the Card Pit.'));
       d.add(button('Reset recesses',()=>{
-        try { changeRecess(dialog,rows,resetRecess(rows,count),edit,teachers); d.close(); }
+        try { changeRecess(dialog,rows,resetRecess(rows,count),edit,teachers,false,starts,ends); d.close(); }
         catch (error) { d.error.textContent=error.message; }
       }));
     }
