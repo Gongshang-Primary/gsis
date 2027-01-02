@@ -528,3 +528,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 
 1. [My Relief Duties](tests/roster-personal-history.spec.js) shows the earlier history route even before opening V2 publication history. Verify the fixed official archive URL, new tab and no referrer. Check that opening the V2 page itself makes no archive request.
 2. Check [Statistics](tests/roster-stats.spec.js) across a range with missing V2 dates and [My calculations](tests/roster-transparency.spec.js) on a phone. Each opens the same archive with guidance for the appropriate view. Never forward staff, date, session or booking data in the URL. Record authenticated archive coverage separately.
+
+## Review Apply R · 2 January 2027 SGT
+
+1. Check the date, latest published Deploy name and edition, Roster revision and settings source in Relief calculations and Apply R. This is the latest published source. Do not assume it was effective on a historical date.
+2. [Run the synthetic phone case](tests/roster-transparency.spec.js). Confirm the difference between zero R and unknown R. Verify 96 matches by staff ID. Cancel, reopen and apply in the fixture. Confirm available periods remain unchanged.
+3. Republish Deploy under the same name between review and confirmation. Check for refusal and no change in the dated staff table. Repeat with another Roster revision. Refresh before a new review. Verify [the exported formula](tests/roster-quota.test.mjs) for a timetable window of 70 and weekly budget 84 with workload 24 returns 50 R.

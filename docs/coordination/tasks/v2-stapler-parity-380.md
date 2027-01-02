@@ -77,3 +77,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 14:14 Singapore. [Review a published link in the original editor](v2-stapler-guest-442.md) follows PR 442. Keep ordinary local guest creation and explicit staff verification separate.
 
 2 January 2027 at 14:19 Singapore. [Find earlier Google records](v2-roster-archive-443.md) follows PR 443. Restore the route from duties, calculations and statistics. Keep V2 publications and earlier evidence separate.
+
+2 January 2027 at 14:27 Singapore. [Review the published source before applying R](v2-quota-source-444.md) follows PR 444 and Dot 436A. Check the weekly proposal and working periods separately.

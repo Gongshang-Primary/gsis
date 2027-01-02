@@ -2,12 +2,45 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import V1 from '../../shared/relief.js';
 import { schoolReport } from '../public/school-stats.js';
+import {quotaFixture,admin,monday} from './roster-quota-fixture.mjs';
+import {readRoster,writeRoster} from '../server/suite-roster-storage.mjs';
+import {emptyDay} from '../public/suite-roster-policy.js';
 import {
   quotaInputs,
   defaultQuotaSettings,
   validateQuotaSettings,
   calculateQuotas,
 } from '../public/roster-quota.js';
+
+test('Exported relief details preserve the full fraction before flooring',()=>{
+  const input={average:12,staff:[{id:'t',name:'T',teaching:12,offload:0,form:0,pd:0,duties:0,other:0}]};
+  const [row]=calculateQuotas(input,{...defaultQuotaSettings(),weeklyPeriods:84,timetablePeriods:70,siuePercent:100});
+  assert.equal(row.quota,50);
+  assert.match(row.details,/\(70 \/ 84\) × \(84 − 24\).* = 50/);
+  assert.doesNotMatch(row.details,/0\.83333 ×/);
+});
+
+test('Apply R rejects a republished Deploy plan even when its name and the Roster revision are unchanged',t=>{
+  const {suite,sql,deploy,data,close}=quotaFixture();
+  t.after(close);
+  const day=data.days[monday]=emptyDay(monday);
+  day.staff=[{id:'contact0',name:'Test',available:'',group:'EO',quota:''}];
+  writeRoster(sql,data);
+  const read=()=>suite.run('roster','state',admin);
+  const current=read();
+  const review={date:monday,revision:current.revision,edition:current.quotaInputs.revision};
+  const save=(guard)=>suite.run('roster','save',admin,{expectedActor:admin.email,expectedRole:admin.role,
+    revision:current.revision,quotaReview:guard,data:{...data,days:{[monday]:{...day,staff:[{...day.staff[0],quota:'4'}]}}}});
+  deploy();
+  assert.throws(()=>save(review),{status:409,message:/Deploy/});
+  assert.equal(readRoster(sql).days[monday].staff[0].quota,'');
+  const fresh={...review,edition:read().quotaInputs.revision};
+  assert.throws(()=>save({...fresh,revision:current.revision+1}),{status:409});
+  assert.equal(read().revision,current.revision);
+  save(fresh);
+  assert.equal(readRoster(sql).days[monday].staff[0].quota,'4');
+  assert.equal(readRoster(sql).days[monday].staff[0].available,'');
+});
 
 function fixture() {
   const groups = ['4/5', 'FAJT', 'SRE', 'UT', 'CAJT', 'HOD'].map((id) => ({

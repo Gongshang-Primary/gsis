@@ -464,6 +464,14 @@ export class Suite {
         app === 'starlord'
       )
         throw new Problem('Editing is restricted.', 403);
+      if (app==='roster' && Object.hasOwn(body,'quotaReview')) {
+        const review=body.quotaReview;
+        if (!review || review.revision!==revision || body.revision!==revision ||
+            body.data?.days?.[review.date]?.date!==review.date)
+          throw new Problem('Roster changed. Refresh and review Apply R again.',409);
+        if (!review.edition || rosterPublication(this.sql).revision!==review.edition)
+          throw new Problem('Published Deploy changed. Refresh and review Apply R again.',409);
+      }
       const gap = confirmation && body.confirmationPatch === true && body.expectedRole === role &&
         body.reviewed && confirmationGap(this.sql,body.revision,revision,confirmation.date);
       if (app === 'roster' && Object.hasOwn(body.data || {},'openingBalance')) {

@@ -750,3 +750,5 @@ dialog button[data-group][aria-pressed=true] {background:#175b8b;border-color:#1
 .opening-preview table {width:100%;border-collapse:collapse}
 .opening-preview th,.opening-preview td {padding:.5rem;text-align:left;overflow-wrap:anywhere;border-bottom:1px solid #dce5ed}
 .opening-preview thead th {position:sticky;top:0;background:#edf4fa;color:#173c59}
+.quota-source { padding:10px 12px; margin:10px 0; border-inline-start:3px solid #25618d; background:#f1f6fa; overflow-wrap:anywhere; }
+.quota-source p { margin:4px 0 0; }
