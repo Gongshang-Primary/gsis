@@ -1,3 +1,4 @@
+import { contactChoices, contactDirectory, resolveContact, supportReview } from './stapler-contacts.mjs';
 import {validFormLevels} from '../public/stapler-cohorts.js';
 import {checkWorksheet,instructionStatus,separateInstructions} from '../public/stapler-dated-rows.js';
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
@@ -134,7 +135,7 @@ function source(sql,date,day,published,known) {
   const members=people.map(p=>{
     if (!aliases.has(p.id)) aliases.set(p.id,crypto.randomUUID());
     return {id:p.id,alias:aliases.get(p.id),group:p.group,...openingCap(p),
-      ...(p.fromDeploy ? {fromDeploy:true} : {})};
+      ...(p.contactSupport && {contactSupport:true}),...(p.fromDeploy ? {fromDeploy:true} : {})};
   });
   const staff=people.map(({id,name})=>({id:aliases.get(id),name}));
   const lessons=(day?.lessons||[]).map(row=>({
@@ -421,7 +422,7 @@ function lifecycle(sql,user,body,now,data) {
   return {date,version:version+1,kind,...(requestId ? {requestId} : {})};
 }
 
-function configure(plan,body,{visitorAlias,directory}={}) {
+function configure(plan,body,{visitorAlias,directory,contact}={}) {
   check(Array.isArray(plan.members),'This older plan needs its original staff links.',409);
   const next={...plan,staff:[...plan.staff],members:[...plan.members]};
   if (hasTiming(body)) {
@@ -448,7 +449,11 @@ function configure(plan,body,{visitorAlias,directory}={}) {
     check(old || next.staff.length<400,'The plan already has 400 teachers.');
     const alias=old?.id || visitorAlias || crypto.randomUUID();
     let member;
-    if (link) {
+    if (contact) {
+      check(!next.members.some(m=>m.id===contact.id),'That contact is already linked to this plan.',409);
+      name=contact.name;
+      member={id:contact.id,alias,group:'Excluded',contactSupport:true};
+    } else if (link) {
       if (body.guestAlias!==undefined || body.edition!==undefined)
         check(directory && body.edition===directory.edition,'Refresh the plan and choose the published teacher again.',409);
       const person=directory?.rows.find(p=>staffKey(p.name)===staffKey(name));
@@ -1130,6 +1135,9 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
             plan.worksheet=separateInstructions(plan.worksheet,plan.staff,
               (_,i)=>before[i] && !after[i],'Class changed');
           }
+        } else if (body.contact!==undefined) {
+          check(!hasTiming(body),'Save staff and timing separately.');
+          plan=configure(plan,body,{contact:resolveContact(contactDirectory(sql,day),body)});
         } else plan=configure(plan,body,{directory:body.link===true ? published() : null});
         plan=pinBreakClock(sql,plan,plan.lessons);
         plan.lessons=validated(date,plan.staff,plan.lessons,plan);
@@ -1225,6 +1233,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       const members=reviewedMembers(plan.members,original);
       const reviewDay=day || {...emptyDay(date),recess:data.recess};
       output.blocked=blocked(sql,data,date,now,true) || setupIssue(sql,plan) || '';
+      if (!output.blocked && supportReview(sql,reviewDay,plan,operationalLesson).length)
+        output.blocked='A plan manager must review the classless support duties before applying.';
       if (!output.blocked && (staffIssue({...plan,members},reviewDay,published,operationalLesson) ||
           placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,
             currentAbsences(sql,date,revision,state.version,now,plan,day),originalPlacements(state,original,plan,starts)) ||
@@ -1282,11 +1292,14 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       try {
         const members=reviewedMembers(proposed.members,initial);
         staffBlock=staffIssue({...proposed,members},reviewDay,published,operationalLesson);
-      } catch {
-        // A damaged publication cannot invalidate an already saved edit.
-        staffBlock='Staff verification is unavailable. Refresh before applying.';
+        const support=supportReview(sql,reviewDay,{...proposed,members},operationalLesson);
+        if (support.length) output.supportReview=support;
+      } catch (error) {
+        staffBlock=error instanceof Problem ? error.message : 'Staff verification is unavailable. Refresh before applying.';
       }
       if (output.canEdit && lock?.owner===user.email) {
+        try { output.contactChoices=contactChoices(contactDirectory(sql,reviewDay),plan); }
+        catch { output.contactChoicesUnavailable=true; }
         try { output.staffChoices=staffChoices(published(),plan); }
         catch { /* Keep planning guests available without exposing a partial list. */ }
       }
@@ -1356,6 +1369,11 @@ function reviewedDay(sql,day,plan,initial,members,published,state,starts,data,no
   const directory=missing.length ? published() : null;
   for (const p of missing) {
     const member=members.find(m=>m.alias===p.id);
+    if (member?.contactSupport) {
+      if (needed.has(member.id)) staff.push({id:member.id,name:p.name,group:'Excluded',
+        contactSupport:true,baseline:false,available:'',quota:''});
+      continue;
+    }
     const row=directory || member?.fromDeploy ? directory?.byId.get(member?.id) : member;
     if (!row?.group && !needed.has(member?.id)) continue;
     check(row?.group && row.group!=='Daily ad hoc','Check this plan’s missing teacher in Deploy before applying.',409);
@@ -1421,6 +1439,12 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now(),o
   const members=plan.members ? reviewedMembers(plan.members,initial) :
     [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
   const published=staffDirectory(sql,day);
+  if (sponsored && members.some(m=>m.contactSupport && plan.lessons.some(row=>
+      operationalLesson(row) && (row.teachers.includes(m.alias) || row.coverFor?.includes(m.alias)))))
+    throw new Problem('A plan manager must review the classless support duties before applying.',403);
+  const support=supportReview(sql,day,{...plan,members},operationalLesson);
+  if (support.length) check(command.reviewedSupport===true,
+    'Review and confirm the classless support duties before applying.',409);
   const staffBlock=staffIssue({...plan,members},day,published,operationalLesson);
   check(!staffBlock,sponsored ? sponsoredReview : staffBlock,409);
   // Recheck inside the applying transaction. A saved version, an earlier
@@ -1454,6 +1478,10 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now(),o
 export function guardStapler(sql,previous,data,importing=false) {
   for (const [date,day] of Object.entries(data.days || {})) {
     const original=previous.days?.[date];
+    const support=rows=>(rows||[]).filter(p=>p.contactSupport).map(p=>[p.id,p.name,p.group,p.baseline,p.available,p.quota])
+      .sort(([a],[b])=>a.localeCompare(b));
+    check(same(support(day.staff),support(original?.staff)),
+      'Change classless support links only in STAPLER.',409);
     check(same(day.staplerOrigins,original?.staplerOrigins),
       'Only STAPLER can record the original teaching periods.',409);
     check(same(day.appliedRecess,original?.appliedRecess),

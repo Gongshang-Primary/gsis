@@ -92,7 +92,7 @@ export function excludedFromRelief(day,id,period) {
     const proof=day.reliefDefaults?.find(row=>row.id===id);
     if (!defaultPeriods(day,person,proof).includes(period)) return true;
   }
-  return person?.active===false || person?.group==='Excluded' || (person?.group==='Daily ad hoc' &&
+  return !!person?.contactSupport || person?.active===false || person?.group==='Excluded' || (person?.group==='Daily ad hoc' &&
     period != null && !periods(person.available).includes(period));
 }
 
@@ -189,7 +189,7 @@ export function snapshot(day, runId = 'preview') {
         [p.actualWeeklyCap, p.actualWeeklyOccupied].every(v => v == null || (Number.isFinite(v) && v >= 0)),
       'Check weekly employment cap and workload.',
     );
-    const active=p.active!==false && !blocked.has(p.id);
+    const active=!p.contactSupport && p.active!==false && !blocked.has(p.id);
     const match=defaults.get(p.id);
     const profile = {
       staffId: p.id,

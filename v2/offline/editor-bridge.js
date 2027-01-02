@@ -1,7 +1,7 @@
 // Appended inside the 0.9.9y editor closure. The parent owns the V2 session.
 function guestWarning(s) {
   if (s.dirty || !s.data.guestLessons || !s.data.canApply) return '';
-  return s.data.staffChoices?.names?.length ?
+  return s.data.staffChoices?.names?.length || s.data.contactChoices?.length ?
     'Link planning teachers in Plan staff or reassign their lessons before Apply. ' :
     'No published teacher is available to link. Reassign guest lessons or check Deploy before Apply. ';
 }
@@ -51,7 +51,7 @@ function drawLease(s) {
   }
   manage.onclick=()=>leavePlanner(s,'manage');
   if (!s.data.preview && !s.accessBlocked && s.data.canEdit && s.data.canApply &&
-      s.data.hasGuests && s.data.staffChoices?.names?.length && !s.dirty) {
+      s.data.hasGuests && (s.data.staffChoices?.names?.length || s.data.contactChoices?.length) && !s.dirty) {
     const staff=document.createElement('button');
     staff.type='button';
     staff.textContent='Plan staff';

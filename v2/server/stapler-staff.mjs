@@ -1,27 +1,27 @@
-// A planner can use a published Deploy identity. Contacts evidence can
-// disqualify a new link, but cannot supply an identity or activate a guest.
+// Published Deploy links have separate eligibility checks from Contacts support.
 import {Problem} from './classes.mjs';
 import {groupIds,ids} from '../public/teacher-policy.js';
 import {openingCap,quotaInputs,rosterGroup} from '../public/roster-quota.js';
 
 export const staffKey=value=>String(value || '').normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ');
-const mk=value=>/^(?:mk(?:\b.*)?|mke)$/.test(staffKey(value).replace(/^(?:acting|ag)\.?\s+/,''));
-const mkItem=item=>mk(item.name) || mk(item.short);
-function kindergarten(plan,t,profile) {
+const mk=value=>String(value||'').split(/[;,\n]/).some(item=>
+  /^mke?\b/.test(staffKey(item).replace(/^(?:acting|ag)\.?\s+/,'')));
+const mkItem=item=>[item.level,item.name,item.short].some(mk);
+export function kindergarten(plan,t,profile) {
   const groups=groupIds(t,plan), appointments=ids(t.appointmentId);
   return !!(profile?.directoryMk || t.mk) ||
-    [profile?.directoryRole,profile?.directoryEmployment,t.role,t.employment].some(mk) ||
+    [profile?.directoryRole,profile?.directoryEmployment,profile?.directoryEoLevel,t.role,t.employment,t.eoApptLevel,t.appointmentLevel].some(mk) ||
     (plan.groups || []).some(g=>groups.has(g.id) && mkItem(g)) ||
     (plan.appointments || []).some(a=>appointments.includes(a.id) && mkItem(a));
 }
 
 // Keep the private comparison here. A shared number requires review.
 // It never establishes a match. A planning teacher may have no mobile.
-function phone(value) {
+export function phone(value) {
   const number=String(value || '').replace(/[\s()+.\-]/g,'').replace(/^0065|^65(?=\d{8}$)/,'');
   return /^[89]\d{7}$/.test(number) ? number : '';
 }
-function counts(values) {
+export function counts(values) {
   const result=new Map();
   for (const key of values) if (key) result.set(key,1+(result.get(key) || 0));
   return result;
@@ -67,6 +67,7 @@ function published(sql,day) {
       json_extract(data,'$.contactsOverride.status') AS status,
       json_extract(data,'$.directoryMk') AS directoryMk,
       json_extract(data,'$.directoryRole') AS directoryRole,
+      json_extract(data,'$.directoryEoLevel') AS directoryEoLevel,
       json_extract(data,'$.directoryEmployment') AS directoryEmployment
       FROM contact_profiles`)) profiles.set(row.staff,{...row,mobile:phone(row.mobile)});
   }
@@ -110,7 +111,7 @@ export function staffChoices(directory,plan) {
 export function reviewedMembers(members,initial) {
   if (!initial?.members) return members;
   const original=new Map(initial.members.map(m=>[m.alias,m.id]));
-  return members.map(m=>m.guest || m.fromDeploy || original.get(m.alias)===m.id ?
+  return members.map(m=>m.guest || m.contactSupport || m.fromDeploy || original.get(m.alias)===m.id ?
     m : {...m,fromDeploy:true});
 }
 
@@ -121,7 +122,7 @@ export function staffIssue(plan,day,lookup,operational) {
   const needed=new Set(plan.lessons.filter(operational).flatMap(row=>row.teachers));
   const labels=new Map(plan.staff.map(p=>[p.id,p.name]));
   for (const member of plan.members || []) {
-    if (member.guest || !needed.has(member.alias)) continue;
+    if (member.guest || member.contactSupport || !needed.has(member.alias)) continue;
     const name=labels.get(member.alias), current=present.get(member.id);
     if (current?.group==='Daily ad hoc') return name+' is now marked daily ad hoc. Review the staff list.';
     if (!member.fromDeploy && current) continue;

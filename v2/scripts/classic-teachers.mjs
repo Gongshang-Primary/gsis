@@ -36,13 +36,21 @@ const dialogs = String.raw` function addTeacher(s){
    taken.add(key);
    choices.push({id:String(choices.length+1),name});
   }
-  const canLink=!s.dirty && choices.length && s.data.staffChoices?.edition!=null;
+  for(const entry of s.data.contactChoices||[]){
+   const name=entry.name?.trim(),key=planningName(name);
+   if(!validPlanningName(name)||taken.has(key))continue;
+   taken.add(key);
+   choices.push({id:String(choices.length+1),name,contact:true});
+  }
+  const canLink=!s.dirty && choices.length && (s.data.staffChoices?.edition!=null || s.data.contactChoices?.length);
+  const hasContacts=choices.some(p=>p.contact);
   const el=dialog(s,'Add teacher','<form><div data-add-teacher-picker></div>'+
-   (canLink?'<p class="hint">Check the published teacher in Plan staff before saving a linked revision.</p><button type="submit" class="primary" data-review-staff>Review published link</button>':'')+
-   (choices.length?'<p class="hint">Add selected teacher creates a local guest. Use Save to online, then Plan staff to link their lessons.</p>':'<p role="status">No more published names are available. You can enter a guest name.</p>')+
+   (hasContacts?'<p class="hint">Includes active and inactive Contacts. MK staff are excluded. Check status and duties in Plan staff. Save local edits before linking.</p>':'')+
+   (canLink?(hasContacts?'<button type="submit" class="primary" data-review-staff>Review staff link</button>':'<p class="hint">Check the published teacher in Plan staff before saving a linked revision.</p><button type="submit" class="primary" data-review-staff>Review published link</button>'):'')+
+   (hasContacts?'<p class="hint">Contacts open for review. A published name can also be added as a local guest.</p>':choices.length?'<p class="hint">Add selected teacher creates a local guest. Use Save to online, then Plan staff to link their lessons.</p>':'<p role="status">No more published names are available. You can enter a guest name.</p>')+
    '<button type="submit"'+(choices.length?'':' disabled')+'>Add selected teacher</button></form><hr><button type="button" data-new-teacher>Add new teacher…</button>');
   const form=el.querySelector('form'),host=el.querySelector('[data-add-teacher-picker]');
-  window.RosterOpsUI.teacherPicker(host,choices,'',()=>{},'Published timetable name');
+  window.RosterOpsUI.teacherPicker(host,choices,'',()=>{},hasContacts?'Teacher or staff member':'Published timetable name');
   const input=host.querySelector('[data-teacher-search]');
   input.required=true;
   input.disabled=host.querySelector('[data-teacher-toggle]').disabled=!choices.length;
@@ -53,7 +61,8 @@ const dialogs = String.raw` function addTeacher(s){
    if(!form.reportValidity())return;
    const p=choices.find(p=>p.id===host.querySelector('[data-teacher-select]').value);
    if(!p||input.value!==p.name){el.querySelector('[data-dialog-message]').textContent='Choose a name from the list.';return;}
-   if(canLink && e.submitter?.hasAttribute('data-review-staff')){
+   if(p.contact && !canLink){el.querySelector('[data-dialog-message]').textContent='Save your local changes before linking Contacts.';return;}
+   if(canLink && (p.contact || e.submitter?.hasAttribute('data-review-staff'))){
     if(!el.isConnected || !editable(s) || s.data.canApply!==true || s.dirty)return;
     closeDialog();
     return leavePlanner(s,'staff',p.name);

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { rememberBaseline } from '../server/roster-baselines.mjs';
 import {setupDispatch} from '../server/wa.mjs';
+import {setupContactsSource} from '../server/contacts-source.mjs';
 import {preferences,savePreferences} from '../server/wa-settings.mjs';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
@@ -4506,5 +4507,56 @@ test('A sponsored teacher must request the replacement plan and cannot preview i
     await expect(main).not.toContainText('Old programme');
     await expect(history).not.toContainText('Day start');
     expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+for (const existing of [false,true]) test('Original STAPLER links classless Contacts support · '+existing,async({page})=>{
+  const model=school([],true);
+  const plan=(action,extra={})=>model.request(admin,'stapler',{action,date,...extra});
+  const day=model.read().days[date];
+  try {
+    setupContactsSource(model.sql);
+    model.sql.exec('INSERT INTO contact_profiles VALUES(?,?)',crypto.randomUUID(),JSON.stringify({
+      directoryName:'Example support',directoryId:crypto.randomUUID(),directoryStatus:'Active',
+    }));
+    const {token}=plan('acquire',{version:0,revision:0,standalone:true,name:'Trial',blank:true});
+    let alias;
+    if(existing){
+      alias=plan('configure',{version:0,token,teacher:'Visitor'}).staff[0].id;
+      plan('save',{version:1,token,lessons:[
+        {id:'support',className:'',subject:'Support',periods:'2',teachers:[alias]},
+      ]});
+    }
+    plan('release',{token});
+    const {click}=await open(page,model,admin,date,true);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const press=name=>frame.getByRole('button',{name,exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Plan staff',exact:true});
+    if (existing) {
+      await press('Plan staff');
+      await dialog.getByLabel('Teacher source').selectOption('contactConvert');
+      await dialog.getByLabel('Planning teacher',{exact:true}).selectOption({label:'Visitor'});
+      await dialog.getByLabel('Contacts staff',{exact:true}).selectOption('Example support');
+    } else {
+      await press('Add teacher');
+      const input=frame.locator('[data-add-teacher-picker] [data-teacher-search]');
+      await input.fill('Example');
+      await input.press('ArrowDown');
+      await input.press('Enter');
+      await expect(input).toHaveValue('Example support');
+      await press('Review staff link');
+      await expect(dialog.getByLabel('Contacts staff',{exact:true})).toHaveValue('Example support');
+    }
+    await expect(dialog).toContainText('No relief eligibility');
+    await dialog.getByRole('button',{name:'Save staff revision'}).click();
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Example support');
+    const linked=plan('read');
+    expect(linked.staff).toHaveLength(1);
+    if(existing) {
+      expect(linked.staff[0].id).toBe(alias);
+      expect(linked.lessons[0].teachers).toEqual([alias]);
+      expect(linked.supportReview[0].name).toBe('Example support');
+    }
+    expect(model.read().days[date]).toEqual(day);
   } finally {model.db.close();}
 });

@@ -810,3 +810,6 @@ Confirm P2 and P3 without optional instructions. Ask for both. After the reserva
 ### Daily log and visibility
 
 Use isolated files. Check that an explicit exemption and an officer held period do not appear as open. Append after a legacy publication and compare its complete byte prefix. Inspect the separate private filename. Hide the date after reservation before write authority, for first create and append. Expect no new provider call. Restore visibility and verify one write per version. Simulate a lost reply after authorisation, verify existing bytes and retain the original file ID. A write already authorised may complete. Do not claim live provider qualification from this test.
+### Contacts support in STAPLER
+
+Run the dated staff cases in `tests/stapler-staff.test.mjs` and the two original editor Contacts scenarios in `tests/roster-stapler.spec.js`. Choose an active directory contact and separately convert a saved guest. Check that the conversion preserves the dated alias, Card Pit and cards. Test an inactive contact, MK in a second role, a teaching group, stale directory, shared mobile, missing manager review and reapplication after inactivation. Only an explicitly reviewed active link can enter the dated roster for classless duties. Confirm no baseline, R, relief eligibility, automatic messaging or privilege change.
