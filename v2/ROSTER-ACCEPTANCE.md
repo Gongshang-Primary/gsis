@@ -582,3 +582,9 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 2. Confirm in reverse order. Check the first confirmation creates no actionable shared demand. Send each reviewed proposal and accept each from the correct account.
 3. Publish quietly. Each colleague sees only the assigned period with both classes, the venue, hours and both lesson instructions. The private teacher notes must stay out of both responses.
 4. Acknowledge each duty. Change only the P3 end and publish again. Replaying an earlier reply must fail. P2 keeps its receipt. P3 sees both times and acknowledges the new publication.
+
+## Cover request deadline · 2 January 2027 Singapore
+
+1. Use [synthetic offers](tests/roster-exchange.test.mjs) with a P2 start of 08:05 Singapore. Check the room, hours and 2 R for P2 and P3. Check an earlier saved deadline and a request with no saved deadline.
+2. Open [My Relief Duties and Lesson cover](tests/roster-personal-duties.spec.js). Read the deadline and weekly R impact before accepting. Cancel. Enter a private reason in Decline and leave it open until the first bell.
+3. Check the deadline both with the page open and when the tab regains focus. Keep the draft text, block submission and remove Accept, Decline and Withdraw. Update the reply count once. The service must also reject the late reply.

@@ -9,7 +9,7 @@ const shell = readFileSync(new URL('../public/roster.html',import.meta.url),'utf
   .replace('<script type="module" src="./suite.js"></script>','');
 const tables = page => page.locator('.ops-duty-table');
 
-async function open(page, waDuties, rollover=false) {
+async function open(page, waDuties, rollover=false, exchange={}) {
   await page.setViewportSize({width:390,height:820});
   if (rollover) await page.clock.install({time:new Date('2027-01-03T23:59:00+08:00')});
   else await page.clock.setFixedTime(new Date(saturday + 'T10:00:00+08:00'));
@@ -21,17 +21,51 @@ async function open(page, waDuties, rollover=false) {
     return route.fulfill({path:fileURLToPath(new URL('../public'+url.pathname,import.meta.url))});
   });
   await page.goto('https://roster.test/?date='+monday+'#Duties');
-  await page.evaluate(async ({user,waDuties})=>{
+  await page.evaluate(async ({user,waDuties,exchange})=>{
     const {mount}=await import('./suite-roster.js');
     window.sent=[];
-    mount(document.querySelector('main'),{data:{}, user, revision:0, exchange:{}, waDuties,
-      periodStarts:{0:'07:00',1:'07:30',2:'08:00'}, status(){},
+    mount(document.querySelector('main'),{data:{}, user, revision:0, exchange, waDuties,
+      periodStarts:{0:'07:00',1:'07:30',2:'08:00'}, status(text){window.notice=text;},
+      async save(data){window.sent.push(data);},
       async whatsapp(action,body) {
         window.sent.push({action,body});
         return {acknowledged:true,publication:body.publication};
       }});
-  },{user,waDuties});
+  },{user,waDuties,exchange});
 }
+
+for (const screen of ['Duties','Lesson cover']) test(screen+' expires a cover request at the first bell without losing an open reply',async({page})=>{
+  const expiresAt=Date.parse(monday+'T08:00:00+08:00');
+  const request={id:'incoming',label:'P2 to P3 · Math',time:'08:00 to 09:00',venue:'Hall',from:'Colleague',to:'Me',
+    incoming:true,status:'pending',expiresAt,reliefCharge:2};
+  const outgoing={...request,id:'outgoing',incoming:false,mine:true,from:'Me',to:'Another teacher'};
+  await open(page,{},true,{[monday]:{requests:[request,outgoing]}});
+  if(screen==='Lesson cover') await page.getByRole('button',{name:'Lesson cover',exact:true}).click();
+  const button=name=>page.getByRole('button',{name,exact:true});
+  await expect(button('Withdraw')).toBeVisible();
+  await expect(page.getByText(/Reply before .*08:00.*SGT/).first()).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>window.notice)).toMatch(/1 (request needs|awaiting) your reply/);
+  await button('Accept').click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('2 R');
+  await expect(dialog).toContainText('08:00');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  await button('Decline').click();
+  await dialog.getByLabel('Reason for declining').fill('Keep my draft');
+  if (screen==='Duties') await page.clock.fastForward(expiresAt-await page.evaluate(()=>Date.now())+1);
+  else {
+    await page.clock.setSystemTime(new Date(expiresAt));
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  }
+  await expect(dialog).toContainText('expired');
+  await expect(dialog.getByLabel('Reason for declining')).toHaveValue('Keep my draft');
+  await expect(dialog.getByRole('button',{name:'Decline'})).toBeDisabled();
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  for(const name of ['Accept','Decline','Withdraw']) await expect(button(name)).toHaveCount(0);
+  await expect(page.getByText('expired',{exact:true})).toHaveCount(2);
+  await expect.poll(()=>page.evaluate(()=>window.notice)).not.toMatch(/1 (request needs|awaiting) your reply/);
+  expect(await page.evaluate(()=>window.sent)).toEqual([]);
+});
 
 // Run the legacy duty renderer with its own date, period and lesson helpers.
 // Stub only the surrounding page and unrelated requests and notice controls.
