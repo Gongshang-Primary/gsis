@@ -1818,11 +1818,14 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       const warning=el('p',null,'ops-warning');
       warning.setAttribute('role','status');
       host.append(warning);
-      const {operational}=state;
+      // The absence layer also emits while a lock or request is being
+      // cleared. Keep this warning bound to the plan that rendered it.
+      const {operational,canCheckOriginalPlacement,startLessons}=state;
       refreshPlacement=()=>{
+        if (!live() || !state) return;
         const availability=absences.snapshot();
         const issue=placementIssue(lessons,operational || [],staff,availability,
-          state.canCheckOriginalPlacement ? state.startLessons : []);
+          canCheckOriginalPlacement ? startLessons : []);
         const stale=availability && availability.revision!==revision && confirmedVersion===version && !changed();
         warning.textContent=issue || (stale ? 'Refresh Roster before applying this version.' : '');
         warning.hidden=!warning.textContent;
