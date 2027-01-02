@@ -647,3 +647,8 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 1. Start with two teachers sharing three periods. Import a complete replacement using Replace all and park prior lessons. Check all six originals in the Card Pit and the dated comparison.
 2. Place one original with a third teacher at another period. Save a draft and reopen. Check the source teacher and period on the moved card and on all five remaining cards. Repeat until all six are on the grid. Check both views and the unchanged baseline.
 3. Change the source date, teacher, period, class, venue or subject of a parked split in a synthetic fixture. Verify no original link is inferred from an altered or unverified split. An unmatched comparison remains visible.
+
+## Several parked placements before saving
+
+1. Park one three period lesson with two teachers. Place two periods for one person at P8 and P9 before the first save. Repeat for both teachers as a team and in reverse period order.
+2. Reopen and verify all six original links. Compare each original period with its actual destination. A simultaneous teaching team stays together. A missing anchor, conflicting split or mismatched member must not create a transfer by row order.

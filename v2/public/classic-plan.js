@@ -119,14 +119,28 @@ function reference(plan,groups,data) {
     if (!cards.every(compatible) || retainedHere+rest.length!==cards.length) continue;
     // Resolve proven split transfers first. The last parked card can
     // move too, carrying the original row ID alongside earlier splits.
-    const transfers=new Map();
+    const transfers=new Map(), bySlot=new Map(unmatched.map(o=>[slot(o),o]));
+    let ambiguous=false;
     for (const original of unmatched) {
       const id=splitIds.get(original), split=groups.get(id);
       if (!split || initialIds.has(id)) continue;
       const members=split.map(key=>tiles.get(key));
       const free=members.filter(t=>!used.has(t.id));
-      if (free.length===1 && free[0].location==='grid' && members.every(compatible)) transfers.set(original,free[0]);
+      if (!free.length || !members.every(compatible) || free.some(t=>t.location!=='grid')) continue;
+      if (free.length===1) {
+        transfers.set(original,free[0]);
+        continue;
+      }
+      // A placed team shares one original period and one destination.
+      // Every member must still own its exact slot, with no competing ID.
+      const sources=free.map(t=>bySlot.get(t.teacherId+'|'+original.period));
+      if (sources.includes(original) && free.every(t=>t.period===free[0].period) &&
+          sources.every(o=>o && (o===original || !groups.has(splitIds.get(o))))) {
+        if (sources.some(o=>transfers.has(o))) ambiguous=true;
+        sources.forEach((o,i)=>transfers.set(o,free[i]));
+      }
     }
+    if (ambiguous) continue;
     const remaining=unmatched.filter(o=>!transfers.has(o));
     // Reject a duplicate or incomplete claim. Never assign by list order.
     if (rest.length && (remaining.length!==rest.length || remaining.some(o=>groups.has(splitIds.get(o))))) continue;
@@ -419,7 +433,8 @@ function rebuild(row,ids,before,after,classes,nextId,splitIds) {
   for (const entries of teams.values()) for (const {fields,period,changed,transfer,anchor} of entries) {
     // Two transferred slots may arrive in reverse order. Keep their
     // source IDs distinct while preserving each simultaneous team.
-    const key=JSON.stringify([fields,hasRemainder && transfer ? period : null]);
+    const placed=row.pit && !fields.pit && splitIds.has(anchor);
+    const key=JSON.stringify([fields,placed || (hasRemainder && transfer) ? period : null]);
     let block=blocks.find(b=>b.key===key && !b.slots.includes(period));
     if (!block) blocks.push(block={key,fields,slots:[],changed:[],anchor});
     if (splitIds.get(anchor)===row.id) block.anchor=anchor;
@@ -427,9 +442,12 @@ function rebuild(row,ids,before,after,classes,nextId,splitIds) {
     block.changed.push(...changed);
   }
   const retained=blocks.find(b=>splitIds.get(b.anchor)===row.id) || blocks.find(b=>!b.changed.length) || blocks[0];
-  return blocks.map(b=>({id:b===retained ? row.id :
-    nextId(b.changed.length===1 ? b.changed[0] : !b.changed.length && b.fields.pit ? b.anchor : null),...b.fields,
-    periods:same(b.slots.sort((a,c)=>a-c),slots) ? row.periods : b.slots.join(',')}));
+  return blocks.map(b=>{
+    const parked=row.pit || (!b.changed.length && b.fields.pit);
+    const anchor=b.changed.length===1 ? b.changed[0] : parked ? b.anchor : null;
+    return {id:b===retained ? row.id : nextId(anchor),...b.fields,
+      periods:same(b.slots.sort((a,c)=>a-c),slots) ? row.periods : b.slots.join(',')};
+  });
 }
 
 function breakRow(row,tile,model,plan) {
