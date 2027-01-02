@@ -566,3 +566,199 @@ test('Only new timetable conflicts cancel confirmed bookings. Respect linked spa
   apply({},plan('4'),'07:00');
   assert.equal(notify.mock.callCount(),1);
 });
+
+function publishedCollision(t, reverse = false) {
+  const school = fixture(t);
+  const {state, publish, save} = school;
+  const opened = state();
+  for (const room of opened.data.rooms) room.enabled = true;
+  opened.data.rooms.find(r => r.id === lab.id).notes = 'Retired laboratory policy';
+  save(admin, opened);
+
+  // A published Hall retains its UUID but moves to a retired Lab unit.
+  const current = {...hall, unit:lab.unit};
+  publish([current]);
+  const settings = state();
+  const live = settings.data.rooms.find(r => r.id === current.id);
+  assert.equal(live.enabled, true);
+  Object.assign(live, {notes:'Current hall policy', restricted:false});
+  save(admin, settings);
+
+  const hold = state(staff);
+  const booking = request(current.id);
+  hold.data.bookings.push(booking);
+  save(staff, hold);
+  // Equivalent saved documents may have different room ordering.
+  if (reverse) {
+    const reordered = state();
+    reordered.data.rooms.reverse();
+    save(admin, reordered);
+  }
+  return {...school, current, booking};
+}
+
+test('Exact Deploy ID wins over a retired venue with the same unit and retains the reservation', t => {
+  const {state, publish, save, current, booking} = publishedCollision(t);
+  publish([{...current, name:'Updated hall'}]);
+  const draft = state(staff);
+  const room = draft.data.rooms.find(r => r.id === current.id);
+  assert.deepEqual([room.name, room.notes, room.enabled], ['Updated hall', 'Current hall policy', true]);
+  assert.deepEqual(draft.data.bookings, [booking]);
+  draft.data.bookings.push(request(current.id));
+  assert.throws(() => save(staff, draft), /unavailable/);
+  const edge = state(staff);
+  edge.data.bookings.push({...request(current.id), from:booking.to, to:'09:30'});
+  save(staff, edge);
+  assert.equal(state().data.bookings.length, 2);
+});
+
+test('Unambiguous unit fallback preserves the booking, shared space and settings through a new Deploy ID', t => {
+  const {state, publish, save} = fixture(t);
+  const draft = state();
+  const inherited = draft.data.rooms.find(r => r.id === hall.id);
+  Object.assign(inherited, {enabled:true, restricted:false, notes:'Hall policy'});
+  Object.assign(draft.data.rooms.find(r => r.id === lab.id), {enabled:true, link:hall.id});
+  save(admin, draft);
+  const hold = state(staff);
+  hold.data.bookings.push(request(hall.id));
+  save(staff, hold);
+  const fresh = {...hall, id:crypto.randomUUID()};
+  publish([lab, fresh]);
+  const next = state(staff);
+  assert.equal(next.data.rooms.find(r => r.id === fresh.id).notes, 'Hall policy');
+  assert.equal(next.data.rooms.find(r => r.id === lab.id).link, fresh.id);
+  assert.equal(next.data.bookings[0].room, fresh.id);
+  next.data.bookings.push(request(lab.id));
+  assert.throws(() => save(staff, next), /unavailable/);
+});
+
+for (const reverse of [false, true]) {
+  test('New Deploy ID after unit reuse cannot strand an active hold, reversed storage ' + reverse, t => {
+    const {state, publish, save, current, booking} = publishedCollision(t, reverse);
+    const fresh = {...current, id:crypto.randomUUID()};
+    publish([fresh]);
+    const draft = state();
+    const incoming = draft.data.rooms.find(r => r.id === fresh.id);
+    // A future solution may block reopening until an explicit resolution.
+    // A generic duplicate error, an inherited stale policy or silently
+    // dropping the original booking are not a resolution.
+    if (!incoming.enabled) {
+      Object.assign(incoming, {enabled:true, restricted:false});
+      try {
+        save(admin, draft);
+      } catch (error) {
+        assert.match(error.message, /ambiguous|resolve|multiple|more than one|reused|review.*unit/i);
+        assert.equal(state().data.rooms.find(r => r.id === fresh.id).enabled, false);
+        assert.equal(state(staff).data.bookings.find(b => b.id === booking.id)?.status, 'Confirmed');
+        return;
+      }
+    }
+    const duplicate = state(staff);
+    duplicate.data.bookings.push(request(fresh.id));
+    assert.throws(() => save(staff, duplicate), /unavailable|reserved|already booked/);
+    const after = state(staff);
+    assert.equal(after.data.bookings.length, 1);
+    assert.equal(after.data.bookings[0].id, booking.id);
+    assert.equal(after.data.bookings[0].status, 'Confirmed');
+    assert.notEqual(after.data.rooms.find(r => r.id === fresh.id).notes, 'Retired laboratory policy');
+  });
+}
+
+test('Empty published register after unit reuse permits cancellation but no reopening or new bookings', t => {
+  const {state, publish, save, current, booking} = publishedCollision(t);
+  publish([]);
+  const cancel = state(staff);
+  assert.deepEqual(cancel.deployedIds, []);
+  assert.ok(cancel.data.rooms.every(r => !r.enabled));
+  cancel.data.bookings.find(b => b.id === booking.id).status = 'Cancelled';
+  save(staff, cancel);
+  const disabled = state();
+  assert.equal(disabled.data.bookings.find(b => b.id === booking.id).status, 'Cancelled');
+  disabled.data.rooms.find(r => r.id === current.id).enabled = true;
+  assert.throws(() => save(admin, disabled), /Deploy|published/);
+  const bookingAttempt = state(staff);
+  bookingAttempt.data.bookings.push(request(current.id));
+  assert.throws(() => save(staff, bookingAttempt), /closed/);
+  assert.equal(state().data.bookings.length, 1);
+});
+
+test('Cancelled history keeps the original deleted room label across a later unit collision', t => {
+  const {state, publish, save} = fixture(t);
+  const opened = state();
+  for (const room of opened.data.rooms) room.enabled = true;
+  save(admin, opened);
+  const hold = state(staff);
+  hold.data.bookings.push(request(lab.id));
+  save(staff, hold);
+  const release = state(staff);
+  release.data.bookings[0].status = 'Cancelled';
+  save(staff, release);
+  publish([hall]);
+  const retired = state();
+  retired.data.rooms = retired.data.rooms.filter(r => r.id !== lab.id);
+  save(admin, retired);
+  const history = state(staff).data.bookings[0];
+  assert.equal(history.roomLabel, lab.unit + ' · ' + lab.name);
+  publish([{...hall, unit:lab.unit}]);
+  save(admin, state());
+  publish([{...hall, id:crypto.randomUUID(), unit:lab.unit}]);
+  save(admin, state());
+  assert.deepEqual(state(staff).data.bookings[0], history);
+});
+
+test('A legacy snapshot with no published register still rejects duplicate local units', t => {
+  const {state, publish, save} = fixture(t);
+  const settings = state();
+  save(admin, settings);
+  publish(undefined);
+  const local = state();
+  assert.equal(local.deployedIds, undefined);
+  local.data.rooms.find(r => r.id === hall.id).unit = lab.unit;
+  assert.throws(() => save(admin, local), /Duplicate venue unit/);
+  assert.equal(state().data.rooms.find(r => r.id === hall.id).unit, hall.unit);
+});
+
+test('Ambiguous closed rooms cannot lend owners or hide an earlier active reservation after reopening',t=>{
+  const {state,publish,save,current,booking}=publishedCollision(t);
+  const closed=state();
+  closed.data.rooms.find(r=>r.id===current.id).enabled=false;
+  save(admin,closed);
+  const fresh={...current,id:crypto.randomUUID()};
+  publish([fresh]);
+  const next=state();
+  const candidate=next.data.rooms.find(r=>r.id===fresh.id);
+  assert.equal(candidate.enabled,false);
+  assert.equal(candidate.notes,'');
+  assert.deepEqual(candidate.owners,[]);
+  assert.equal(next.data.bookings[0].room,current.id);
+  candidate.enabled=true;
+  save(admin,next);
+  const hold=state(staff);
+  hold.data.bookings.push(request(fresh.id));
+  assert.throws(()=>save(staff,hold),/unavailable/);
+  const cancel=state(staff);
+  cancel.data.bookings.find(b=>b.id===booking.id).status='Cancelled';
+  save(staff,cancel);
+  const reopened=state(staff);
+  reopened.data.bookings.push(request(fresh.id));
+  save(staff,reopened);
+});
+for (const side of ['live','retired']) test('A hold at reused unit affects '+side+' shared space',t=>{
+ const {state,save,publish}=fixture(t);
+ const extra={id:crypto.randomUUID(),unit:'E2-11',name:'Shared'};
+ publish([lab,hall,extra]);
+ const opened=state();
+ for(const row of opened.data.rooms) {row.enabled=true; row.restricted=false;}
+ if(side==='retired')opened.data.rooms.find(r=>r.id===extra.id).link=lab.id;
+ save(admin,opened);
+ const hold=state(staff);
+ hold.data.bookings.push(request(side==='retired'?extra.id:lab.id));
+ save(staff,hold);
+ publish([{...hall,unit:lab.unit},extra]);
+ const next=state();
+ if (side==='live')next.data.rooms.find(r=>r.id===extra.id).link=hall.id;
+ save(admin,next);
+ const another=state(staff);
+ another.data.bookings.push(request(side==='retired'?hall.id:extra.id));
+ assert.throws(()=>save(staff,another),/unavailable|overlap|reserved/i);
+});

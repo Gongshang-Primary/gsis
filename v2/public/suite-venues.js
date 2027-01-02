@@ -8,7 +8,7 @@ import {
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { unitKey } from './venue-fields.js';
-import { firstOccurrences, interval, linkedRooms, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
+import { firstOccurrences, interval, spaceMatcher, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
   today,
@@ -155,11 +155,12 @@ export function mount(root, ctx) {
     query = '',
     repeating = false,
     count = 2;
-  const linked = (r, b) => linkedRooms(r, room(b.room));
+  const linked = (r, b) => sameSpace(r, room(b.room));
   const overlaps = (r, b, start, end, when = date) =>
     venueConflict(
       interval(r, when, mins(start), mins(end)),
       interval(room(b.room), b.date, mins(b.from), mins(b.to)),
+      sameSpace,
     );
   const timetable = (start, end = start) =>
     timetableRows(ctx.occupancy || [], start, end).filter((b) => room(b.room));
@@ -211,7 +212,7 @@ export function mount(root, ctx) {
       draw();
   }
   const rooms = () => [...(ctx.data.rooms || [])].sort(roomOrder);
-  let register = new Map();
+  let register = new Map(), sameSpace;
   const room = (id) => register.get(id);
   const roomOptions = () =>
     rooms()
@@ -255,6 +256,19 @@ export function mount(root, ctx) {
         ),
       'danger',
     );
+  }
+  function removeRetiredLink(row,close) {
+    const prior=room(row.link);
+    if (!admin || !published() || deployed(row.id) || deployed(row.link) || !prior ||
+      row.enabled || prior.enabled || prior.link!==row.id ||
+      ctx.data.bookings?.some(b=>active(b) && [row.id,prior.id].includes(b.room))) return null;
+    return button('Remove shared space',()=>confirmAction(
+      'Remove shared space?',
+      'Remove the link from '+roomLabel(row)+' to '+roomLabel(prior)+
+        '. Both rooms stay closed. The other link and reservation history remain until you review them separately.',
+      'Remove link',()=>save(data=>{
+        data.rooms.find(r=>r.id===row.id).link='';
+      },'Shared space link removed.',close)));
   }
   function editRoom(row) {
     const fixed = !!row && deployed(row.id);
@@ -314,7 +328,8 @@ export function mount(root, ctx) {
           if (!row) data.rooms.push(target);
         }, 'Venue settings saved.'),
       'Save changes',
-      row ? (dialog) => deleteRoom(row, dialog.close) || document.createDocumentFragment() : undefined,
+      row ? (dialog) => deleteRoom(row,dialog.close) || removeRetiredLink(row,dialog.close) ||
+        document.createDocumentFragment() : undefined,
     );
     if (row && published() && !fixed) {
       for (const input of Object.values(inputs)) input.disabled = true;
@@ -405,8 +420,11 @@ export function mount(root, ctx) {
       if (b && !choices.some(([value]) => value === b[key])) choices.unshift(['', 'Choose a period']);
       return choices;
     };
+    const optionsForBooking=roomOptions().filter(([id])=>!regular || room(id).enabled || id===b?.room);
+    if (!regular && b && room(b.room) && !optionsForBooking.some(([id])=>id===b.room))
+      optionsForBooking.push([b.room,roomLabel(room(b.room))+' (closed)']);
     const fields = [
-      ['room', 'Venue', roomOptions().filter(([id]) => !regular || room(id).enabled || id === b?.room)],
+      ['room', 'Venue', [['','Choose a venue'],...optionsForBooking]],
       ['date', 'Date', 'date', { required: true }],
       ['from', 'Start', times('from'), { required: true }],
       ['to', 'End', times('to'), { required: true }],
@@ -441,6 +459,7 @@ export function mount(root, ctx) {
           throw Error('Use 1 to 52 weekly occurrences.');
         if (v.from >= v.to) throw Error('Choose an end period at or after the start period.');
         const target = room(v.room);
+        if (!target) throw Error('Choose a venue.');
         for (let i = 0; i < occurrences; i++) {
           const when = plusDays(v.date, i * 7);
           if (regular && timetable(when).some((item) => overlaps(target, item, v.from, v.to, when)))
@@ -1124,6 +1143,7 @@ export function mount(root, ctx) {
     const dates = ctx.data.bookings || [];
     const allRooms = rooms();
     const visible = allRooms.filter((r) => tab === 'Room settings' || !published() || deployed(r.id));
+    sameSpace = spaceMatcher(allRooms);
     register = new Map(allRooms.map((r) => [r.id, r]));
     const schedule = dates.filter((b) => !b.roomLabel && room(b.room));
     const conflict = conflictCheck();
@@ -1309,18 +1329,33 @@ export function mount(root, ctx) {
       return;
     }
     if (tab === 'My bookings') {
-      const start = dateControl('From date', mineFrom, () => {});
-      const end = dateControl('To date', mineTo, () => {});
-      start.onchange = () => {
-        mineFrom = start.value;
-        draw();
-      };
-      end.onchange = () => {
-        mineTo = end.value;
-        draw();
-      };
-      if (mineFrom) end.min = mineFrom;
-      if (mineTo) start.max = mineTo;
+      function filterDate(label,value,min,max,commit) {
+        const field=dateControl(label,value,()=>{});
+        field.min=min || '2000-01-01';
+        field.max=max || '2099-12-31';
+        // Native date fields fire change for individual digits. Replace
+        // only the results so the active segment and caret stay intact.
+        let original=value;
+        field.onfocus=()=>{original=value;};
+        field.onchange=()=>{
+          if (!field.validity.valid || field.value===value) return;
+          value=field.value;
+          commit(value);
+          if (field === end) start.max=mineTo || '2099-12-31';
+          if (field === start) end.min=mineFrom || '2000-01-01';
+          renderBookings();
+        };
+        field.onblur=()=>{
+          if (field.validity.valid) return;
+          // An earlier digit may itself have been valid. Roll the whole
+          // edit back, including the results and the opposite bound.
+          field.value=original;
+          field.onchange();
+        };
+        return field;
+      }
+      const start=filterDate('From date',mineFrom,'',mineTo,v=>{mineFrom=v;});
+      const end=filterDate('To date',mineTo,mineFrom,'',v=>{mineTo=v;});
       tools.append(
         field(
           'Show',
@@ -1350,70 +1385,73 @@ export function mount(root, ctx) {
         }),
       );
     }
-    const current = today();
-    const entries = dates
-      .filter((b) =>
-        tab === 'My bookings'
-          ? b.owner === ctx.user.email &&
-            (!mineFrom || b.date >= mineFrom) &&
-            (!mineTo || b.date <= mineTo) &&
-            (mine === 'All' ||
-              mine === b.status ||
-              (mine === 'Past' && b.date < current) ||
-              (mine === 'Upcoming' && b.date >= current && active(b)))
-          : tab === 'Approvals'
-            ? b.status === 'Pending' && canApprove(room(b.room))
-            : true,
-      )
-      .sort(order);
     if (visible.some((r) => r.enabled))
       tools.append(button('Book venue', () => editBooking(visible.find((r) => r.enabled)), 'primary'));
     const notice = el('p');
     notice.setAttribute('role', 'status');
     board.tabs.append(notice);
-    function emptyMessage() {
-      if (entries.length) return 'No bookings match the column filters. Clear the filters in the column headings.';
-      if (tab === 'Approvals') return 'No bookings await your approval.';
-      if (tab === 'All bookings') return 'There are no bookings.';
-      return dates.some((b) => b.owner === ctx.user.email)
-        ? 'No bookings match these filters. Select Clear filters to see all your bookings.'
-        : 'You have no bookings.';
-    }
-    board.render(tab, entries, [
-      ['date', 'Date', b => {
-        if (!conflict(b)) return b.date;
-        const cell = el('div',b.date);
-        cell.append(clashBadge());
-        return cell;
-      }],
-      ['room', 'Venue', null, bookingRoomLabel],
-      ['from', 'From', null, (b) => display('from', b.from)],
-      ['to', 'To', null, (b) => display('to', b.to)],
-      ['status', 'Status', null, statusLabel],
-      ['kind', 'Type'],
-      ['purpose', 'Purpose'],
-      ['size', 'Group size'],
-      ['owner', 'Booked for'],
-      [
-        'actions',
-        'Actions',
-        (b) => {
-          if (!active(b) || (b.kind !== 'Booking' && !admin)) return '';
-          const editable = admin || b.owner === ctx.user.email;
-          return actions(
-            ...approvalButtons(b, conflict),
-            editable && button('Amend', () => editBooking(null, b, b.kind)),
-            editable && button('Cancel', () => decide(b, 'Cancelled'), 'danger'),
-            editable && b.series && button('Cancel remaining', () => decide(b, 'Cancelled', true), 'danger'),
-          );
+    renderBookings();
+    function renderBookings() {
+      const current = today();
+      const entries = dates
+        .filter((b) =>
+          tab === 'My bookings'
+            ? b.owner === ctx.user.email &&
+              (!mineFrom || b.date >= mineFrom) &&
+              (!mineTo || b.date <= mineTo) &&
+              (mine === 'All' ||
+                mine === b.status ||
+                (mine === 'Past' && b.date < current) ||
+                (mine === 'Upcoming' && b.date >= current && active(b)))
+            : tab === 'Approvals'
+              ? b.status === 'Pending' && canApprove(room(b.room))
+              : true,
+        )
+        .sort(order);
+      function emptyMessage() {
+        if (entries.length) return 'No bookings match the column filters. Clear the filters in the column headings.';
+        if (tab === 'Approvals') return 'No bookings await your approval.';
+        if (tab === 'All bookings') return 'There are no bookings.';
+        return dates.some((b) => b.owner === ctx.user.email)
+          ? 'No bookings match these filters. Select Clear filters to see all your bookings.'
+          : 'You have no bookings.';
+      }
+      board.render(tab, entries, [
+        ['date', 'Date', b => {
+          if (!conflict(b)) return b.date;
+          const cell = el('div',b.date);
+          cell.append(clashBadge());
+          return cell;
+        }],
+        ['room', 'Venue', null, bookingRoomLabel],
+        ['from', 'From', null, (b) => display('from', b.from)],
+        ['to', 'To', null, (b) => display('to', b.to)],
+        ['status', 'Status', null, statusLabel],
+        ['kind', 'Type'],
+        ['purpose', 'Purpose'],
+        ['size', 'Group size'],
+        ['owner', 'Booked for'],
+        [
+          'actions',
+          'Actions',
+          (b) => {
+            if (!active(b) || (b.kind !== 'Booking' && !admin)) return '';
+            const editable = admin || b.owner === ctx.user.email;
+            return actions(
+              ...approvalButtons(b, conflict),
+              editable && button('Amend', () => editBooking(null, b, b.kind)),
+              editable && button('Cancel', () => decide(b, 'Cancelled'), 'danger'),
+              editable && b.series && button('Cancel remaining', () => decide(b, 'Cancelled', true), 'danger'),
+            );
+          },
+        ],
+      ], {
+        onVisibleCount(count) {
+          notice.hidden = count > 0;
+          notice.textContent = count ? '' : emptyMessage();
         },
-      ],
-    ], {
-      onVisibleCount(count) {
-        notice.hidden = count > 0;
-        notice.textContent = count ? '' : emptyMessage();
-      },
-    });
+      });
+    }
   }
   draw();
   const dayTimer = setInterval(checkDay, 15000);

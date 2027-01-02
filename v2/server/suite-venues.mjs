@@ -1,5 +1,5 @@
 import { check, text, list, date, time } from './suite-calendar.mjs';
-import { dayMinutes, firstOccurrences, interval, venueConflict } from '../public/venue-time.js';
+import { dayMinutes, firstOccurrences, interval, spaceMatcher, venueConflict } from '../public/venue-time.js';
 import { period, periodCount } from '../public/lord-schedule.js';
 import { uuid } from './classes.mjs';
 
@@ -56,7 +56,7 @@ export function view(data, user, { powerUsers = [] } = {}) {
 }
 
 function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
-  const byId = list(rooms, deployedIds.length ? 1000 : 500),
+  const byId = list(rooms, deployedIds ? 1000 : 500),
     live = new Set(deployedIds),
     names = new Set();
   for (const r of rooms) {
@@ -88,7 +88,7 @@ function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
     // A published room can take the unit of a retired local room. The closed
     // record remains available for its original links and history only.
     const prior = priorRooms.get(r.id);
-    if (live.size && !live.has(r.id) && !r.enabled && prior?.unit === r.unit) continue;
+    if (deployedIds && !live.has(r.id) && !r.enabled && prior?.unit === r.unit) continue;
     const key = r.unit.toUpperCase().replace(/\s/g, '');
     check(!names.has(key), 'Duplicate venue unit ' + r.unit);
     names.add(key);
@@ -96,7 +96,7 @@ function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
   return byId;
 }
 
-export function validate(next, previous, user, { powerUsers = [], deployedIds = [] } = {}) {
+export function validate(next, previous, user, { powerUsers = [], deployedIds } = {}) {
   // Read-only projection. A tab can send it back, but it never grants a decision.
   delete next.approvalOnAmend;
   keys(next, ['rooms', 'bookings']);
@@ -123,7 +123,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
     old = list(before, 5000);
   for (const room of previousRooms) {
     if (rooms.has(room.id)) continue;
-    check(!deployedIds.includes(room.id), 'Deployed venues cannot be deleted.');
+    check(!deployedIds?.includes(room.id), 'Deployed venues cannot be deleted.');
     check(!before.some(b => b.room === room.id && active(b)), 'Resolve open bookings or blocks before deletion.');
   }
   // Hidden occupancy rows are projections. Restore private fields from authoritative records.
@@ -148,6 +148,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
   for (const [series, prior] of firstOccurrences(before))
     check(first.get(series)?.id === prior.id,
       'This would change the first occurrence in the series. Choose another date or time.');
+  const sameSpace = spaceMatcher(next.rooms);
   const intervals = new Map();
   for (const b of next.bookings) {
     const prior = old.get(b.id),
@@ -232,7 +233,9 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds = 
         // Keep unrelated edits possible if an older release allowed a
         // midnight clash. Recheck either side on any change to the pair.
         if (day !== slot.day && !slot.changed && !existing.changed) continue;
-        if (venueConflict(slot, existing))
+        // A newly submitted reservation must also respect holds on a
+        // retired identity. Leave a pair of unchanged historical rows alone.
+        if (venueConflict(slot,existing,slot.changed || existing.changed ? sameSpace : undefined))
           throw Error(
             room.unit +
               ' is unavailable on ' +
