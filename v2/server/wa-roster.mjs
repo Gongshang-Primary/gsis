@@ -286,6 +286,7 @@ function context(o) {
       dueAt,
       expiresAt,
       urgent: !!options.urgent,
+      ...(options.summaryState && {summaryState:options.summaryState}),
       ...(options.lse ? { lse: options.lse } : {}),
 
       ...(options.ruleKey ? { ruleKey: options.ruleKey } : {}),
@@ -436,7 +437,7 @@ function currentDay(c) {
     ' covered. ' +
     open.length +
     ' still need cover.';
-  return { rows, health, totals, open, low: capacity.usable ? low : [] };
+  return { rows, demands:s.demands, health, totals, open, low: capacity.usable ? low : [] };
 }
 function reportedLse(c, options) {
   if (c.date < c.today) return;
@@ -650,8 +651,26 @@ function scheduled(c, o) {
     clock % 30 === 0;
   const morning = date === today && [345, 360, 375].includes(clock);
   if (!evening && !morning) return;
-  const { totals = '', health } = currentDay(c);
-  const report = totals;
+  const { totals, health,rows,demands } = currentDay(c);
+  const peers=rows.filter(row=>row.origin==='peer' || row.origin==='mutual');
+  const manual=rows.filter(row=>row.origin==='manual' || row.origin==='smc');
+  const issued=data.visibility?.[date] && data.published?.[date];
+  const choices=items=>JSON.stringify(items.map(row=>[rowKey(row),row.origin,row.charge]).map(a=>JSON.stringify(a)).sort());
+  const visibility=!issued ? 'Draft' : choices(issued)===choices(rows) ? 'Published cover' : 'Draft changes';
+  const report = [visibility+' at '+local(now).slice(11,16)+' SGT.',totals,peers.length && 'Peer cover '+peers.length+'.',
+    manual.length && 'Manual cover '+manual.length+'.'].filter(Boolean).join(' ');
+  // Identical totals do not mean the same officer decision. Ignore row
+  // order, notes, edits to display names and unrelated Roster revisions.
+  const absent=new Map();
+  for (const row of day.absences) {
+    if (!absent.has(row.staff)) absent.set(row.staff,new Set());
+    for (const p of periods(row.periods)) absent.get(row.staff).add(p);
+  }
+  const summaryState=JSON.stringify([visibility,totals,health,
+    [...absent].map(([id,set])=>JSON.stringify([id,[...set].sort((a,b)=>a-b)])).sort(),
+    rows.map((row,i)=>JSON.stringify([rowKey(row),row.origin,row.charge,startFor(row,date,starts),
+      [...demands[i].absentStaffIds].sort()])).sort(),
+  ]);
   const key = (evening ? 'evening' : 'morning') + ':' + totals + ':' + health;
   if (evening)
     smc(
@@ -661,6 +680,7 @@ function scheduled(c, o) {
         roster_plan_url: link,
       },
       key,
+      {summaryState},
     );
   else
     smc(
@@ -671,6 +691,7 @@ function scheduled(c, o) {
         roster_plan_url: link,
       },
       key,
+      {summaryState},
     );
 }
 
