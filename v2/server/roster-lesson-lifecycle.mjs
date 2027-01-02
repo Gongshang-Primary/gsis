@@ -67,12 +67,21 @@ export function retireLessons(exchange, prior, revised, removed, selected, affec
     const periods=choice.periods.filter(p=>!selected.has(p));
     return periods.length ? [{...choice,periods}] : [];
   });
+  const {notes,retiredNotes}=continueNotes(exchange,touches,affected,retiredAt,
+    id=>find(priorBlocks,prior,id),id=>find(currentBlocks,revised,id));
+  return {...exchange,...(confirmations && {confirmations}),...(requests && {requests}),...(notes && {notes}),...(proposals && {proposals}),
+    ...(omissions && {omissions}),...(retiredNotes.length ? {retiredNotes} : {})};
+}
+
+// A timetable change can split a block without ending an absence. Keep
+// only complete, still bound subsets of the original teaching periods.
+export function continueNotes(exchange,touches,affected,retiredAt,before,after) {
   const retiredNotes=[...(exchange.retiredNotes || [])];
   const notes=exchange.notes?.flatMap(note=>{
     if (!touches(note)) return [note];
-    const current=find(currentBlocks,revised,note.from);
+    const current=after(note.from);
     if (note.bindings && current.some(block=>sameBlock(note,block)) && !note.rows.some(id=>affected.has(id))) return [note];
-    const original=find(priorBlocks,prior,note.from).find(b=>sameBlock(note,b));
+    const original=before(note.from).find(b=>sameBlock(note,b));
     // Keep audit references without duplicating withdrawn text.
     const {text,...audit}=note;
     retiredNotes.push({...audit,retiredAt});
@@ -83,6 +92,5 @@ export function retireLessons(exchange, prior, revised, removed, selected, affec
       rows:b.rows.map(row=>row.id),bindings:b.bindings,
     }));
   });
-  return {...exchange,...(confirmations && {confirmations}),...(requests && {requests}),...(notes && {notes}),...(proposals && {proposals}),
-    ...(omissions && {omissions}),...(retiredNotes.length ? {retiredNotes} : {})};
+  return {notes,retiredNotes};
 }

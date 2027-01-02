@@ -291,3 +291,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Relief review
 
 [Keep valid cover and reopen affected duties on STAPLER Apply](v2-stapler-valid-relief-510.md)
+
+### 3 January 2027 · Colleague agreements
+
+[Preserve surviving peer agreements and retire obsolete requests on Apply](v2-stapler-peer-reconciliation-511.md)

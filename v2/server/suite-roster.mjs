@@ -736,11 +736,11 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     const saved = new Map((before?.assignments || []).map(a=>[a.demandId,a]));
     const current = new Map(day.assignments.map(a=>[a.demandId,a]));
     const pending='Resolve the pending colleague request before changing this lesson.';
-    for (const reservation of before?.peerReservations || [])
+    if (appliedDate!==date) for (const reservation of before?.peerReservations || [])
       for (const {demandId} of reservation.holds || [])
         requireThat(!skipped.includes(demandId) && same(saved.get(demandId),current.get(demandId)),pending);
     const state = schedule(day);
-    guardPeerCover(before, state);
+    guardPeerCover(before,state,appliedDate===date);
     const conflict = 'The relief teacher reported an absence for this period. Choose another teacher.';
     for (const a of state.assignments) {
       const retained=same(saved.get(a.demandId),current.get(a.demandId));
@@ -768,7 +768,7 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
       const {period} = previousState.assignments.find(row=>row.demandId === a.demandId);
       requireThat(!current.has(a.demandId) && !skipped.includes(a.demandId) &&
         !previousState.startedPeriods.includes(period) &&
-        (reportedConflict(project(before),a.staffId,period) || excludedFromRelief(project(before),a.staffId)),
+        (appliedDate===date || reportedConflict(project(before),a.staffId,period) || excludedFromRelief(project(before),a.staffId)),
       'Resolve peer cover first.');
     }
     // A client cannot manufacture a legacy assignment by adding its ID to

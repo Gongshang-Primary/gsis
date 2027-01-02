@@ -788,3 +788,8 @@ Use an ordinary approved planner and a separate officer. Have each apply a teach
 1. Prepare four periods with manual cover, a deliberate blank, No relief and an automatic assignment. Change the room. Check the original receipt and selection history, hold, reason and teacher charges.
 2. Give the covering teacher a simultaneous lesson. Check only that duty reopens. Remove the clash and run Fill gaps. Confirm the deliberate blank remains. Suspend the original class and verify its relief demand disappears.
 3. Repeat with a reported absence, a combined lesson worth zero R and a second editor holding a cell. Verify an affected edit blocks Apply only until released. Test a stale preview, failed audit and retry. Check one resulting audit and no relief release.
+### Verify peer consent across Apply
+
+1. Accept P2 through P4. Give the provider a lesson in P3 and Apply. Verify P2 and P4 only in both accounts. Change another period, then return the cards to their original places. Retired periods must stay retired. Ensure Fill gaps uses only vacancies and the next publication attributes each actual provider.
+2. Move the room for an accepted duty. Check the receipt, lesson instructions and both school accounts. Repeat at zero R and after a changed recipient login.
+3. Keep a pending request across an unrelated revision. Verify its deadline. For a conflicting revision expire the whole offer and reject a stale acceptance. Remove a lesson and restore it. Do not restore previous agreements or instructions.
