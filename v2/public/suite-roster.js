@@ -1735,7 +1735,7 @@ export function mount(root, ctx) {
       const options = {ctx, refresh: () => render()};
       if (meetingMode) return meetingAvailability(ui, planning, {...options, snapshot:s});
       const cap = inspectCapacity(s, day.policy, availabilityPeriods(planning, ctx.periodStarts));
-      return availability(ui, day, cap, options);
+      return availability(ui, day, cap, {...options, snapshot:s, go});
     }
     const rows = display(day, s);
     if (offline || canPublish()) {
