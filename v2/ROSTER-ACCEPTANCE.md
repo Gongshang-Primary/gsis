@@ -813,3 +813,6 @@ Use isolated files. Check that an explicit exemption and an officer held period 
 ### Contacts support in STAPLER
 
 Run the dated staff cases in `tests/stapler-staff.test.mjs` and the two original editor Contacts scenarios in `tests/roster-stapler.spec.js`. Choose an active directory contact and separately convert a saved guest. Check that the conversion preserves the dated alias, Card Pit and cards. Test an inactive contact, MK in a second role, a teaching group, stale directory, shared mobile, missing manager review and reapplication after inactivation. Only an explicitly reviewed active link can enter the dated roster for classless duties. Confirm no baseline, R, relief eligibility, automatic messaging or privilege change.
+### Inactive teacher creation
+
+Use a synthetic mobile only. In the original editor, check an exact name, a similar name, the distinct person confirmation and a lost server reply. Retry the same request. Verify one inactive Contacts record, one receipt, one draft revision and no mobile in the plan or history. Check rejection of duplicate normalized mobiles, MK, stale source, lost lease and plan conflicts. Keep Add guest teacher local. Recheck existing Contacts admin creation and the ad hoc picker.

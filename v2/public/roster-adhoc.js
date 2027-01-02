@@ -1,3 +1,4 @@
+import { similar,staffName } from './staff-similarity.js';
 import { button, el, modal } from './ui.js';
 import { today } from './suite-calendar-ui.js';
 import { periods, requireThat, schedule } from './suite-roster-policy.js';
@@ -112,21 +113,8 @@ export function adHocStatus(ctx,date,person) {
     ? 'Linked to Contacts' : 'No verified Contacts match');
 }
 
-// Classic checks exact identities and similar basic names separately.
-// Mobile numbers never leave Contacts for this review.
-function similar(a,b) {
-  const clean=value=>key(value).replace(/[^\p{L}\p{N}]/gu,'');
-  const x=clean(a), y=clean(b);
-  if (!x || !y) return false;
-  if (x===y || (Math.min(x.length,y.length)>=4 && (x.includes(y) || y.includes(x)))) return true;
-  const pairs=value=>new Set(Array.from({length:value.length-1},(_,i)=>value.slice(i,i+2)));
-  const left=pairs(x), right=pairs(y), count=left.size+right.size;
-  return !!count && 2*[...left].filter(pair=>right.has(pair)).length/count>=0.7;
-}
-
 export function matchAdHoc(basic,modifier,contacts) {
-  const value=normal(basic), suffix='('+(normal(modifier) || 'SRE')+')';
-  const name=value && (key(value).endsWith(key(suffix)) ? value : value+' '+suffix);
+  const value=normal(basic), name=staffName(value,modifier);
   const rows=[];
   if (name) for (const row of contacts) {
     const exact=key(name)===key(row.name) || key(value)===key(row.name);

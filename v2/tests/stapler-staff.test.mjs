@@ -297,3 +297,55 @@ test('A stale Contacts choice and a later inactivation cannot be used for Apply'
   assert.match(f.run('confirm').blocked,/active Contacts/);
   assert.throws(()=>f.apply({reviewedSupport:true}),/active Contacts/);
 });
+function creating(t) {
+  const f=supported(t);
+  f.sql.exec('CREATE TABLE contact_receipts(id TEXT PRIMARY KEY,actor TEXT,action TEXT,at INTEGER,affected TEXT)');
+  const {source:contact,edition}=f.opened.contactChoices;
+  const initial={name:'Trial Helper',mobile:'+65 8111 1111',modifier:'SRE',requestId:crypto.randomUUID()};
+  return {...f,create:(changes={},extra={})=>f.run('configure',{
+    contact,edition,provisional:{...initial,...changes},...extra
+  })};
+}
+
+test('Creating a contact saves one permanent inactive profile and one private dated link, even on retry',t=>{
+  const f=creating(t);
+  const first=f.create();
+  const retry=f.create({},{version:0});
+  assert.equal(first.version,1);
+  assert.equal(retry.version,1);
+  assert.deepEqual(first.staff,retry.staff);
+  assert.equal(first.staff.length,1);
+  const [row]=f.sql.exec("SELECT data FROM contact_profiles WHERE json_extract(data,'$.directoryBasicName')='Trial Helper'");
+  const p=JSON.parse(row.data);
+  assert.equal(p.mobile,'81111111');
+  assert.equal(p.directoryStatus,'Inactive');
+  assert.equal(p.directoryEmployment,'SRE');
+  for(const state of [first,retry,f.run('read'),f.sql.exec('SELECT * FROM contact_receipts')])
+    assert.doesNotMatch(JSON.stringify(state),/8111/);
+  f.run('save',{lessons:[{...lesson(first.staff[0].id),className:''}]});
+  assert.match(f.run('confirm').blocked,/active Contacts/);
+  assert.throws(()=>f.apply({reviewedSupport:true}),/active Contacts/);
+});
+
+for (const patch of [{name:' Ｓｕｐｐｏｒｔ '},{mobile:'0065 8999 9000'},{mobile:'61234567'},
+  {modifier:'Acting MK'},{name:'Bad@example.edu.sg'},{requestId:'missing'}])
+  test('Provisional checks before writing · '+Object.values(patch)[0],t=>{
+    const f=creating(t);
+    assert.throws(()=>f.create({...patch,confirmDistinct:true}));
+    assert.equal(f.run('read').version,0);
+    assert.equal(f.sql.exec('SELECT * FROM contact_receipts').length,0);
+  });
+
+test('Check similar names again after edits and keep exact duplicates blocked',t=>{
+  const f=creating(t);
+  assert.throws(()=>f.create({name:'Support (Music)'}),/similar/i);
+  assert.equal(f.create({name:'Support (Music)',confirmDistinct:true}).staff.length,1);
+});
+
+test('A changed directory or lost lease prevents provisional creation',t=>{
+  const f=creating(t);
+  assert.throws(()=>f.create({},{token:crypto.randomUUID()}));
+  f.update({mobile:'81111111'});
+  assert.throws(()=>f.create(),/Refresh/);
+  assert.equal(f.sql.exec('SELECT * FROM contact_receipts').length,0);
+});

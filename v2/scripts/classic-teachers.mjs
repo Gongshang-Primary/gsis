@@ -48,7 +48,10 @@ const dialogs = String.raw` function addTeacher(s){
    (hasContacts?'<p class="hint">Includes active and inactive Contacts. MK staff are excluded. Check status and duties in Plan staff. Save local edits before linking.</p>':'')+
    (canLink?(hasContacts?'<button type="submit" class="primary" data-review-staff>Review staff link</button>':'<p class="hint">Check the published teacher in Plan staff before saving a linked revision.</p><button type="submit" class="primary" data-review-staff>Review published link</button>'):'')+
    (hasContacts?'<p class="hint">Contacts open for review. A published name can also be added as a local guest.</p>':choices.length?'<p class="hint">Add selected teacher creates a local guest. Use Save to online, then Plan staff to link their lessons.</p>':'<p role="status">No more published names are available. You can enter a guest name.</p>')+
-   '<button type="submit"'+(choices.length?'':' disabled')+'>Add selected teacher</button></form><hr><button type="button" data-new-teacher>Add new teacher…</button>');
+   '<button type="submit"'+(choices.length?'':' disabled')+'>Add selected teacher</button></form><hr>'+
+   (s.data.contactChoices ? '<button type="button" data-create-inactive'+(s.dirty?' disabled':'')+'>Add new teacher…</button>'+
+    '<p class="hint">'+(s.dirty?'Save local changes first. ':'')+'Creates a permanent inactive entry in Contacts for planning.</p>' : '')+
+   '<button type="button" data-new-teacher>Add guest teacher…</button>');
   const form=el.querySelector('form'),host=el.querySelector('[data-add-teacher-picker]');
   window.RosterOpsUI.teacherPicker(host,choices,'',()=>{},hasContacts?'Teacher or staff member':'Published timetable name');
   const input=host.querySelector('[data-teacher-search]');
@@ -69,6 +72,11 @@ const dialogs = String.raw` function addTeacher(s){
    }
    add(p.name);
   };
+  el.querySelector('[data-create-inactive]')?.addEventListener('click',()=>{
+   if (!el.isConnected || !editable(s) || !s.data.canApply || s.dirty) return;
+   closeDialog();
+   leavePlanner(s,'newContact');
+  });
   el.querySelector('[data-new-teacher]').onclick=()=>newTeacher(s);
   if(choices.length)input.focus();
  }

@@ -375,3 +375,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Classless support
 
 [Restore Contacts links for reviewed classless support duties](v2-stapler-contact-support-531.md)
+
+### 3 January 2027 · Create inactive teachers
+
+[Save a permanent inactive contact with one dated planning link](v2-stapler-provisional-532.md)
