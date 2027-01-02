@@ -3345,6 +3345,75 @@ test('Whole cohort movement keeps the displaced original lesson visible in both 
   } finally { model.db.close(); }
 });
 
+test('Original STAPLER ignores a late absence refresh after a move, a newer check and Undo',async({page})=>{
+  const model=school();
+  model.writes=[];
+  let release;
+  try {
+    const {click}=await open(page,model,admin);
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const controls=frame.locator('[data-current-absences]');
+    const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    const marker=n=>cell(n).locator('[data-absence-marker]');
+    const report=period=>{
+      const roster=model.read();
+      roster.days[date].absences=[{id:'report',staff:'private_Alex',periods:String(period),note:''}];
+      writeRoster(model.sql,roster);
+    };
+    const refresh=()=>controls.locator('[data-refresh-absences]').click();
+    await expect(cell(0).locator('[data-tile]')).toBeVisible();
+    report(2);
+    let calls=0;
+    await page.route('**/api/stapler',async route=>{
+      const body=route.request().postDataJSON();
+      if (body.action!=='absences') return route.fallback();
+      const json=model.request(admin,'stapler',body);
+      if (++calls===1) await new Promise(resolve=>{release=resolve;});
+      if (calls===4) return route.fulfill({status:503,json:{error:'Retry this check.'}});
+      return route.fulfill({json});
+    });
+    await refresh();
+    await expect.poll(()=>!!release).toBe(true);
+    await cell(0).locator('[data-tile]').click();
+    await cell(1).click();
+    await expect(cell(1).locator('[data-tile]')).toBeVisible();
+    report(4);
+    await refresh();
+    await expect(marker(4)).toBeVisible();
+    const late=page.waitForResponse(r=>r.url().endsWith('/api/stapler') && r.request().postDataJSON().action==='absences');
+    release();
+    await (await late).finished();
+    await expect(marker(4)).toBeVisible();
+    for (const action of ['Undo','Redo']) {
+      await frame.getByRole('button',{name:action,exact:true}).click();
+      await expect(marker(4)).toBeVisible();
+      await expect(marker(2)).toHaveCount(0);
+    }
+    await frame.getByRole('button',{name:'Plan management'}).click();
+    const managed=n=>page.locator('td[aria-label="Alex P'+n+'"]');
+    await expect(managed(4)).toContainText('Reported absent');
+    report(5);
+    await click('Refresh absences');
+    await expect(managed(5)).toContainText('Reported absent');
+    await click('Open STAPLER');
+    await expect(marker(5)).toBeVisible();
+    await expect(marker(4)).toHaveCount(0);
+    await expect(cell(1)).toContainText('Math');
+    await refresh();
+    await expect(controls).toContainText('Retry absences');
+    await expect(marker(5)).toHaveCount(0);
+    await frame.getByRole('button',{name:'Plan management'}).click();
+    await expect(managed(5)).not.toContainText('Reported absent');
+    await click('Retry absences');
+    await expect(managed(5)).toContainText('Reported absent');
+    expect(calls).toBe(5);
+    expect(model.writes).toEqual([]);
+    expect(model.errors).toEqual([]);
+  } finally {release?.();model.db.close();}
+});
+
 test('Plan management undoes one original STAPLER visit and discards an older redo branch',async({page})=>{
   const model=school();
   model.writes=[];

@@ -79,7 +79,7 @@ export function absenceLayer(date,host,live,request,reload,update) {
   }
   return {
     panel,
-    snapshot:()=>current && {records:current,revision},
+    snapshot:()=>current && {date,version,records:current,revision,checkedAt:new Date(checked).toISOString()},
     cell(cell,id,period) {
       if (!names) return;
       cell.dataset.absenceSlot=id+':'+period;

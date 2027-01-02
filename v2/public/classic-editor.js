@@ -156,15 +156,24 @@ export function editor(options) {
       },
       compare:plan=>classicComparison(ready(),plan,model),
       markers:plan=>classicAbsences({...ready(),currentAbsences:snapshot},plan),
-      async absences(plan,prior) {
+      async absences(plan,prior,applicable) {
         const state=ready();
         snapshot=null;
-        const currentAbsences=await options.absences(state);
+        let currentAbsences;
+        try { currentAbsences=await options.absences(state); }
+        catch (error) {
+          if (applicable()) options.updateAbsences?.(null);
+          throw error;
+        }
+        // Classic checks the request before drawing. Guard the cached
+        // markers too, since the next move or Undo projects them again.
+        if (!applicable()) return;
         const now=ready();
         if(now.version!==state.version || now.revision!==state.revision)
           throw Error('The plan changed. Refresh before checking absences.');
         const result=classicAbsences({...now,currentAbsences},plan,prior);
         if(result.currentAbsences) snapshot=currentAbsences;
+        options.updateAbsences?.(snapshot);
         return result;
       },
       async transact(action,plan,version) {

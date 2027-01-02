@@ -547,3 +547,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Use [the synthetic allocation cases](tests/roster-offline-day.test.mjs). Report one absent teacher. Give two colleagues a positive R and a free period. Exclude one via Contacts and mark the other inactive. Auto must leave the lesson uncovered online, after download and after reopening JSON.
 2. Allow one eligible daily teacher for that period only. Check the same teacher is selected in both versions. The earlier copy must still show both restrictions. Check no account identifiers or other dates appear.
 3. Run [the browser download scenario](tests/suite-stapler.test.mjs). Check the Staff exclusion list after opening the HTML and again after restoring the local JSON. The blank tool must contain no staff or restrictions.
+
+## Absence checks during Undo · 2 January 2027 SGT
+
+1. Run the [delayed response scenario](tests/roster-stapler.spec.js). Hold the P2 reply, move a teaching card and check again with a P4 report. Return the P2 reply. Undo and Redo must retain only P4. No save, confirmation or application should occur.
+2. Return to Plan management and verify P4. Check a P5 report and return to the grids. Only P5 should be marked. Fail the next check. Neither view should mark the period until a successful retry.
+3. Use [the overlay cases](tests/stapler-absences.spec.js) to check the editing lock, reported periods, denied access, recovery JSON, pending requests and placement warnings.
