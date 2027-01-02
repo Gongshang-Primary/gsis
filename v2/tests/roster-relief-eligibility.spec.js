@@ -1,3 +1,4 @@
+import {writeRoster} from '../server/suite-roster-storage.mjs';
 import {test,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
 import {school,date} from './relief-eligibility-fixture.mjs';
@@ -64,5 +65,23 @@ test('An eligibility change flags a saved manual duty without removing it',async
   await expect(alert).toContainText('Review future cover');
   expect(read().days[date].assignments[0].staffId).toBe('B');
   expect(await alert.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  expect(errors).toEqual([]);
+});
+test('A family exemption explains the rule and keeps the manual candidate list on a phone',async({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  const {errors,read,sql,goto}=await open(page,null,'Staff');
+  const data=read();
+  data.days[date].lessons[0].subject='TL';
+  writeRoster(sql,data);
+  await goto('assignRelief');
+  await page.reload();
+  await page.locator('.ops-absence-card button').first().click();
+  const period=page.locator('.ops-day-period.affected').first();
+  await expect(period).toContainText('No relief');
+  await period.click();
+  await expect(page.locator('.ops-period-actions')).toContainText('Tamil · No relief required');
+  await expect(page.locator('.ops-candidate-scroll')).toContainText('Teacher C');
+  await expect(page.getByRole('button',{name:'Return to auto'})).toHaveCount(0);
+  expect(read().days[date].assignments).toEqual([]);
   expect(errors).toEqual([]);
 });

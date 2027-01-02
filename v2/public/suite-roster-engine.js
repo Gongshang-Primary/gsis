@@ -1,10 +1,11 @@
+import {subjectRules} from './roster-subjects.js';
 import { peerHolds,validPeerCutoff } from './roster-peer-clock.js';
 import {lessonTextLimit} from './roster-membership.js';
 import {countRejection} from './roster-allocation-checks.js';
 
 // V2 SRC 072 gap ranking and the V1 §8 daily capacity alternative.
 /** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
-export const ENGINE_VERSION = 'gsis-layered/8';
+export const ENGINE_VERSION = 'gsis-layered/9';
 export const PREFERENCES = Object.freeze([
   'dailyCapacity',
   'alternatives',
@@ -84,6 +85,7 @@ export function defaultPolicy() {
 }
 export function validatePolicy(value) {
   const p = clone(value ?? defaultPolicy());
+  try { subjectRules(p); } catch(error) { fail(error.message); }
   if (p.ranking === undefined) p.ranking = 'gap';
   if (!['gap', 'capacity'].includes(p.ranking)) fail('Choose a supported ranking rule.');
   if (
@@ -280,11 +282,16 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy(), decis
       out.push(demand);
     }
   }
-  for (const l of lessons) {
-    if (!identity(l.id) || !integer(l.period, 0, 39) || !Array.isArray(l.staffIds))
+  const resolve=subjectRules(policy);
+  for (const lesson of lessons) {
+    if (!identity(lesson.id) || !integer(lesson.period, 0, 39) || !Array.isArray(lesson.staffIds))
       fail('Invalid effective lesson.');
     if (checkOnly) continue;
-    if (matches(l.subject, policy.noReliefSubjects)) continue;
+    if (matches(lesson.subject, policy.noReliefSubjects)) continue;
+    // A family exemption is an individual manual option. A flat exclusion
+    // above omits the lesson entirely. Keep the original subject and key.
+    const rule=resolve(lesson);
+    const l=rule.familyId || rule.groupId ? {...lesson,subjectRule:rule} : lesson;
     if (!l.classId || l.groupOnly || !matches(l.subject, policy.sharedCoverSubjects) || !l.venueId) {
       individual(l);
       continue;
@@ -293,10 +300,22 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy(), decis
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(l);
   }
-  for (const rows of groups.values()) {
+  for (const cohort of groups.values()) {
     // Keep existing row keys across source reordering. New shared duties always
     // use the same anchor. One individual commitment keeps the cohort separate.
-    const anchor = rows.find(l => decisions.has(l.id + ':shared'));
+    const whole = cohort.find(l=>decisions.has(l.id+':shared'));
+    // A saved shared assignment covers the entire original cohort. Only a
+    // fresh group may split off individual lessons exempt from automatic cover.
+    const rows=whole ? cohort : cohort.filter(l=>{
+      if (l.subjectRule?.reliefRequired!==false) return true;
+      individual(l);
+      return false;
+    });
+    if (!rows.length) continue;
+    // A new partial duty must not become a whole cohort on readback. Preserve
+    // the shared suffix for release identity, absence links and venue checks.
+    const suffix=rows.length===cohort.length ? ':shared' : ':subset:shared';
+    const anchor=whole || rows.find(l=>decisions.has(l.id+suffix));
     const reviewVenue = !physicalVenue(rows[0].venueId);
     if (!anchor && (reviewVenue || rows.some(l => l.staffIds.some(id => decisions.has(l.id + ':' + id))))) {
       rows.forEach(individual);
@@ -309,7 +328,7 @@ export function deriveDemands(lessons, absences, policy = defaultPolicy(), decis
     if (staff.some(id => !absent(id, l.period))) continue;
     const demand = {
       ...clone(l),
-      id: l.id + ':shared',
+      id: l.id + suffix,
       lessonId: l.lessonId || l.id,
       sharedKey: JSON.stringify([l.venueId, l.sharedGroupId || null]),
       absentStaffIds: staff,
@@ -664,21 +683,23 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   const rotation = new Map(s.staff.map((p) => [p.staffId, p.rotation || 0]));
   let pickNumber = Math.max(0, ...rotation.values());
   const maxComparisons = Math.min(policy.maxComparisons, options.maxComparisons ?? policy.maxComparisons);
+  const resolve=subjectRules(policy);
   const excludedDemands = s.demands.filter(
-    (d) => matches(d.subject, policy.noReliefSubjects) || s.manualNoCover?.includes(d.id),
+    (d) => !resolve(d).reliefRequired || matches(d.subject, policy.noReliefSubjects) || s.manualNoCover?.includes(d.id),
   );
   // A manual blank still needs cover. Show it in unresolved counts and
   // exclude it from every search, including continuity and backfill.
   const held=new Set(s.manualBlank);
   for (const id of reserved.keys()) if (!retainedIds.has(id)) held.add(id);
+  const excludedKeys=new Set(excludedDemands.map(d=>d.id));
   const remaining = new Map(
     s.demands
-      .filter((d) => !retainedIds.has(d.id) && !held.has(d.id) && !excludedDemands.some((x) => x.id === d.id))
+      .filter((d) => !retainedIds.has(d.id) && !held.has(d.id) && !excludedKeys.has(d.id))
       .sort(demandOrder)
       .map((d) => [d.id, d]),
   );
   const staff = s.staff.map((p) => ({
-    ...p, layer: resolveLayer(p, policy), subjectSet: new Set((p.subjects || []).map(normal)),
+    ...p, layer: resolveLayer(p, policy), subjectSet: new Set(p.subjectKeys ?? (p.subjects || []).map(subject=>resolve({subject}).key).filter(Boolean)),
   }));
   const byStaff = new Map(staff.map((p) => [p.staffId, p]));
   // One representative per outstanding period suffices for capacity. Removing
@@ -725,7 +746,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     const candidates = [];
     const anchorIds = new Set(unit.anchors.map((a) => a.staffId));
     const demandIds = unit.demands.map((d) => d.id);
-    const subjects = unit.demands.map((d) => normal(d.subject));
+    const subjects = unit.demands.map(d=>resolve(d).key);
     if (anchorIds.size > 1) {
       excluded.push({
         demandIds,
@@ -1109,9 +1130,10 @@ export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
   const expected = s.assignments.filter((a) => fixed(a, s, options.mode || 'auto') || reserved.has(a.demandId));
   if (JSON.stringify(proposal.retained) !== JSON.stringify(expected))
     fail('Engine changed a protected commitment.');
+  const resolve=subjectRules(p);
   const excluded = new Set(
       s.demands
-        .filter((d) => matches(d.subject, p.noReliefSubjects) || s.manualNoCover?.includes(d.id))
+        .filter((d) => !resolve(d).reliefRequired || matches(d.subject, p.noReliefSubjects) || s.manualNoCover?.includes(d.id))
         .map((d) => d.id),
     ),
     used = new Set(expected.map((a) => a.demandId)),

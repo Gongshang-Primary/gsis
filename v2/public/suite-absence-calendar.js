@@ -1,3 +1,4 @@
+import {subjectDecision} from './roster-subjects.js';
 import { installTableScroll } from './table.js';
 import {inReview} from './roster-review-scope.js';
 import { pendingReceipt, uncertainReport } from './roster-reports.js';
@@ -833,7 +834,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       el('p', 'Started and previously recorded periods are excluded. This updates the timetable draft. ' +
         'Assignments and publications stay unchanged.'),
       reportClockPanel(row,starts,selected),
-      el('strong', lessons.length + ' lesson periods requiring relief'),
+      el('strong', lessons.filter(d=>d.subjectRule?.reliefRequired!==false).length + ' lesson periods requiring relief'),
     );
     if(row.otherReason) dialog.add(el('p','Reason details · '+row.otherReason));
     if(row.generalNote) dialog.add(el('p','General note · '+row.generalNote,'report-note'));
@@ -856,7 +857,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         .filter(Boolean).join(' · '),'report-note'));
     }
     for (const d of lessons)
-      dialog.add(el('p', ['P' + d.period, lessonLabel(d), d.subject, d.venueId].filter(Boolean).join(' · ')));
+      dialog.add(el('p', ['P' + d.period, lessonLabel(d), d.subject, d.venueId, subjectDecision(d.subjectRule)].filter(Boolean).join(' · ')));
     dialog.submit('Confirm relief periods', async () => {
       if (revision !== ctx.revision || !currentReport(row) || !managesDraft(ctx,row.date))
         throw Error('The roster changed. Review the latest report.');

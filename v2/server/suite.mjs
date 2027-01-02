@@ -154,7 +154,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     .filter(day => user.role === 'admin' || state.onDuty?.[day.date]?.includes(user.email)), plan?.teachers);
   if (!authorised || brief) return { absenceContacts, periodStarts };
   const inputs = quotaInputs(plan);
-  const {blocked:excluded,datedOnly}=reliefExclusions(sql);
+  const {blocked:excluded,datedOnly,collision}=reliefExclusions(sql);
   const dates=new Set(Object.values(state.days || {}).filter(day=>!day.staplerDate &&
     (user.role==='admin' || state.onDuty?.[day.date]?.includes(user.email))).map(day=>day.date));
   const rosterPeriodLimits={};
@@ -167,6 +167,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     if (eligible) reliefDefaults[day.date]=eligible;
     for (const person of day.staff || []) {
       visibleIds.add(person.id);
+      if (collision(person)) excluded.add(person.id);
       if (person.group==='Daily ad hoc' && datedOnly.has(person.id)) datedIds.add(person.id);
     }
   }

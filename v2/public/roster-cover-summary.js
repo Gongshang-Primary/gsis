@@ -10,7 +10,7 @@ export function coverage(state) {
   const skipped=new Set(state.manualNoCover);
   const decisions=new Map(state.assignments.map(a=>[a.demandId,a.staffId]));
   for (const d of state.demands) {
-    if (d.retainedOnly || skipped.has(d.id)) continue;
+    if (d.retainedOnly || skipped.has(d.id) || (d.subjectRule?.reliefRequired===false && !decisions.has(d.id))) continue;
     seen.add(d.id);
     const staffId=decisions.get(d.id);
     if (!staffId || excluded.has(staffId) || away.get(staffId)?.has(d.period)) gaps.add(d.id);

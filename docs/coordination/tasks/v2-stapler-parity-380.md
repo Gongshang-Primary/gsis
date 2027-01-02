@@ -379,3 +379,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Create inactive teachers
 
 [Save a permanent inactive contact with one dated planning link](v2-stapler-provisional-532.md)
+
+### 3 January 2027 · Subject families and eligibility
+
+[Apply subject family rules and preserve the scope of shared cover](v2-roster-subject-rules-533.md)

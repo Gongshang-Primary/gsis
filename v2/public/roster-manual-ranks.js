@@ -1,3 +1,4 @@
+import {subjectRules} from './roster-subjects.js';
 import { manualLoad,resolveLayer } from './suite-roster-engine.js';
 import { manualAvailability } from './roster-manual.js';
 
@@ -34,6 +35,8 @@ function compare(a,b) {
 export function manualRanks(day,state,demandId) {
   const demand=state.demands.find(d=>d.id===demandId);
   if (!demand) return [];
+  const resolve=subjectRules(day.policy);
+  const subjectKey=resolve(demand).key;
   const period=demand.period;
   const byStaff=new Map(),away=new Map(),policy=day.policy;
   const rotation=new Map(state.staff.map(p=>[p.staffId,p.rotation || 0]));
@@ -67,7 +70,7 @@ export function manualRanks(day,state,demandId) {
     const nearFree=[-2,-1,1,2].every(n=>!occupied.has(period+n));
     const between=occupied.has(period-1) && occupied.has(period+1);
     const fit=nearFree?0:between?2:1;
-    const subjects=p.subjects.map(s=>s.trim().toLowerCase());
+    const subjects=p.subjectKeys ?? p.subjects.map(subject=>resolve({subject}).key);
     const levels=demand.levels || [demand.level];
     const daily=!!p.dailyAdhoc;
     const room=[free];
@@ -75,7 +78,7 @@ export function manualRanks(day,state,demandId) {
     if (layer?.maxTotal!=null) room.push(layer.maxTotal-before.total);
     if (layer?.maxRelief!=null) room.push(layer.maxRelief-before.relief);
     const terms={dailyCapacity:[before.total,-Math.max(0,Math.min(...room))],alternatives:free,weeklyRemaining:-(before.remaining ?? 0),
-      rotation:rotation.get(id),subjectMatch:Number(!subjects.includes(demand.subject.trim().toLowerCase())),
+      rotation:rotation.get(id),subjectMatch:Number(!subjectKey || !subjects.includes(subjectKey)),
       levelMatch:Number(!levels.length || !levels.every(level=>level && p.levels.includes(level)))};
     const extra=(layer?.preferences || []).flatMap(key=>terms[key]);
     const priority=daily ? [before.relief,before.total,terms.rotation] :

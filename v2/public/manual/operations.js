@@ -327,6 +327,8 @@ const roster = {
       'Protect completed work first. Fill gaps keeps existing choices unless a new absence removes automatic cover. Auto relief can replace automatic choices.', [
         'Choose the absent teacher and period. A confirmed absence needs an active lesson to generate a duty. A recess duty can appear without an absent teacher. Check the class, room and any cover already in place. Use All teachers or All periods to widen the view.',
         'Review the candidate’s day and choose Assign. Confirm the details. Use Combine only if the classes can be taught together. Record the reason.',
+        'In Assign Relief, open a period to check the subject family and teaching group rule. No relief required leaves the lesson on screen for a manual choice. Auto and Fill skip it. A subject excluded from the timetable relief list does not appear here.',
+        'A support role can have a duty without a class in STAPLER. It cannot take classroom relief. If a typed ad hoc name matches a restricted entry, ask Contacts to check the identity before assigning cover.',
         'Use No relief needed when a lesson deliberately requires no cover. Use Resume cover to reopen it. Choose Return to auto to release a protected choice where offered.',
         'Open Scheduled drafts to check planned times in Singapore. Check the saved run separately. Use Started periods to protect periods already under way. Choose Fill gaps or Auto relief, then review every unfilled period and any clashes in Class view.',
         'A backfill can move several new automatic assignments to cover an extra lesson. Each move must leave the previous lesson covered. Check the moves in Allocation log. An unfilled period still needs review.',

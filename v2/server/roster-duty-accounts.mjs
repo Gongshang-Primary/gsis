@@ -55,7 +55,7 @@ export function freezeLegacyAccounts(sql) {
       if (typeof row?.coverStaffId==='string' && row.coverStaffId) assigned.add(row.coverStaffId);
       // Match the persisted release keys, never the displayed teacher names.
       // Recess rows have no absent teacher. Shared lessons record the list.
-      const match=/^[a-zA-Z0-9_-]+_[0-9]+:([a-zA-Z0-9_-]{1,54})$/.exec(row?.id);
+      const match=/^[a-zA-Z0-9_-]+_[0-9]+:(?:subset:(?=shared$))?([a-zA-Z0-9_-]{1,54})$/.exec(row?.id);
       if (!match) continue;
       if (match[1]!=='shared') assigned.add(match[1]);
       else {
