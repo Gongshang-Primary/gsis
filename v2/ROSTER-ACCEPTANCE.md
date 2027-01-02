@@ -601,3 +601,9 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 1. In [the phone fixture](tests/roster-review.spec.js), enter a general note, choose **No relief instructions** and accept the prompt. Submit, confirm the reported period, assign a colleague and publish quietly. Check the colleague's table and acknowledgement. Both show **Instructions not applicable.** Neither includes the draft.
 2. In [the shared lesson fixture](tests/roster-arrangements.test.mjs), confirm the reports in reverse order. Test zero, one and both teachers choosing this option. Only the last case shows the label. Keep school directions visible, and prefer an actual lesson note when one is added.
 3. Release the first period. Check that only the second period remains. Do not infer the choice from a blank note, a previous publication or an older record without evidence.
+
+## Original STAPLER keyboard exit · 2 January 2027 Singapore
+
+1. Open the [original editor fixture](tests/roster-stapler.spec.js). Edit the first lesson and press Escape. The card dialog closes. Select the lesson, then press Escape. Only the selection clears.
+2. Move the lesson from P0 to P2. Delay the scheduled lock renewal. Press Escape to clear the moved card selection even after the grid redraw. Press Escape again. The editor should ask you to wait. Repeat with **Plan management**.
+3. Complete the renewal. Return to Plan management when prompted. Reopen the editor. The lesson remains at P2 with no save, confirmation or application.

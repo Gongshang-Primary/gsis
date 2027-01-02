@@ -122,7 +122,7 @@ export function editor(options) {
   dialog.oncancel=event=>{
     event.preventDefault();
     if (loading.isConnected) cancelLoading();
-    else leave('manage');
+    else ui.backToManagement();
   };
   async function render(prepare) {
     if (prepare && !await Promise.race([closed,prepare()])) return;
