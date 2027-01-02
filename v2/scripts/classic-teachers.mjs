@@ -54,6 +54,13 @@ const dialogs = String.raw` function addTeacher(s){
    '<button type="button" data-new-teacher>Add guest teacher…</button>');
   const form=el.querySelector('form'),host=el.querySelector('[data-add-teacher-picker]');
   window.RosterOpsUI.teacherPicker(host,choices,'',()=>{},hasContacts?'Teacher or staff member':'Published timetable name');
+  // A mouse press outside the picker would blur the input, close the
+  // results and move its target between press and release. Leave focus
+  // in the picker until the action runs. Keyboard focus is unaffected.
+  el.addEventListener('mousedown',event=>{
+   if (event.target.closest('button') && !host.contains(event.target) && host.contains(document.activeElement))
+    event.preventDefault();
+  });
   const input=host.querySelector('[data-teacher-search]');
   input.required=true;
   input.disabled=host.querySelector('[data-teacher-toggle]').disabled=!choices.length;

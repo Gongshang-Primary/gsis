@@ -1,0 +1,83 @@
+import {test,expect} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
+import {school,date} from './relief-eligibility-fixture.mjs';
+import {suiteRequest} from '../server/suite.mjs';
+
+for (const width of [1366,360]) test('Rehearse, compare and undo cover at '+width+'px without saving',async({page})=>{
+  const cleanup=[],errors=[],calls=[];
+  const f=school({after(fn){cleanup.push(fn);}});
+  const service={suite:f.suite,ctx:{storage:{transactionSync:fn=>fn()}}};
+  const original=f.read();
+  const action=name=>page.getByRole('button',{name,exact:true});
+  try {
+    await page.setViewportSize({width,height:800});
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.route('**/*',async route=>{
+      const req=route.request();
+      const {origin,pathname}=new URL(req.url());
+      if (origin!=='https://roster.test') {
+        errors.push('External request');
+        return route.abort();
+      }
+      if (req.method()!=='GET') {
+        calls.push(pathname);
+        if (pathname!=='/api/simulate') return route.abort();
+        const reply=await suiteRequest(service,new Request(req.url(),{method:'POST',body:req.postData()}),
+          {user:f.admin},'roster','simulate');
+        return route.fulfill({status:reply.status,contentType:'application/json',body:await reply.text()});
+      }
+      if (pathname==='/') return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8">'+
+        ['base','table','suite','roster-classic','roster-operations','suite-roster'].map(name=>'<link rel="stylesheet" href="/'+name+'.css">').join('')+
+        '<main></main>'});
+      if (pathname==='/favicon.ico') return route.fulfill({status:204});
+      return route.fulfill({body:await readFile(new URL('../public'+pathname,import.meta.url)),
+        contentType:pathname.endsWith('.css')?'text/css':pathname.endsWith('.js')?'text/javascript':'image/svg+xml'});
+    });
+    await page.goto('https://roster.test/?date='+date+'#'+(width===360?'simulate':'Home'));
+    await page.evaluate(async ctx=>{
+      const {mount}=await import('./suite-roster.js');
+      ctx.save=()=>{throw Error('Unexpected save');};
+      ctx.status=()=>{};
+      ctx.simulate=async input=>{
+        const res=await fetch('./api/simulate',{method:'POST',body:JSON.stringify({...input,
+          expectedRole:ctx.user.role,expectedActor:ctx.user.email,revision:ctx.revision})});
+        const result=await res.json();
+        if (!res.ok) throw Object.assign(Error(result.error),{status:res.status});
+        return result;
+      };
+      mount(document.querySelector('main'),ctx);
+    },f.state());
+    if (width!==360) await page.getByText('Simulate allocation',{exact:true}).first().click();
+    await expect(page.getByText('Simulation only',{exact:true})).toBeVisible();
+    await expect(action('Assign SMC')).toHaveCount(0);
+    await expect(action('Assign Relief')).toHaveCount(0);
+    await action('Load simulation').click();
+    const pick=p=>page.locator('.sim-periods button').nth(p);
+    await expect(pick(2)).toContainText('Math 1A');
+    await pick(2).click();
+    await pick(14).click();
+    await expect(page.getByText('2 selected · 1 within relief hours')).toBeVisible();
+    await action('Add absence').click();
+    const decisions=page.getByRole('table',{name:'Simulation decisions'});
+    await expect(decisions).toContainText('Unfilled');
+    await action('Next check · 16:00').click();
+    await expect(decisions).toContainText('Teacher B');
+    await expect(decisions).toContainText('priority');
+    await expect(page.locator('.sim-page')).toContainText('1 new · 1 total');
+    expect(await page.locator('.sim-page').evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
+    await action('Keep for comparison').click();
+    await action('Cancel absence').click();
+    await expect(decisions).toHaveCount(0);
+    await expect(page.getByRole('table',{name:'Previous simulation'})).toContainText('Teacher B');
+    await action('Undo last step').click();
+    await expect(decisions).toContainText('Teacher B');
+    await action('Reset rehearsal').click();
+    await expect(page.getByText('No steps yet.')).toBeVisible();
+    await action('Clear comparison').click();
+    await expect(page.getByRole('table',{name:'Previous simulation'})).toHaveCount(0);
+    expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
+    expect(calls).toEqual(Array(6).fill('/api/simulate'));
+    expect(errors).toEqual([]);
+    expect(f.read()).toEqual(original);
+  } finally {for (const fn of cleanup) fn();}
+});

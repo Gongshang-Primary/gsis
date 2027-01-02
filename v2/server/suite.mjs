@@ -1,3 +1,4 @@
+import {captureSimulation} from './roster-simulation.mjs';
 import { adHocContact, checkAdHocChanges } from './roster-adhoc.mjs';
 import {teachingGroupSource,guardTeachingGroups} from './roster-teaching-groups.mjs';
 import { checkDecision, decisionReceipt, visibleAction } from './roster-decision.mjs';
@@ -425,6 +426,10 @@ export class Suite {
     if (app === 'roster' && action === 'timetable' && body)
       return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) :
         operationalTimetable(this.sql,body.date,body.meeting===true);
+    if (app==='roster' && action==='simulate') {
+      if (!body) throw new Problem('Choose the simulation dates.',405);
+      return captureSimulation(this.sql,user,body,revision,Date.now());
+    }
     if (app==='roster' && action==='adhoc-contact' && body)
       return adHocContact(this.sql,user,body,revision,Date.now());
     if (app === 'roster' && action === 'stapler' && body)
@@ -811,6 +816,7 @@ export async function suiteRequest(school, request, identity, app, action) {
         cellSocket=requireCellLock(school,identity,command);
       },(before,after)=>guardAppliedCells(school,before,after));
     });
+    if (app==='roster' && action==='simulate') return json(await result());
     // Recovery expires with this authenticated session. A tab never stores this
     // date-specific key, sign-in material, or an editing token in web storage.
     if (app==='roster' && action==='stapler' && sessionId && body?.tabRecovery===true &&

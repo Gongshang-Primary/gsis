@@ -58,13 +58,24 @@ function fixture(names,canApply=true) {
   const state={plan,date,loadTicket:4,data:{canApply,canEdit:true,staffChoices:names && {names},
     get people(){throw Error('Do not read contacts');}}};
   let current;
+  const document={activeElement:null};
   function close(){if(current)current.isConnected=false;}
   function dialog(s,title,html) {
     close();
     const {host,input,selected,toggle,list}=controls();
     const basicName={focus(){}},form={elements:{basicName},reportValidity:()=>true},message={},next={};
     const nodes={'[data-add-teacher-picker]':host,'[data-new-teacher]':next,form,'[data-dialog-message]':message};
+    const listeners=new Map();
+    host.contains=node=>node===input || node===toggle;
     return current={isConnected:true,html,title,input,selected,toggle,list,next,basicName,message,
+      addEventListener:(type,listener)=>listeners.set(type,listener),
+      press(target,focused){
+        let prevented=false;
+        document.activeElement=focused;
+        target.closest=selector=>selector==='button' ? target : null;
+        listeners.get('mousedown')({target,preventDefault(){prevented=true;}});
+        return prevented;
+      },
       submit:()=>form.onsubmit(event()),querySelector:key=>nodes[key]};
   }
   function command(s,command) {
@@ -72,10 +83,17 @@ function fixture(names,canApply=true) {
     s.plan=model.apply(s.plan,command,{previous:plan});
     return true;
   }
-  const add=new Function('window','editable','people','dialog','closeDialog','command',dialogs+'\nreturn addTeacher;')(
-    pickerWindow(),s=>s.data.canEdit&&!s.busy,s=>s.plan.teachers,dialog,close,command);
+  const add=new Function('document','window','editable','people','dialog','closeDialog','command',dialogs+'\nreturn addTeacher;')(
+    document,pickerWindow(),s=>s.data.canEdit&&!s.busy,s=>s.plan.teachers,dialog,close,command);
   return {state,open(){add(state);return current;},guest(){add(state);current.next.onclick();return current;}};
 }
+
+test('Only a press outside the focused picker holds the list until the action runs',()=>{
+  const view=fixture(['Ada']).open();
+  assert.equal(view.press(view.next,view.input),true);
+  assert.equal(view.press(view.toggle,view.input),false);
+  assert.equal(view.press(view.next,null),false);
+});
 
 test('Picking an approved label adds a plan guest via the original command with no link to a published teacher',()=>{
   const f=fixture(['Áda','Existing','ＥＸＩＳＴＩＮＧ']);

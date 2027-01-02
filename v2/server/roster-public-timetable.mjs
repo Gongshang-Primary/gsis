@@ -336,6 +336,17 @@ function hasGrid(sql) {
   return !![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_grid'")].length;
 }
 
+// A training copy must use the same lessons as the frozen Apply receipt.
+// A later planning revision or a mutable working day cannot replace it.
+export function verifiedAppliedGrid(sql,day) {
+  const saved=appliedDay(sql,day.date);
+  if (!saved?.appliedVersion || !saved.day) return;
+  const current=projection(day);
+  if (JSON.stringify(current.staff)!==JSON.stringify(saved.day.staff) ||
+      JSON.stringify(current.lessons)!==JSON.stringify(saved.day.lessons)) return;
+  return {version:saved.appliedVersion,times:saved.periodTimes};
+}
+
 function appliedDay(sql,date,comparison,headers) {
   const tables=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('stapler_applied','stapler_grid','stapler_grid_required','stapler_grid_accounts')")].map(r=>r.name));
   if(!tables.has('stapler_applied'))return;

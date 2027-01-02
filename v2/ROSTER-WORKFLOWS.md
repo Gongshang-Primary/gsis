@@ -436,3 +436,12 @@ Existing Pit and grid cards, suspension markers and original teacher references 
 The administrator or officer on duty for the selected date can open Manage ad hoc relief. Check Add from Contacts first. This dated list includes eligible inactive teachers with a unique mobile. A new person needs a basic name, mobile and employment modifier. Check the timetable name and any similar names. Create inactive teacher writes a permanent inactive profile in Contacts. The separate availability review lets the officer add selected periods to one date. Closing that review leaves the Contact inactive without any assignment. Reuse the saved person after a lost reply or failed activation.
 
 An inactive teacher needs a valid dated availability before allocation. The profile stays inactive on other dates. Support roles remain excluded. A stale name holds that identity on the affected date for review. A name alone cannot link a manual row or establish delivery eligibility. Check the delivery review independently before relying on a private link.
+## Rehearse a scheduled draft
+
+Choose the real Roster date and open Simulate allocation as Admin or assigned Duty SMC. Choose Uploaded baseline or Applied STAPLER. For a suspension the operational day must match the frozen Apply grid and recorded school times. Confirm alone creates no applied source. The simulation day is a separate Singapore calendar date. A session starts with the chosen timetable, employment and weekly evidence, recess activations and saved rules, without copying real absence records, requests or cover.
+
+Add, replace or cancel an absence. Use Next check to step through scheduled checks or enter a Singapore date and time and select Check now. A late check evaluates the current slot only. Review assignments, exclusions, remaining R, unfilled periods and the sequence of checks. Keep for comparison retains one result on this page. Undo and Reset replay local steps. A source change requires a fresh copy. Leaving the page removes the scenario.
+
+A simulated check cannot reserve a live slot, change the duty team, publish, contact a teacher or send a message. The simulation does not establish that the live alarm ran.
+
+In STAPLER Add teacher, the search results now take their own space above the actions. For a Classic file that marks a person as an added teacher, a matching name alone cannot attach the guest to a school teacher. An authorised manager must review the identity before continuing.

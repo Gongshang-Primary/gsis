@@ -931,6 +931,14 @@ test('Import a legacy class list, suspend one member of a shared lesson and reop
     const dialog=page.getByRole('dialog');
     const buffer=Buffer.from(JSON.stringify({schema:2,date,plan}));
     await dialog.getByLabel('Recovery JSON').setInputFiles({name:'plan.json',mimeType:'application/json',buffer});
+    // Classic addTeacher creates a guest. A name alone must never attach
+    // this file to a permanent teacher before the manager reviews it.
+    await expect(dialog).toContainText('The file marks this as an added teacher');
+    await expect(dialog).not.toContainText('Custom classes · 4A, Band, Empty');
+    const target=dialog.getByLabel('Teacher in this plan');
+    await expect(target).toHaveValue('');
+    await target.selectOption({label:'Alex · Row 1 · Possible match'});
+    await expect(dialog).toContainText('File row 1 · Alex → Alex');
     await expect(dialog).toContainText('Custom classes · 4A, Band, Empty');
     await dialog.getByRole('checkbox').check();
     await editor.accept('Replace draft');
@@ -4569,6 +4577,10 @@ test('Original STAPLER creates one inactive teacher after similar name review an
     model.sql.exec('INSERT INTO contact_profiles VALUES(?,?)',crypto.randomUUID(),JSON.stringify({
       directoryName:'Example support',directoryId:crypto.randomUUID(),directoryStatus:'Active',
     }));
+    // A full list must leave the separate creation and guest actions usable.
+    for (let i=0;i<24;i++) model.sql.exec('INSERT INTO contact_profiles VALUES(?,?)',crypto.randomUUID(),JSON.stringify({
+      directoryName:'Sample colleague '+i,directoryId:crypto.randomUUID(),directoryStatus:'Active',
+    }));
     const {token}=plan('acquire',{version:0,revision:0,standalone:true,name:'Trial',blank:true});
     plan('release',{token});
     const {click}=await open(page,model,admin,date,true);
@@ -4576,6 +4588,11 @@ test('Original STAPLER creates one inactive teacher after similar name review an
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     const press=name=>frame.getByRole('button',{name,exact:true}).click();
     await press('Add teacher');
+    const picker=frame.getByRole('listbox',{name:'Teacher or staff member'});
+    await expect(picker.getByRole('option',{name:'Sample colleague 23'})).toBeAttached();
+    const options=await picker.boundingBox();
+    const create=await frame.getByRole('button',{name:'Add new teacher…'}).boundingBox();
+    expect(options.y+options.height).toBeLessThanOrEqual(create.y);
     await press('Add new teacher…');
     const d=page.getByRole('dialog',{name:'Create inactive teacher'});
     const submit=()=>d.getByRole('button',{name:'Create inactive teacher'}).click();

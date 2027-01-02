@@ -57,4 +57,10 @@
 <symbol id="edit-lessons" viewBox="0 0 64 64" fill="none" stroke="#12698a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 53H8V9h45v10M9 22h27M9 37h16M23 10v26M29 55l3-11 20-20 8 8-20 20-11 3zM47 29l8 8"/></symbol>
 <symbol id="whatsapp-settings" viewBox="0 0 64 64" fill="none" stroke="#087c75" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9h50v35H30L16 55V44H7zM15 20h6m8 0h18M15 33h17m8 0h7M29 20a4 4 0 1 1-8 0 4 4 0 1 1 8 0M40 33a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></symbol>
 <symbol id="whatsapp-dispatch" viewBox="0 0 64 64" fill="none" stroke="#087c75" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M24 48H6V12h47v14M8 15l21 16 20-16M31 45h26M47 35l10 10-10 10"/></symbol>
+<symbol id="simulation" viewBox="0 0 64 64" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="28" cy="32" r="22" fill="#edf5fc" stroke="#225d88" stroke-width="4"/>
+  <path d="M28 18v14l8 5" fill="none" stroke="#225d88" stroke-width="4"/>
+  <circle cx="46" cy="46" r="15" fill="#147761" stroke="white" stroke-width="3"/>
+  <path d="M42 39v14l11-7z" fill="white"/>
+</symbol>
 </svg>

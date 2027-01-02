@@ -13,6 +13,7 @@ const tasks = [
   ['WhatsApp Inbox', 'WhatsApp Inbox', 'whatsapp-inbox', 'WhatsApp', 'inbox'],
   ['Download', 'Download STAPLER', 'stapler-download', 'Timetable'],
   ['Capacity', 'Check availability', 'availability', 'Relief'],
+  ['Simulation', 'Simulate allocation', 'simulation', 'Relief', 'duty'],
   ['Timetable', 'Timetable', 'timetable', 'Timetable'],
   ['Updates', 'Daily Updates', 'daily-employment', 'Relief'],
   ['Statistics', 'Statistics', 'statistics', 'Relief', 'duty'],
@@ -95,6 +96,7 @@ export function initialPage(location, ctx, date, coverState) {
     myAbsences: 'Mine',
     absencesByDate: 'Absences',
     checkAvailability: 'Capacity',
+    simulate: 'Simulation',
     timetable: 'Timetable',
     statistics: 'Statistics',
     smcDuty: 'Duty roster',
@@ -125,6 +127,7 @@ const descriptions = {
   'WhatsApp settings': 'Set rules and links',
   'WhatsApp dispatch': 'Check message delivery',
   Capacity: 'Find common periods to meet',
+  Simulation: 'Rehearse absences and scheduled cover without sending',
   Timetable: 'Teacher, class or teaching group (TG)',
   Updates: 'See published cover',
   Workload: 'Compare draft and published duties',
@@ -302,13 +305,13 @@ export function breadcrumb(ui, items, tab, go) {
   const item = items.find((i) => i.key === tab);
   const nav = crumbs(item.label === item.section ? [item.label] : [item.section, item.label], go);
   if (!nav.isConnected) ui.tabs.append(nav);
-  if (!['Stapler', 'Report', 'Mine', 'Absences', 'Timetable', 'Manage Absence Type', 'Recess Regression'].includes(tab))
+  if (!['Stapler', 'Report', 'Mine', 'Absences', 'Timetable', 'Manage Absence Type', 'Recess Regression', 'Simulation'].includes(tab))
     ui.tabs.append(el('h2', item.label));
   const pairs = {
     Report: ['Mine', 'Absences'],
     Mine: ['Report', 'Absences'],
     Absences: ['Report', 'Mine', 'Relief periods', 'Manage Absence Type'],
-    Relief: ['Class view', 'Relief periods', 'Manage ad hoc relief', 'Capacity', 'Notify'],
+    Relief: ['Class view', 'Relief periods', 'Manage ad hoc relief', 'Capacity', 'Notify', 'Simulation'],
     Notify: ['Relief', 'Class view', 'Custom Notifications', 'Archive'],
     'Custom Notifications': ['Notify', 'WhatsApp settings'],
     Updates: ['Duties', 'Requests', 'Runs'],

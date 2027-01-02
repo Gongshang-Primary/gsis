@@ -200,6 +200,15 @@ const roster = {
         'The usual evening checks start at 16:00 Singapore time for tomorrow only. Confirm the current times in WhatsApp settings. A closed day does not move the check to a later date. The last draft check is at 06:29. The 06:30 outcome is a separate duty team notice. Check the recorded result and delivery status.',
         'Check Daily Notify and publish when ready. Verify what staff can see and review WhatsApp status separately.'
       ], ['A scheduled draft can prepare cover. The duty team decides when to release it.']),
+    chapter('simulate-allocation', 'Rehearse a relief allocation', duty, 'Roster › Simulate allocation',
+      'An Admin or the duty officer for the source date can rehearse a school day. No school changes or messages leave the rehearsal.', [
+        'Select the Roster date for the real timetable. Choose Uploaded baseline or Applied STAPLER. A confirmed plan alone is unavailable. Choose the simulated school day separately and select Load simulation.',
+        'Check the source, revision, Singapore time and R balances. The copy uses saved rules, verified teachers and weekly commitments. It starts without real reports, same day cover or requests.',
+        'Choose a teacher and the periods away, then select Add absence. A period outside relief hours can still appear in the timetable. Select the teacher again to update or cancel.',
+        'Select Next check to reach the next scheduled draft or enter a Singapore date and time and select Check now. A late check runs only the current slot. Repeating a slot cannot charge R twice.',
+        'Check Cover, Staff, availability and R, then the Simulation log. Keep for comparison holds one result while you try another. Undo last step reverses one change. Reset rehearsal clears the steps. Clear comparison removes the retained result.',
+        'Load a new copy if the source changes. Leaving the page clears the rehearsal.'
+      ], ['A proposed allocation is for training only. It does not establish that the school published cover or sent a notice.']),
     chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',
       'Only an Admin or an officer assigned to the selected date can edit and publish relief for that day.', [
         'Administrators can open Duty change history to check the latest 100 changes. Check the dates and members carefully. A saved period can change access immediately.',
