@@ -1,5 +1,5 @@
 import { check, text, list, date, time } from './suite-calendar.mjs';
-import { dayMinutes, firstOccurrences, interval, sameSpace, venueConflict } from '../public/venue-time.js';
+import { dayMinutes, firstOccurrences, interval, spaceMatcher, venueConflict } from '../public/venue-time.js';
 import { period, periodCount } from '../public/lord-schedule.js';
 import { uuid } from './classes.mjs';
 
@@ -148,6 +148,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
   for (const [series, prior] of firstOccurrences(before))
     check(first.get(series)?.id === prior.id,
       'This would change the first occurrence in the series. Choose another date or time.');
+  const sameSpace = spaceMatcher(next.rooms);
   const intervals = new Map();
   for (const b of next.bookings) {
     const prior = old.get(b.id),

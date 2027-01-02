@@ -13,8 +13,21 @@ export function linkedRooms(a, b) {
 // A closed record can still hold a booking at a reused unit. Include it
 // when checking availability, without transferring ownership or widening
 // automatic timetable cancellations to a different room identity.
-export function sameSpace(a,b) {
-  return linkedRooms(a,b) || !!(a.unit && b.unit && unitKey(a.unit)===unitKey(b.unit));
+export function spaceMatcher(rooms) {
+  const units = new Map(rooms.map(r => [r.id, unitKey(r.unit || '') || r.id]));
+  const links = new Map();
+  // Include one direct link at either unit. Two independent rooms sharing
+  // a larger space do not automatically conflict with each other.
+  for (const r of rooms) {
+    if (!units.has(r.link)) continue;
+    const unit = units.get(r.id);
+    if (!links.has(unit)) links.set(unit, new Set());
+    links.get(unit).add(units.get(r.link));
+  }
+  return (a, b) => {
+    const left = units.get(a.id), right = units.get(b.id);
+    return left === right || !!links.get(left)?.has(right) || !!links.get(right)?.has(left);
+  };
 }
 export function venueConflict(a, b, matches=linkedRooms) {
   if (!matches(a.room, b.room)) return false;

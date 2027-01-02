@@ -8,7 +8,7 @@ import {
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { unitKey } from './venue-fields.js';
-import { firstOccurrences, interval, sameSpace, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
+import { firstOccurrences, interval, spaceMatcher, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
   today,
@@ -212,7 +212,7 @@ export function mount(root, ctx) {
       draw();
   }
   const rooms = () => [...(ctx.data.rooms || [])].sort(roomOrder);
-  let register = new Map();
+  let register = new Map(), sameSpace;
   const room = (id) => register.get(id);
   const roomOptions = () =>
     rooms()
@@ -1143,6 +1143,7 @@ export function mount(root, ctx) {
     const dates = ctx.data.bookings || [];
     const allRooms = rooms();
     const visible = allRooms.filter((r) => tab === 'Room settings' || !published() || deployed(r.id));
+    sameSpace = spaceMatcher(allRooms);
     register = new Map(allRooms.map((r) => [r.id, r]));
     const schedule = dates.filter((b) => !b.roomLabel && room(b.room));
     const conflict = conflictCheck();
@@ -1332,12 +1333,15 @@ export function mount(root, ctx) {
         const field=dateControl(label,value,()=>{});
         field.min=min || '2000-01-01';
         field.max=max || '2099-12-31';
-        // Chromium fires change on every year digit. Keep the native
-        // control mounted until the date is complete or explicitly cleared.
+        // Native date fields fire change for individual digits. Replace
+        // only the results so the active segment and caret stay intact.
         field.onchange=()=>{
           if (!field.validity.valid || field.value===value) return;
-          commit(field.value);
-          draw();
+          value=field.value;
+          commit(value);
+          if (field === end) start.max=mineTo || '2099-12-31';
+          if (field === start) end.min=mineFrom || '2000-01-01';
+          renderBookings();
         };
         field.onblur=()=>{if (!field.validity.valid) field.value=value;};
         return field;
@@ -1373,70 +1377,73 @@ export function mount(root, ctx) {
         }),
       );
     }
-    const current = today();
-    const entries = dates
-      .filter((b) =>
-        tab === 'My bookings'
-          ? b.owner === ctx.user.email &&
-            (!mineFrom || b.date >= mineFrom) &&
-            (!mineTo || b.date <= mineTo) &&
-            (mine === 'All' ||
-              mine === b.status ||
-              (mine === 'Past' && b.date < current) ||
-              (mine === 'Upcoming' && b.date >= current && active(b)))
-          : tab === 'Approvals'
-            ? b.status === 'Pending' && canApprove(room(b.room))
-            : true,
-      )
-      .sort(order);
     if (visible.some((r) => r.enabled))
       tools.append(button('Book venue', () => editBooking(visible.find((r) => r.enabled)), 'primary'));
     const notice = el('p');
     notice.setAttribute('role', 'status');
     board.tabs.append(notice);
-    function emptyMessage() {
-      if (entries.length) return 'No bookings match the column filters. Clear the filters in the column headings.';
-      if (tab === 'Approvals') return 'No bookings await your approval.';
-      if (tab === 'All bookings') return 'There are no bookings.';
-      return dates.some((b) => b.owner === ctx.user.email)
-        ? 'No bookings match these filters. Select Clear filters to see all your bookings.'
-        : 'You have no bookings.';
-    }
-    board.render(tab, entries, [
-      ['date', 'Date', b => {
-        if (!conflict(b)) return b.date;
-        const cell = el('div',b.date);
-        cell.append(clashBadge());
-        return cell;
-      }],
-      ['room', 'Venue', null, bookingRoomLabel],
-      ['from', 'From', null, (b) => display('from', b.from)],
-      ['to', 'To', null, (b) => display('to', b.to)],
-      ['status', 'Status', null, statusLabel],
-      ['kind', 'Type'],
-      ['purpose', 'Purpose'],
-      ['size', 'Group size'],
-      ['owner', 'Booked for'],
-      [
-        'actions',
-        'Actions',
-        (b) => {
-          if (!active(b) || (b.kind !== 'Booking' && !admin)) return '';
-          const editable = admin || b.owner === ctx.user.email;
-          return actions(
-            ...approvalButtons(b, conflict),
-            editable && button('Amend', () => editBooking(null, b, b.kind)),
-            editable && button('Cancel', () => decide(b, 'Cancelled'), 'danger'),
-            editable && b.series && button('Cancel remaining', () => decide(b, 'Cancelled', true), 'danger'),
-          );
+    renderBookings();
+    function renderBookings() {
+      const current = today();
+      const entries = dates
+        .filter((b) =>
+          tab === 'My bookings'
+            ? b.owner === ctx.user.email &&
+              (!mineFrom || b.date >= mineFrom) &&
+              (!mineTo || b.date <= mineTo) &&
+              (mine === 'All' ||
+                mine === b.status ||
+                (mine === 'Past' && b.date < current) ||
+                (mine === 'Upcoming' && b.date >= current && active(b)))
+            : tab === 'Approvals'
+              ? b.status === 'Pending' && canApprove(room(b.room))
+              : true,
+        )
+        .sort(order);
+      function emptyMessage() {
+        if (entries.length) return 'No bookings match the column filters. Clear the filters in the column headings.';
+        if (tab === 'Approvals') return 'No bookings await your approval.';
+        if (tab === 'All bookings') return 'There are no bookings.';
+        return dates.some((b) => b.owner === ctx.user.email)
+          ? 'No bookings match these filters. Select Clear filters to see all your bookings.'
+          : 'You have no bookings.';
+      }
+      board.render(tab, entries, [
+        ['date', 'Date', b => {
+          if (!conflict(b)) return b.date;
+          const cell = el('div',b.date);
+          cell.append(clashBadge());
+          return cell;
+        }],
+        ['room', 'Venue', null, bookingRoomLabel],
+        ['from', 'From', null, (b) => display('from', b.from)],
+        ['to', 'To', null, (b) => display('to', b.to)],
+        ['status', 'Status', null, statusLabel],
+        ['kind', 'Type'],
+        ['purpose', 'Purpose'],
+        ['size', 'Group size'],
+        ['owner', 'Booked for'],
+        [
+          'actions',
+          'Actions',
+          (b) => {
+            if (!active(b) || (b.kind !== 'Booking' && !admin)) return '';
+            const editable = admin || b.owner === ctx.user.email;
+            return actions(
+              ...approvalButtons(b, conflict),
+              editable && button('Amend', () => editBooking(null, b, b.kind)),
+              editable && button('Cancel', () => decide(b, 'Cancelled'), 'danger'),
+              editable && b.series && button('Cancel remaining', () => decide(b, 'Cancelled', true), 'danger'),
+            );
+          },
+        ],
+      ], {
+        onVisibleCount(count) {
+          notice.hidden = count > 0;
+          notice.textContent = count ? '' : emptyMessage();
         },
-      ],
-    ], {
-      onVisibleCount(count) {
-        notice.hidden = count > 0;
-        notice.textContent = count ? '' : emptyMessage();
-      },
-    });
+      });
+    }
   }
   draw();
   const dayTimer = setInterval(checkDay, 15000);
