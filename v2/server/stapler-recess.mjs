@@ -38,7 +38,7 @@ export function checkMoveBreaks(source,destination,plan) {
 
 // A confirmed draft has no effect until Apply. Capture only dated evidence,
 // including verified empty classes. Never copy Pit contents or marker notes.
-export function appliedBreaks(day,plan,version) {
+export function appliedBreaks(day,plan,version,initial) {
   const breaks=plan.lessons.filter(row=>row.recess && !row.pit).map(row=>({
     className:row.className,periods:periods(row.periods,false),defaultPeriods:periods(row.defaultPeriods,false),
   }));
@@ -46,11 +46,14 @@ export function appliedBreaks(day,plan,version) {
   // class names before replacing the grid. A later draft cannot silently
   // remove supervision by parking or deleting the last lesson of a form.
   // Parse the stored names again on recovery, never trust arbitrary fields.
-  const original=day.appliedRecess
+  const source=initial?.classSource;
+  const catalogue=source ? source.forms : day.formClasses;
+  const defaults=source ? source.defaults : day.baselineRecess;
+  const original=source ? initial.lessons : day.appliedRecess
     ? (day.appliedRecess.originalForms || []).map(className=>({className}))
     : day.lessons;
-  const inferred=day.formClasses?.length ? [] : recessForms({lessons:original});
-  const formClasses=day.formClasses?.length ? day.formClasses : inferred;
+  const inferred=catalogue?.length ? [] : recessForms({lessons:original});
+  const formClasses=catalogue?.length ? catalogue : inferred;
   // Lessons for custom classes are valid timetable entries. Only the
   // original timetable can establish that such a label also names a form.
   const custom=new Set((plan.customClasses || []).flatMap(className=>recessClassKeys({className})));
@@ -61,7 +64,7 @@ export function appliedBreaks(day,plan,version) {
   const shifted=breaks.some(b=>b.periods.length!==b.defaultPeriods.length);
   return {version,forms,breaks,...(inferred.length ? {originalForms:inferred.map(f=>f.name)} : {}),
     ...(shifted ? {periodStarts:structuredClone(plan.starts)} : {}),
-    ...(day.baselineRecess ? {defaults:structuredClone(day.baselineRecess)} : {})};
+    ...(defaults ? {defaults:structuredClone(defaults)} : {})};
 }
 
 export function checkBreaks(day,starts) {
@@ -72,9 +75,9 @@ export function checkBreaks(day,starts) {
 
 // Returned only to an officer authorised for this date. The proposed result
 // must be checked again with current rules inside the applying transaction.
-export function reviewBreaks(day,plan,version,starts) {
+export function reviewBreaks(day,plan,version,starts,initial) {
   if (!day.recess?.activations?.some(a=>a.from<=day.date && day.date<=a.to)) return;
-  const appliedRecess=appliedBreaks(day,plan,Math.max(1,version));
+  const appliedRecess=appliedBreaks(day,plan,Math.max(1,version),initial);
   const proposed={...day,lessons:plan.lessons,staplerDate:day.date,appliedRecess};
   const previous=reviewRecessDay(day.recess,day,starts);
   const next=reviewRecessDay(proposed.recess,proposed,starts);

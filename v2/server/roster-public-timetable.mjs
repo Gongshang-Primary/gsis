@@ -60,7 +60,7 @@ function dayStart(original,day) {
   if (!original) return null;
   // Only the original forms and the defaults frozen at Apply belong to
   // the day start. A moved marker or a later draft is never the original.
-  return {...original,formClasses:day.formClasses,baselineRecess:day.appliedRecess?.defaults};
+  return {...original,formClasses:original.formClasses ?? day.formClasses,baselineRecess:day.appliedRecess?.defaults};
 }
 
 // A shared duty has no instructions only if all confirmed participants

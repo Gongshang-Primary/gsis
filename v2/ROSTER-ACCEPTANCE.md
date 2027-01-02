@@ -778,3 +778,8 @@ Use synthetic accounts and the real approval controls. Exercise a request before
 ### Sponsored operational activation
 
 Use an ordinary approved planner and a separate officer. Have each apply a teacher confirmation in separate synthetic runs. Verify the actual actor, exact request, date, version, confirmation and application records. Check the timetable with a third reader. Leave publication empty. Reject another date, an older approval lacking Apply, missing or replaced editing token, stale review, expired grant, conflicting placement, excess command fields and a combined full save. Verify no private attendance markers, workload or booking remarks. Interrupt the final receipt and prove the plan, lease, booking, activation history and Roster roll back together before retrying once.
+### Verify an independent date
+
+1. Start from a synthetic 4A timetable with an empty 4B form, a P6 default and a P1 absence. Save the plan with a new venue. Change the baseline label, quota, empty class and recess time. Remove the baseline lesson. Check the reopened plan, application preview and applied timetable. Preserve the original label, venue edit, forms and P6 timing alongside the new quota and the P1 relief demand.
+2. Move the absent teacher to another period or change the subject. Check the warning and Undo. Repeat with a copy from a different date. Confirm that Apply rejects new commitments without changing stored duties.
+3. Check a plan with no original defaults, a snapshot from before class records, and a second independent date. Reject damaged class records and attempts to replace them in later revisions during recovery.

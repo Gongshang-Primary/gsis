@@ -283,3 +283,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Room controls, audit and privacy
 
 [Protect ended booking details and record room policy changes](v2-venues-owner-history-508.md)
+
+### 3 January 2027 · Independent plan
+
+[Preserve the dated STAPLER source through later baseline changes](v2-stapler-independent-source-509.md)
