@@ -165,10 +165,10 @@ function preview(rows, day, inputs, save) {
   m.show();
 }
 
-function formulaGuide() {
-  const guide = el('details', null, 'quota-guide');
-  guide.open = true;
-  guide.append(el('summary', 'Calculation formulas'),
+function formulaGuide(example) {
+  const guide = el('details', null, example ? 'quota-example' : 'quota-guide');
+  guide.open = !example;
+  guide.append(el('summary', example ? 'Formula and terms' : 'Calculation formulas'),
     el('p', 'The index i identifies one teacher. All period counts are weekly. Rates are percentages.'),
   );
   const terms = el('dl');
@@ -194,6 +194,10 @@ function formulaGuide() {
     terms.append(term, el('dd', meaning));
   }
   guide.append(terms, el('p', 'Use rates as fractions of 100. Take the smaller of the budget result and remaining capacity. Keep at least zero, then round down (⌊ ⌋). Worked examples show rounded figures. Calculations use full precision.'));
+  if (example) {
+    guide.append(example);
+    return guide;
+  }
   guide.insertAdjacentHTML('beforeend', [
     equation('Allowance', 'Aᵢ = OFᵢ × M'),
     equation('Preparation', 'Sᵢ = (Tᵢ + Aᵢ) × sᵢ'),
@@ -203,7 +207,7 @@ function formulaGuide() {
   return guide;
 }
 
-function workedQuota(row, average) {
+function workedQuota(row, average, {showWarning=true}={}) {
   if (row.reason) return el('span', row.reason);
   const box = el('div', null, 'quota-worked');
   // Tab can reveal only part of an equation behind the pinned teacher name.
@@ -239,19 +243,42 @@ function workedQuota(row, average) {
   const n = value => Number(value.toFixed(5));
   const { teaching, allowance, form, pd, duties, other, weight, siuePeriods, capHeadroom } = row;
   box.append(el('span', [row.offloadDescription, 'SIUE ' + row.siuePercent + '% (' + row.siueBasis + ')'].join(' ')));
-  const raw = n(row.factor) + ' × (' + n(row.budget) + ' − ' + n(weight) + ')';
+  // Never floor a rounded multiplier. For 70 / 84 times 60 the quota is
+  // 50, whereas flooring 0.83333 times 60 would show 49.
+  const term = (value,symbol) => n(value)===value ? value : symbol;
+  const raw = 'fᵢ × (' + term(row.budget,'Bᵢ') + ' − ' + term(weight,'Wᵢ') + ')';
   box.insertAdjacentHTML('beforeend', [
     equation('Allowance', `Aᵢ = ${n(row.offload * 100)}% × ${n(average)} ≈ ${n(allowance)}`),
     equation('Preparation', `Sᵢ = (${teaching} + ${n(allowance)}) × ${row.siuePercent}% ≈ ${n(siuePeriods)}`),
     equation('Workload', `Wᵢ ≈ ${teaching} + ${n(allowance)} + ${n(siuePeriods)} + ${form} + ${pd} + ${duties} + ${other} ≈ ${n(weight)}`),
     capHeadroom == null ? '' : equation('Remaining capacity', `Hᵢ = max(0, ${row.cap} − ${row.capWorkload}) = ${n(capHeadroom)}`),
-    equation('Weekly relief', `Rᵢ = ⌊max(0, ${capHeadroom == null ? raw : 'min(' + n(capHeadroom) + ', ' + raw + ')'})⌋ = ${row.quota}`),
+    equation('Timetable share', `fᵢ ≈ ${n(row.factor * 100)}%`),
+    equation('Weekly relief', `Rᵢ = ⌊max(0, ${capHeadroom == null ? raw : 'min(' + term(capHeadroom,'Hᵢ') + ', ' + raw + ')'})⌋ = ${row.quota}`),
   ].join(''));
-  if (row.missingUtCap) box.append(el('strong', 'Missing UT cap in Deploy. Auto relief is unavailable.'));
+  if (showWarning && row.missingUtCap) box.append(el('strong', 'Missing UT cap in Deploy. Auto relief is unavailable.'));
   return box;
 }
 
-function personalCalculation(ctx,date,expanded) {
+function explainQuota(row, average) {
+  const guide=el('div');
+  const steps=el('ol');
+  const periods=value=>round(value) + (round(value)===1 ? ' period' : ' periods');
+  const otherWork=row.form + row.pd + row.duties + row.other;
+  steps.append(
+    el('li','Start with ' + periods(row.teaching) + ' of teaching.' + (otherWork ?
+      ' Add ' + periods(otherWork) + ' for form time, professional development and other duties.' : '')),
+    el('li','Your allowance adds ' + periods(row.allowance) + '. Preparation adds ' + periods(row.siuePeriods) + '.'),
+    el('li','Your workload uses about ' + round(row.weight) + ' of your ' + row.budget + ' weekly periods.'),
+    el('li','Apply your timetable share to the balance. The share is about ' + round(row.factor*100) + '%. ' +
+      (row.capHeadroom == null ? '' : 'Your cap leaves at most ' + periods(row.capHeadroom) + '. ') +
+      'Round down to whole periods, with a minimum of zero. This gives ' + row.quota + ' R.'),
+  );
+  if (row.missingUtCap) guide.append(el('strong','Missing UT cap in Deploy. Auto relief is unavailable.'));
+  guide.append(steps,formulaGuide(workedQuota(row,average,{showWarning:false})));
+  return guide;
+}
+
+export function personalCalculation(ctx,date,expanded,{explain=false}={}) {
   const panel = el('details',null,'quota-guide');
   const content = el('div');
   const status = el('p');
@@ -275,7 +302,7 @@ function personalCalculation(ctx,date,expanded) {
           el('h3','Current weekly relief quota · ' + calculation.quota + ' R'),
           el('p','Published Deploy ' + edition.replace('edition:', 'edition ') + ' · Roster revision ' + revision +
             '. Current workload and rates give a planning estimate. They may differ from the saved opening for a previous date.'),
-          workedQuota(calculation,average),
+          explain ? explainQuota(calculation,average) : workedQuota(calculation,average),
         );
       } else {
         content.append(el('p','Your weekly quota is unavailable. Ask the duty team to check your account link and published workload.'));

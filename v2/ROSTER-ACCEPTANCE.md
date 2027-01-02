@@ -1,5 +1,12 @@
 # Roster release acceptance
 
+## Learn about auto allocation · 2 January 2027 SGT
+
+1. In a synthetic account, open How relief works. Retry a failed My calculations request without leaving the rules page. Change week during a delayed request and check that the previous result cannot replace the current one.
+2. Use 84 weekly periods, a timetable window of 70 and a workload of 24. The weekly quota is 50 R. Check the fraction before rounding down. Formula and terms must explain the average and show the full precision note.
+3. Review current and saved rules separately. Check group order, daily limits, consecutive blocks and preference directions. Test copying and manual selection without names, personal calculations or publication IDs.
+4. Assign automatically and have the duty officer override with a reason. Rerun before release. Verify the staff view before and after release, then return to automatic choice. Distinguish the officer from the publisher. Check missing or ambiguous contact names and earlier records without decision history.
+
 ## Original STAPLER divider and rapid scrolling · 2 January 2027 SGT
 
 Move the divider right then left. Scroll the class grid in the same browser frame. Check that both panes follow the class position. Repeat in the teacher grid. Then move a card between panes, hide and restore each view, and check that the columns stay aligned. See the [regression tests](tests/stapler-workload.spec.js).

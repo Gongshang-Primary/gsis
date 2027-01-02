@@ -460,7 +460,9 @@ const roster = {
         'An Admin can use Compare Classic to check an unfiltered Statistics workbook or report JSON on this device. Review differences in coverage before comparing totals. No records are imported. A Classic opening proposal needs a separate review in Opening balances.',
         'In Compare Classic, check the teacher identities even when totals match. With a Classic Statistics JSON file, open Reported periods by teacher ID. None recorded means the file supplied an empty list. Unknown means the original periods could not be verified. Check missing dates separately.',
         'In Allocation log, open the matching run and choose Download text where available. Look for the original choice and later manual decisions.',
-        'Open How relief works and find Understand an allocation log. Choose Open allocation log, select the date and choose View log for the publication. Find your class and period.',
+        'Open How relief works. Choose My calculations for your weekly relief quota and published charges. Open Formula and terms to check the values. The calculation uses full precision. A previous date can have a different opening balance.',
+        'Choose Business rules. Check the source, date and revision. Review the group order and limits. Expand How preferences work and Period and subject rules. The current rules can differ from the rules for a past run.',
+        'Choose Read a log. Select Open allocation log, select the date and choose View log for the publication. Find your class and period.',
         'Read the decisions in order. A manual override records who changed the assignment. Look for the duty officer’s name or school alias. A peer exchange is a separate agreement. Published by identifies who released the timetable. Older entries may lack a name.',
         'Use Copy prompt for the current rules and questions only. A log may reflect earlier settings. Check the recorded decision first. Remove names and private details before sharing any extracts.'
       ], ['Keep private run reports with authorised staff. A staff facing reason must contain no absence details.']),

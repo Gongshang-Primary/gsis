@@ -26,7 +26,7 @@ import { planner } from './roster-planner.js';
 import { absenceCalendar } from './suite-absence-calendar.js';
 import { downloadStapler } from './suite-stapler.js';
 import { whatsappView } from './suite-whatsapp.js';
-import { quotaView } from './suite-quota.js';
+import { personalCalculation, quotaView } from './suite-quota.js';
 import { annualCorrection } from './roster-opening-ui.js';
 import { copyDialog } from './suite-roster-copy.js';
 import { editSetting } from './suite-roster-settings.js';
@@ -1403,7 +1403,7 @@ export function mount(root, ctx) {
         date, revision:offline ? undefined : ctx.revision,
         source:offline ? 'Offline rules' : ctx.data.days?.[date] ? 'Saved day rules' :
           ctx.data.policy ? 'Current school rules' : 'Default rules',
-      });
+      }, !offline && ctx.personalQuota ? personalCalculation(ctx,date,viewer,{explain:true}) : null);
     if (!offline && admin && tab === 'Health') return health(ui,ctx,render);
     if (tab === 'Baseline') {
       if (admin && !offline) {

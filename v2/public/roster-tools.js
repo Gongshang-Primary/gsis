@@ -5,6 +5,7 @@ import { pick, dateControl, plusDays, daysBetween, today } from './suite-calenda
 import { enhanceStaffSelect } from './staff-picker.js';
 import { requireThat } from './suite-roster-policy.js';
 import { ENGINE_VERSION, validatePolicy } from './suite-roster-engine.js';
+import { preferenceDescriptions } from './suite-roster-settings.js';
 import { historyButton, reviewOpening } from './roster-opening-ui.js';
 import { openingEligible, openingHeader, openingSource, openingProposal } from './roster-opening-source.js';
 export { readOpeningPaste } from './roster-opening-source.js';
@@ -554,6 +555,14 @@ function appliedRules(policy) {
   ];
 }
 
+const continuityRules = layer => Object.entries(layer.continuity)
+  .map(([subject,n])=>subject+' '+n).join(', ') || 'none';
+
+function preferenceGuide(policy) {
+  return [...new Set(policy.layers.flatMap(layer=>layer.preferences))]
+    .map(key=>ruleLabel(key)+' · '+preferenceDescriptions[key][1]);
+}
+
 export function allocationPrompt(rawPolicy, context) {
   const policy = validatePolicy(rawPolicy);
   const limits = value => value ?? 'unlimited';
@@ -573,7 +582,7 @@ export function allocationPrompt(rawPolicy, context) {
     'Use the following layers in order. Limits apply to total periods, relief periods and consecutive periods each day.',
     ...policy.layers.map((layer, i) => {
       const group = layer.groups.map(g => g === 'dailyAdhoc' ? 'Daily ad hoc' : g).join(', ') || 'Empty layer';
-      const continuity = Object.entries(layer.continuity).map(([subject,n])=>subject+' '+n).join(', ') || 'none';
+      const continuity = continuityRules(layer);
       return (i+1)+'. '+group+' | '+limits(layer.maxTotal)+' total, '+limits(layer.maxRelief)+' relief, '+
         limits(layer.maxConsecutive)+' consecutive. Continuity: '+continuity+'. '+
         (policy.ranking === 'capacity' && layer.spiral ? 'Spiral by relief count. ' : '')+
@@ -582,15 +591,32 @@ export function allocationPrompt(rawPolicy, context) {
     policy.ranking === 'gap'
       ? 'Rank by remaining relief first, then rotation, then the listed preferences. Daily ad hoc staff without baseline lessons rotate by relief count.'
       : 'Use spiral order where enabled, then the listed preferences.',
+    ...preferenceGuide(policy),
     'Staff ID breaks any remaining tie. Explain which limit, preference or tie breaker mattered only if recorded.',
     '',
     'My question: Why was I assigned this period?',
   ].join('\n');
 }
 
-export function learn(ui, day, go, folder, context) {
+export function learn(ui, day, go, folder, context, calculation) {
   const guide = el('section', null, 'roster-guide');
   const policy = validatePolicy(day.policy);
+  const rulesHeading=el('h3','Business rules');
+  const logHeading=el('h3','Understand an allocation log');
+  const jumps=el('nav',null,'guide-jumps');
+  jumps.setAttribute('aria-label','How relief works sections');
+  function jump(label,target) {
+    target.tabIndex=-1;
+    return button(label,()=>{
+      if (target===calculation) calculation.open=true;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:'start'});
+    });
+  }
+  if (calculation) jumps.append(jump('My calculations',calculation));
+  jumps.append(jump('Business rules',rulesHeading),jump('Read a log',logHeading));
+  guide.append(jumps);
+  if (calculation) guide.append(calculation);
   const layers = el('ol');
   for (const layer of policy.layers) {
     const labels = layer.groups.map(g => g === 'dailyAdhoc' ? 'Daily ad hoc' : g);
@@ -598,29 +624,39 @@ export function learn(ui, day, go, folder, context) {
       .filter(([limit]) => limit != null).map(([limit, name]) => limit + ' ' + name);
     const entry = el('li');
     entry.append(el('strong', labels.join(', ') || 'Empty layer'), ' · ' + (rules.join(', ') || 'No period limits'));
+    entry.append(el('div','Consecutive cover blocks in periods · ' + continuityRules(layer)));
+    if (policy.ranking==='capacity' && layer.spiral)
+      entry.append(el('div','Consider teachers with fewer relief periods first.'));
     entry.append(el('div','Preferences in order · ' + (layer.preferences.map(ruleLabel).join(', ') || 'none')));
     layers.append(entry);
   }
   const details = el('details');
   details.append(el('summary','Period and subject rules'),...appliedRules(policy).map(rule => el('p',rule)));
-  guide.append(el('h3','Who gets picked?'),
+  const preferences=el('details');
+  preferences.append(el('summary','How preferences work'),...preferenceGuide(policy).map(text=>el('p',text)));
+  const actions=el('div',null,'guide-actions');
+  actions.append(button('Open allocation log', () => go('Runs')));
+  if (!calculation) actions.append(button('Relief calculations', () => go('Relief calculations')));
+  if (folder) actions.append(folder);
+  guide.append(rulesHeading,
     el('p',ruleSource(context) + ' · Engine ' + ENGINE_VERSION + ' · Policy ' + policy.version),
-    el('p', 'Check each group in order. Skip teachers who are absent, busy or outside their limits.'),
+    el('h4','Who gets picked?'),
+    el('p', 'Check each group in order. Skip teachers who are absent, busy or outside their limits. The daily limits below cover all periods, relief periods and consecutive periods.'),
     layers, el('p', policy.ranking === 'capacity'
-      ? 'Use each layer’s preferences. Spiral shares one round of duties before the next.'
-      : 'Start with the most R left. Rotate between teachers who tie.'),
-    details, el('h3', 'When does it run?'),
+      ? 'Apply the preferences in the order shown for each group.'
+      : 'Start with the most R left. Rotate between teachers who tie, then apply the preferences in order. Daily ad hoc teachers without a baseline go first in their group, starting with the fewest duties.'),
+    preferences, details, el('h3', 'When does it run?'),
     el('p', 'On scheduled school days, fill gaps every 30 minutes from 4 pm the day before to 5.30 am. Then run at 5.45, 6, 6.15 and 6.29 am. From 6.30 am the duty team takes over.'),
-    el('h3', 'Understand an allocation log'),
+    logHeading,
     el('p', 'Choose the date, open the published log and find the class and period. Look for the deciding rule and any recorded change. Only the duty team can review alternative candidates in Decision history.'),
     el('p', 'The published log shows the final choice. Decision history shows previous choices and recorded edits. Peer exchange records a colleague arrangement. Published by identifies who released the timetable.'),
-    button('Open allocation log', () => go('Runs')),
-    button('My calculations', () => go('Relief calculations')),
+    actions,
   );
-  if (folder) guide.append(folder);
   const label = el('label', 'Explanation prompt');
   const prompt = el('textarea');
   prompt.rows = 12;
+  prompt.readOnly = true;
+  prompt.spellcheck = false;
   prompt.value = allocationPrompt(day.policy,context);
   label.append(prompt);
   const status = el('span');
@@ -630,6 +666,8 @@ export function learn(ui, day, go, folder, context) {
       await navigator.clipboard.writeText(prompt.value);
       status.textContent = 'Prompt copied.';
     } catch {
+      if (!guide.isConnected) return;
+      prompt.focus();
       prompt.select();
       status.textContent = 'Use Copy on the selected text.';
     }

@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 262, 275 and 282 · How relief works · 2 January 2027 SGT
+
+Model: Codex. The [allocation guide](../docs/coordination/tasks/v2-roster-learn-425.md) keeps personal calculations, effective rules and the explanation prompt together. Approval of historical figures, school policy and live release remain separate.
+
 ## SRC 275, 280 and 282 · STAPLER divider · 2 January 2027 SGT
 
 Model: Codex. [Scroll order](../docs/coordination/tasks/v2-stapler-scroll-424.md) covers a class grid movement just after a divider key press. Both original grids must stay on the newly selected periods.

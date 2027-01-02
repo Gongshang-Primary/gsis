@@ -522,6 +522,19 @@ body:has(#rosterHome) button.primary:hover:enabled {
   color: #8b2e20;
 }
 .roster-online .roster-guide { max-width: 760px; }
+.roster-guide { min-width: 0; overflow-wrap: anywhere; }
+.roster-guide .guide-jumps { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; margin-block: 0 16px; }
+.roster-guide .guide-jumps:has(button:nth-child(3)) { grid-template-columns: 1.25fr 1fr .85fr; }
+.roster-guide .guide-jumps button { min-height: 44px; padding: 6px 3px; color:#174e7c; background:#e8f2fb; font-weight:600; text-align:center; }
+.roster-guide .guide-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:16px; }
+.roster-guide ol { padding-inline-start: 1.4rem; }
+.roster-guide li::marker { color:#215c89; font-weight:600; }
+.roster-guide details summary { cursor:pointer; font-weight:600; }
+.roster-guide :is(.quota-guide, h3) { scroll-margin-top: 1rem; }
+.roster-guide .quota-guide { padding: 14px; background: white; border: 1px solid #dae4ec; border-radius: 6px; }
+.roster-guide li { padding-bottom: .85rem; line-height: 1.5; }
+.roster-guide h4 { margin: 1rem 0 .35rem; }
+.roster-guide textarea { display: block; width: 100%; box-sizing: border-box; margin-block: .4rem; padding:10px; line-height: 1.5; resize: vertical; border:1px solid #aebfce; border-radius:4px; }
 .roster-online .roster-guide h3 { margin-bottom: 6px; }
 .roster-online .roster-guide p { margin: 0 0 16px; }
 

@@ -8,7 +8,7 @@ import { publicationLabel } from '../public/roster-publication-label.js';
 const root='https://roster.test/v2/roster/';
 const next='2099-01-12';
 
-async function open(page,user,tab,{failFirst=false,holdFirst}={}) {
+async function open(page,user,tab,{failFirst=false,holdFirst,configure}={}) {
   const fixture=quotaFixture();
   const {suite,publish,data,sql}=fixture;
   const hidden=publish(monday,'8',false);
@@ -19,6 +19,7 @@ async function open(page,user,tab,{failFirst=false,holdFirst}={}) {
   data.policy=defaultPolicy();
   data.policy.employmentRestrictedPeriods={EO:[4,6]};
   data.days[monday].policy.employmentRestrictedPeriods={EO:[2]};
+  configure?.(fixture);
   writeRoster(sql,data);
   const attempts=[],errors=[];
   page.on('close',fixture.close);
@@ -49,8 +50,11 @@ test('How relief works uses the school rules and retries an account bound calcul
   const prompt=page.getByLabel('Explanation prompt');
   await expect(prompt).toHaveValue(/Current school rules.*2099-01-05/);
   await expect(prompt).toHaveValue(/EO P4, P6/);
-  await page.getByRole('button',{name:'My calculations'}).click();
+  await expect(page.getByRole('button',{name:'Retry my calculations'})).toBeVisible();
+  await page.getByRole('button',{name:'My calculations',exact:true}).click();
   await page.getByRole('button',{name:'Retry my calculations'}).click();
+  await expect(page).toHaveURL(/#Learn$/);
+  await expect(prompt).toBeVisible();
   const review=page.locator('details').filter({hasText:'My calculations'});
   await expect(review).toContainText('Current weekly relief quota · 45 R');
   await expect(review.locator('.school-equation math').last()).toHaveAttribute('aria-label',/ = 45$/);
@@ -66,9 +70,69 @@ test('How relief works uses the school rules and retries an account bound calcul
   expect(errors).toEqual([]);
 });
 
-test('A late calculation cannot replace a newly selected week',async({page})=>{
+test('Learn combines personal figures and current rules but copies only the explanation',async({page})=>{
+  await page.setViewportSize({width:320,height:760});
+  const {errors,attempts,hidden}=await open(page,owner,'Learn');
+  const guide=page.locator('.roster-guide');
+  const jumps=guide.getByRole('navigation');
+  await jumps.getByRole('button',{name:'Business rules'}).click();
+  await expect(guide.getByRole('heading',{name:'Business rules'})).toBeFocused();
+  await jumps.getByRole('button',{name:'Read a log'}).click();
+  await expect(guide.getByRole('heading',{name:'Understand an allocation log'})).toBeFocused();
+  await jumps.getByRole('button',{name:'My calculations'}).click();
+  await expect(guide).toContainText('Opening 7.5 R');
+  await expect(guide).toContainText('Your workload uses about 21 of your 84 weekly periods.');
+  await expect(guide).toContainText('This gives 45 R.');
+  await guide.getByText('Formula and terms',{exact:true}).click();
+  await expect(guide.getByText('Total teaching periods divided by eligible full time headcount')).toBeVisible();
+  await expect(guide.getByText(/Calculations use full precision/)).toBeVisible();
+  await expect(guide.locator('.school-equation math').last()).toBeVisible();
+  await expect(guide).toContainText('PAL 3');
+  await expect(guide).toContainText('FORM 2');
+  const prompt=page.getByLabel('Explanation prompt');
+  await expect(prompt).toHaveAttribute('readonly','');
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{
+    value:{writeText:async text=>{window.copied=text;}},configurable:true,
+  }));
+  const copy=guide.getByRole('button',{name:'Copy prompt'});
+  await copy.click();
+  await expect(guide).toContainText('Prompt copied.');
+  const text=await page.evaluate(()=>window.copied);
+  expect(text).toBe(await prompt.inputValue());
+  expect(text).toMatch(/EO P4, P6/);
+  expect(text).toContain('Keep staff with more eligible periods available for other lessons.');
+  for(const privateValue of [owner.email,hidden,'Private marker','Opening 7.5 R','contact0'])
+    expect(text).not.toContain(privateValue);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  await copy.click();
+  await expect(guide).toContainText('Use Copy on the selected text.');
+  expect(await prompt.evaluate(node=>node.value.slice(node.selectionStart,node.selectionEnd))).toBe(text);
+  expect(attempts).toHaveLength(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect(errors).toEqual([]);
+});
+
+test('Learn keeps full precision at the quota boundary and explains alternatives',async({page})=>{
+  const {errors}=await open(page,owner,'Learn',{configure({plan,sql,deploy,data}){
+    plan.loads[0].EL='12';
+    plan.teachers[0].manualOffload='0';
+    sql.exec('DELETE FROM publications');
+    deploy();
+    data.quotaSettings.timetablePeriods=70;
+  }});
+  const guide=page.locator('.roster-guide');
+  await expect(guide).toContainText('Your workload uses about 24 of your 84 weekly periods.');
+  await expect(guide).toContainText('This gives 50 R.');
+  await guide.getByText('Formula and terms',{exact:true}).click();
+  await expect(guide.locator('.school-equation math').last()).toHaveAttribute('aria-label',/fᵢ × \(84 − 24\).* = 50$/);
+  await guide.getByText('How preferences work',{exact:true}).click();
+  await expect(guide.getByText(/Keep staff with more eligible periods available/).filter({visible:true})).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+for (const tab of ['Learn','Relief calculations']) test('A late calculation cannot replace a newly selected week in '+tab,async({page})=>{
   const pending=Promise.withResolvers();
-  const {errors,attempts}=await open(page,owner,'Relief calculations',{holdFirst:pending});
+  const {errors,attempts}=await open(page,owner,tab,{holdFirst:pending});
   try {
     await expect.poll(()=>attempts.length).toBe(1);
     await page.getByLabel('Roster date').fill(next);
