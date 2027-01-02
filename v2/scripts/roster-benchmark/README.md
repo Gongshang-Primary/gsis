@@ -20,7 +20,7 @@ The fixture creates 187 dates, 200 synthetic staff and 600 lesson rows per date.
 | Send all 30 confirmations at revision 30 | One saves first. The other 29 pass a fresh check against the saved timetable. Each response covers just the selected date. |
 | Repeat every confirmation | All 30 return HTTP 409. The draft still has 30 distinct absences and 90 distinct lessons needing cover at revision 60. |
 | Run the 06:29 Singapore draft for 5 January 2099 | Revision 61 has 90 assignments. Every lesson is covered once. No absent teacher receives cover and no teacher is double booked. |
-| Compare the Admin date review with the full editor | The selected date is identical. The review returns one date, the editor returns all 187. Both use revision 61. |
+| Compare the Admin date and range reviews with the full editor | The reviews return one and two dates. Each matches the corresponding day in the editor with all 187 dates at revision 61. |
 | Add a duty team for five dates | Revision 62 returns one draft with six duty dates and 181 missing duty warnings. The complete timetable stays on the server. |
 
 ## Reading the results

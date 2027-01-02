@@ -1220,12 +1220,12 @@ export function mount(root, ctx) {
     tab = initialPage(location, ctx, date, coverState);
     render();
   }
-  // Only the two single-date review screens can operate without a full
-  // editor. Ranges, allocation, publication and user access require state.
+  // Duty and absence reviews need only the selected dates. Allocation,
+  // publication and user access still require the full editor.
   function prepare(key, selected, until) {
     if (key==='Report' || (key==='Home' && selected===today())) return true;
-    const dated=key==='Duty roster' || (key==='Absences' && (!until || until===selected));
-    return ctx.openRoster(dated ? selected : undefined);
+    if (key==='Absences' && until>selected) return ctx.openRoster(selected,false,until);
+    return ctx.openRoster(key==='Duty roster' || key==='Absences' ? selected : undefined);
   }
   async function go(key) {
     if (!leaveReport()) return;
@@ -1344,7 +1344,7 @@ export function mount(root, ctx) {
       return home(ui, ctx, items, go, date, day, !viewer);
     }
     if (!offline && ['Report', 'Mine', 'Absences'].includes(tab)) {
-      if (tab === 'Absences' && draft.until) reportView.until = draft.until;
+      if (tab === 'Absences' && draft.until) reportView.until = draft.until>=date ? draft.until : date;
       if (tab === 'Report') activeReport = draft;
       absenceCalendar(ctx, ui, date, changeDate, tab, reportView.until, draft, reportView);
       if (tab === 'Mine') myReleases(ctx, ui, render);

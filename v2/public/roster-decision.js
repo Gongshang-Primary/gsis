@@ -32,7 +32,7 @@ function outcome(pending, state, applied) {
 // decision. Hold no private text in the pending map or web storage.
 export function decisionSaver(api,user) {
   const pending=new Map();
-  return async function save(data,revision,reviewDate,submit) {
+  return async function save(data,revision,reviewDate,submit,reviewUntil) {
     const reference=decisionReference(data);
     if (!reference) return submit();
     const key=JSON.stringify([Object.keys(data)[0],reference.date,reference.target]);
@@ -50,11 +50,11 @@ export function decisionSaver(api,user) {
       const {matched}=await api('decision-check',attempt);
       if (!Number.isSafeInteger(matched) || matched<=attempt.revision)
         throw Error('No matching save found. Refresh and review the current roster before trying again.');
-      const state=reviewDate ? await api('review',{reviewDate,expectedActor:user.email,expectedRole:user.role})
+      const state=reviewDate ? await api('review',{reviewDate,reviewUntil,expectedActor:user.email,expectedRole:user.role})
         : await api('state');
       if (state.user?.email!==user.email || state.user?.role!==user.role)
         throw Object.assign(Error('Account or access changed. Refresh Roster.'),{status:403});
-      if (!state.data || !!state.brief!==!!reviewDate || state.data.reviewDate!==reviewDate ||
+      if (!state.data || !!state.brief!==!!reviewDate || state.data.reviewDate!==reviewDate || state.data.reviewUntil!==reviewUntil ||
           !Number.isSafeInteger(state.revision) || state.revision<Math.max(matched,revision))
         throw Error('Access or the online version changed. Refresh Roster.');
       pending.delete(key);

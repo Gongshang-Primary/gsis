@@ -1,4 +1,5 @@
 import { clearSession, sessionChanged, watchSession } from './session-guard.js';
+import {inReview} from './roster-review-scope.js';
 import { el, button } from './ui.js';
 import { users } from './users.js';
 const app = location.pathname.split('/').filter(Boolean).at(-1);
@@ -84,15 +85,16 @@ async function start() {
       try {
         if (report && Object.keys(data).length === 1 && data.absenceEntry) return await report(data.absenceEntry);
         const reviewDate = ctx.brief ? ctx.data.reviewDate : undefined;
+        const reviewUntil = ctx.brief ? ctx.data.reviewUntil : undefined;
         if (ctx.brief && !(reviewDate && Object.keys(data).length===1 &&
-            (data.dutyPeriod || data.onDuty || (data.confirmRelief?.date===reviewDate && choice?.reviewed))))
+            (data.dutyPeriod || data.onDuty || (inReview(ctx.data,data.confirmRelief?.date) && choice?.reviewed))))
           throw Error('Open the full timetable before saving changes.');
         const submit = (revision,data,operationId) => api('save',{
           ...(operationId && {operationId}),
           expectedActor:user.email,revision,data,
           ...(roster && openingReason ? {openingReason} : {}),
           ...(roster && quotaReview ? {quotaReview} : {}),
-          ...(roster ? {expectedRole:user.role,reviewDate} : {}),
+          ...(roster ? {expectedRole:user.role,reviewDate,reviewUntil} : {}),
           ...(roster && data.confirmRelief
             ? {confirmationPatch:true,reviewed:choice?.reviewed} : {}),
         });
@@ -117,7 +119,7 @@ async function start() {
             return verified;
           }
           if (roster && (draft.lessonAction || draft.confirmRelief || draft.releaseAbsence))
-            return saveDecision(draft,revision,reviewDate,id=>submit(revision,draft,id));
+            return saveDecision(draft,revision,reviewDate,id=>submit(revision,draft,id),reviewUntil);
           try { return await submit(revision,draft); }
           catch (error) {
             if (!roster || ctx.brief || !(publication || choice?.id) || data.confirmRelief ||
@@ -151,7 +153,7 @@ async function start() {
           return;
         }
         if (reviewDate && (!saved.brief || saved.user?.email!==user.email ||
-            saved.user?.role!==user.role || saved.data?.reviewDate!==reviewDate))
+            saved.user?.role!==user.role || saved.data?.reviewDate!==reviewDate || saved.data?.reviewUntil!==reviewUntil))
           throw Error('Refresh Roster to check the saved duty list.');
         ctx.data = saved.data;
         if (app === 'venues') {
@@ -230,23 +232,25 @@ async function start() {
     // different day or downgrade the full editor to a partial document.
     ctx.cancelRosterOpen = () => { navigation++; };
     ctx.refreshRoster = () => ctx.openRoster(undefined, true);
-    ctx.openRoster = async (reviewDate, force = false) => {
+    ctx.openRoster = async (reviewDate, force = false, reviewUntil) => {
       const target = ++navigation;
-      if (!force && (!ctx.brief || (reviewDate && ctx.data.reviewDate===reviewDate))) return true;
+      if (!force && (!ctx.brief || (reviewDate && ctx.data.reviewDate===reviewDate &&
+          ctx.data.reviewUntil===reviewUntil))) return true;
       if (ctx.rosterSaving) { status('Wait for the current save.'); return false; }
       try {
         status('Loading timetable…');
-        if (!loading.has(reviewDate)) {
+        const scope=JSON.stringify([reviewDate,reviewUntil]);
+        if (!loading.has(scope)) {
           const read = reviewDate
-            ? api('review',{expectedActor:user.email,expectedRole:user.role,reviewDate})
+            ? api('review',{expectedActor:user.email,expectedRole:user.role,reviewDate,reviewUntil})
             : api('state');
-          loading.set(reviewDate, read.finally(()=>loading.delete(reviewDate)));
+          loading.set(scope, read.finally(()=>loading.delete(scope)));
         }
-        const fresh = await loading.get(reviewDate);
+        const fresh = await loading.get(scope);
         if (user.email!==fresh.user.email || user.role!==fresh.user.role) { clearSession(); return false; }
         if (target !== navigation) return false;
         if (ctx.rosterSaving || fresh.revision<ctx.revision || !!fresh.brief!==!!reviewDate ||
-            (reviewDate && fresh.data?.reviewDate!==reviewDate)) {
+            (reviewDate && (fresh.data?.reviewDate!==reviewDate || fresh.data?.reviewUntil!==reviewUntil))) {
           status('Roster changed. Open the page again.');
           return false;
         }

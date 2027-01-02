@@ -243,7 +243,13 @@ export default {
     const manager = email('benchadmin1');
     const review = { expectedRole: 'admin', reviewDate: date };
     const [focused] = await burst('Admin date review', [0], () => request(env,manager,'review',review));
+    const [pair] = await burst('Admin two date review', [0], () =>
+      request(env, manager, 'review', {...review, reviewUntil:'2099-01-06'}));
     const [full] = await burst('Admin full editor', [0], () => request(env,manager,'state'));
+    check(pair.revision===full.revision && pair.brief && pair.data.reviewUntil==='2099-01-06' &&
+      Object.keys(pair.data.days).length===2 && [date,'2099-01-06'].every(key=>
+        JSON.stringify(pair.data.days[key])===JSON.stringify(full.data.days[key])),
+      'The two date review differs from the matching dates in the annual editor.');
     check(
       focused.revision === draft.revision && focused.revision === full.revision &&
         focused.brief && Object.keys(focused.data.days).length === 1 &&

@@ -1,4 +1,5 @@
 import { installTableScroll } from './table.js';
+import {inReview} from './roster-review-scope.js';
 import { pendingReceipt, uncertainReport } from './roster-reports.js';
 import { privateDialog, receiptButton, instructionEvidence } from './report-evidence.js';
 import { button, el, modal } from './ui.js';
@@ -477,11 +478,11 @@ function records(container, name, rows, columns, { school, actions, remove, view
 const managesDraft = ({user,data},date) => user.role==='admin' ||
   (['power','user'].includes(user.role) && !!data.onDuty?.[date]?.includes(user.email));
 
-// A single date review is a projection. Never reconstruct missing dates
+// A dated review is a projection. Never reconstruct missing dates
 // or let a Power user's access to reports grant access to private drafts.
 export function dailyAssignments(ctx,date) {
   const {data,user}=ctx;
-  if (data.reviewDate && data.reviewDate!==date) return null;
+  if (data.reviewDate && !inReview(data,date)) return null;
   const manager=managesDraft(ctx,date);
   const published=data.published?.[date];
   if (published!=null && (!Array.isArray(published) || published.some(r=>!r || r.date!=null && r.date!==date)))

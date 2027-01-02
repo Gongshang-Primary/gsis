@@ -1071,6 +1071,12 @@ for (const indexed of [false,true]) for (const cancel of [false,true])
     assert.equal(updates(admin,{brief:true,reviewDate:'2099-01-06'}).peerUpdates,undefined);
     assert.equal(updates(peer,{brief:true,reviewDate:date}).peerUpdates,undefined);
     const dated=updates(admin,{brief:true,reviewDate:date}).peerUpdates[date];
+    const scope={brief:true,reviewDate:'2099-01-04',reviewUntil:date};
+    const ranged=updates(admin,scope).peerUpdates;
+    assert.deepEqual(ranged,{[date]:dated});
+    const rangeContext={...scope,data:{...scope,days:{[date]:prior.data.days[date]}}};
+    assert.equal(applyPeerUpdates(rangeContext,{...ranged,'2099-01-06':dated}),true);
+    assert.deepEqual(Object.keys(rangeContext.exchange),[date]);
     assert.deepEqual(dated.reservations,[]);
     assert.deepEqual(Object.keys(dated.exchange),['proposals']);
     assert.deepEqual([...sql.exec('SELECT payload FROM wa_jobs')],jobs);

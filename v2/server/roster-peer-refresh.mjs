@@ -2,6 +2,7 @@
 // or request, remember only the affected dates in the private report receipt.
 // Rebuild views at read time using the current account, clock and permissions.
 import { uniqueAccounts } from './roster-duty-accounts.mjs';
+import {inReview,validReview} from '../public/roster-review-scope.js';
 import { contacts } from './wa-directory.mjs';
 import { preferences } from './wa-settings.mjs';
 import { providerAvailability } from './roster-availability.mjs';
@@ -55,7 +56,7 @@ export function affectedPeers(sql, data, changed, audience) {
 }
 
 export function peerUpdates(sql, data, user, dates, scope={}) {
-  if (!dates?.length || (scope.brief && !scope.reviewDate)) return {};
+  if (!dates?.length || (scope.brief && !validReview(scope))) return {};
   const updates={};
   const {proposals=[],requests=[]}=data.exchange || {};
   const mine=new Set(), incoming=new Set();
@@ -69,7 +70,7 @@ export function peerUpdates(sql, data, user, dates, scope={}) {
   const now=Date.now();
   for (const date of dates) {
     const duty=user.role==='admin' || data.onDuty?.[date]?.includes(user.email);
-    if (scope.reviewDate && (!duty || date!==scope.reviewDate)) continue;
+    if (scope.reviewDate && (!duty || !inReview(scope,date))) continue;
     if (!duty && !mine.has(date)) continue;
     profiles ??= contacts(sql);
     starts ??= preferences(sql).timing.periodStarts;

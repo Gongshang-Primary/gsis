@@ -48,6 +48,41 @@ function fixture(t) {
   return {sql,call,review,reads,report};
 }
 
+test('Range review reads only selected drafts and filters each date independently',t=>{
+  const {call,reads,sql}=fixture(t);
+  const scope={reviewDate:first,reviewUntil:second};
+  const original=readRoster(sql);
+  reads.length=0;
+  const result=call(admin,'review',scope);
+  assert.equal(result.data.reviewUntil,second);
+  assert.deepEqual(Object.keys(result.data.days),[first,second]);
+  assert.deepEqual(Object.keys(result.data.published),[first,second]);
+  assert.ok(!reads.includes('day/'+third));
+  assert.equal(result.data.archive,undefined);
+  assert.equal(result.data.runs,undefined);
+  reads.length=0;
+  const duty=call(officer,'review',scope);
+  assert.deepEqual(Object.keys(duty.data.days),[first]);
+  assert.deepEqual(duty.data.published[first],[]);
+  assert.equal(duty.data.published[second][0].absent,undefined);
+  assert.equal(duty.issuedByDate[second],undefined);
+  assert.ok(!reads.includes('day/'+second));
+  for (const actor of [power,teacher]) {
+    const view=call(actor,'review',scope);
+    assert.deepEqual(view.data.days,{});
+    assert.deepEqual(Object.keys(view.data.published),[second]);
+    assert.equal(view.data.published[second][0].coverStaffId,undefined);
+  }
+  assert.deepEqual(Object.keys(call(admin,'review',{...scope,reviewUntil:third}).data.days),[first,second,third]);
+  for (const bad of [{reviewUntil:second},{...scope,reviewUntil:'2099-02-29'},
+    {...scope,reviewUntil:null},{...scope,reviewUntil:'2099-01-01'},{...scope,reviewUntil:[second]}])
+    assert.throws(()=>call(admin,'review',bad),/valid date/);
+  assert.throws(()=>call(admin,'save',{...scope,revision:1,data:{days:result.data.days}}),{status:409});
+  assert.throws(()=>call(admin,'save',{...scope,revision:1,confirmationPatch:true,reviewed:{},
+    data:{confirmRelief:{date:third}}}),{status:409});
+  assert.deepEqual(readRoster(sql),original);
+});
+
 test('Dated review reads one draft. Archive, contacts, hidden publications and officer lists follow the role', t=>{
   const {review,call,reads}=fixture(t);
   const manager=review(admin);
@@ -153,6 +188,26 @@ test('A one-date review can confirm only a reviewed report from that date and ke
   const after=readRoster(sql);
   assert.equal(after.days[first].absences.length,1);
   assert.deepEqual({...after,days:{...after.days,[first]:before.days[first]}},before);
+});
+
+test('A range confirms a later reviewed day and keeps both boundaries on refresh',t=>{
+  const {call,sql}=fixture(t);
+  const scope={reviewDate:'2099-01-04',reviewUntil:second};
+  const ctx=call(officer,'review',scope);
+  const report=ctx.data.absenceCalendar[0], day=ctx.data.days[first];
+  const preview=previewRelief(report,day,ctx.absenceContacts,ctx.periodStarts);
+  const reviewed=confirmationReview(report,day,ctx.periodStarts,preview);
+  const confirmRelief={confirmed:true,date:first,id:report.id,staffId:'teacher',periods:preview.selected};
+  const command={...scope,revision:1,confirmationPatch:true,reviewed,data:{confirmRelief}};
+  assert.throws(()=>call(officer,'save',{...command,reviewUntil:scope.reviewDate}),{status:409});
+  const saved=call(officer,'save',command);
+  assert.equal(saved.confirmedDate,first);
+  applyConfirmation(ctx,saved,first);
+  const fresh=call(officer,'updates',{...scope,brief:true,revision:1});
+  assert.deepEqual(fresh.data,ctx.data);
+  assert.equal(fresh.data.reviewUntil,second);
+  assert.equal(readRoster(sql).days[second].absences.length,0);
+  assert.equal(readRoster(sql).reviewUntil,undefined);
 });
 
 test('Older manifests still show missing dates and withhold unrelated plans',t=>{
