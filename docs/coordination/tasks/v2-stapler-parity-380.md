@@ -327,3 +327,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Remaining lesson periods
 
 [Keep open periods available after a grouped request expires](v2-roster-open-spans-519.md)
+
+### 3 January 2027 · Daily text logs
+
+[Check daily upload authority and preserve historical text](v2-roster-daily-log-520.md)

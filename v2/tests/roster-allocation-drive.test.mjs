@@ -16,7 +16,7 @@ const upload = (rosterStaffGroup=group,rosterManagerGroup,record=log) =>
   uploadAllocationLog({...context,rosterStaffGroup,rosterManagerGroup,allocationLogs:[record],data,
     async save({dailyLogExport:change}){
       const {action,file,through}=change;
-      data.allocationDaily={[date]:action==='reserve' ? {file,pending:{through,ticket:'ticket'}} : {file,through}};
+      data.allocationDaily={[date]:['reserve','begin'].includes(action) ? {file,pending:{through,ticket:'ticket',phase:action==='begin'?'writing':'reserved'}} : {file,through}};
     }},date);
 
 async function fixture(t) {

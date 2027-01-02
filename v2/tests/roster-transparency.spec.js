@@ -224,6 +224,10 @@ test('Saved day rules and the same publication reference survive an earlier hidd
   await page.getByRole('button',{name:'Download daily log',exact:true}).click();
   const file=await ready;
   expect(file.suggestedFilename()).toBe('2099 01Jan 05 - log.txt');
+  const auditReady=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download full duty history',exact:true}).click();
+  const audit=await auditReady;
+  expect(audit.suggestedFilename()).toBe('2099 01Jan 05 - Private duty history.txt');
   const stream=await file.createReadStream();
   let text='';
   for await (const bytes of stream) text+=bytes.toString();

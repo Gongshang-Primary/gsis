@@ -807,3 +807,6 @@ Use a simulated rejection followed by an Admin retry. Replay the retry and verif
 ### Requests after partial coverage
 
 Confirm P2 and P3 without optional instructions. Ask for both. After the reservation ends, assign P2. Check that the old request expires, P3 alone is offered and Return to auto does not revive the first request. Repeat when P2 has started, is held blank or needs no relief. Reopen P2 before and after sending a P3 offer. Reject stale requests and keep a pending or accepted P3 independent. Verify one R for P3 and no change to instructions on the original lesson. Check both direct and proposal requests, indexed and original storage and the scheduled morning fill.
+### Daily log and visibility
+
+Use isolated files. Check that an explicit exemption and an officer held period do not appear as open. Append after a legacy publication and compare its complete byte prefix. Inspect the separate private filename. Hide the date after reservation before write authority, for first create and append. Expect no new provider call. Restore visibility and verify one write per version. Simulate a lost reply after authorisation, verify existing bytes and retain the original file ID. A write already authorised may complete. Do not claim live provider qualification from this test.

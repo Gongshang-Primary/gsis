@@ -1687,6 +1687,10 @@ export function mount(root, ctx) {
           (admin ? ' · ' + pending().length + ' allocation logs pending across all dates' +
             (ctx.data.folderId ? ' · ' + outstanding().length + ' school exports pending' : '') : ''),
       );
+      const upload=admin && ctx.data.allocationDaily?.[date]?.pending;
+      if (upload) ui.tools.append(el('p',upload.phase==='reserved'
+        ? 'Daily log reserved. Upload has not started. Check visibility and reconnect Drive to continue.'
+        : 'Daily log upload unverified. Check the original file in Drive before taking further action.', 'hint'));
       if (!logs.length)
         ui.tools.append(el('span', 'No published allocation log for this date.'));
       else ui.tools.append(button('Download daily log',()=>{
@@ -2115,7 +2119,7 @@ export function mount(root, ctx) {
           confirmAction(
             label,
             visible()
-              ? 'Hide this roster, cancel queued notices and revoke private links? Messages already in progress may arrive. Shared files remain accessible.'
+              ? 'Hide this roster, cancel queued notices and revoke private links? Messages and uploads already in progress may finish. Shared files remain accessible.'
               : 'Show the last publication? Draft edits stay private. Cancelled notices will not restart.',
             label,
             async () => {

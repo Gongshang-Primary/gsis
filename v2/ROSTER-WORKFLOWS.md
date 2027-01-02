@@ -391,3 +391,8 @@ Daily Notify follows the Admin retry for that exact duty notice. A sending or un
 ### Part of a grouped lesson still needs cover
 
 My lessons keeps instructions on the original lesson. If one period starts or an officer covers it, an offer for the whole block expires. The teacher can ask again for each contiguous span still open. The review shows the exact period, time and room. Only a new acceptance for that span can assign those periods and charge R. Reopening a covered period does not restore the old offer. Before the cutoff, an unprotected automatic draft remains replaceable under the existing reservation rule.
+### Daily text and pending uploads
+
+New log entries say Not required for No relief and Held for a manual blank. OPEN in the Auto report identifies an unfilled period. Older text retains its original wording. The separate full duty download includes Private duty history in its filename. Keep it with the authorised officers.
+
+A staged reservation alone cannot begin a write. Roster checks the current revision and visibility before authorising the create or append. Hiding a date before this step blocks the write. Once authorised, a write can finish even after Hide. Unverified uploads need a check against the original file. A pending update that may already have reached Drive cannot be repeated blindly.

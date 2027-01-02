@@ -194,3 +194,24 @@ test('Before creation a fresh admin can resume only the same dated file ID',asyn
   assert.deepEqual(s.writes,['POST']);
   assert.equal(s.open().allocationLogs[0].file,file);
 });
+for (const existing of [false,true]) test('Hide after reservation stops upload before dispatch · append '+existing,async t=>{
+  const s=await setup(t);
+  if(existing) await uploadAllocationLog(await s.publish(),date);
+  const tab=await s.publish(), save=tab.save;
+  const visibility=async visible=>{
+    const ctx=s.open(), data=structuredClone(ctx.data);
+    data.visibility[date]=visible;
+    await ctx.save(data);
+  };
+  tab.save=async cmd=>{
+    await save(cmd);
+    if(cmd.dailyLogExport?.action==='reserve') await visibility(false);
+  };
+  await assert.rejects(uploadAllocationLog(tab,date));
+  assert.deepEqual(s.writes,existing?['POST']:[]);
+  assert.equal(s.open().data.allocationDaily[date].pending.phase,'reserved');
+  await visibility(true);
+  await uploadAllocationLog(s.open(),date);
+  assert.deepEqual(s.writes,existing?['POST','PATCH']:['POST']);
+  assert.equal(s.open().data.allocationDaily[date].pending,undefined);
+});
