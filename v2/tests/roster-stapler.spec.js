@@ -2714,6 +2714,8 @@ for (const exit of ['button','Escape','slow read']) test('Upload preview announc
   try {
     const {click}=await open(page,model,admin,date,true);
     await click('Add new suspension date');
+    // Let the date read finish before intercepting the preview read.
+    await expect(page.getByRole('button',{name:'Preview upload',exact:true})).toBeEnabled();
     const started=Promise.withResolvers();
     await page.route(exit==='slow read'?'**/api/stapler':'**/stapler-editor.js',async route=>{
       started.resolve();
@@ -2762,8 +2764,14 @@ for (const [width,height] of [[320,568],[390,844],[844,390]]) test('Small screen
       await jump(label).press('Enter');
       await expect(pane(section)).toBeFocused();
       await expect(pane(section)).toBeInViewport();
-      await expect(nav).toBeInViewport({ratio:1});
+      // Chromium can report a fractional intersection for sticky content
+      // in an iframe. Check the actual edges rounded to CSS pixels too.
+      await expect(nav).toBeInViewport({ratio:.99});
       const target=await pane(section).boundingBox(),bar=await nav.boundingBox();
+      expect(Math.round(bar.y)).toBeGreaterThanOrEqual(0);
+      expect(Math.round(bar.x)).toBeGreaterThanOrEqual(0);
+      expect(Math.round(bar.x+bar.width)).toBeLessThanOrEqual(width);
+      expect(Math.round(bar.y+bar.height)).toBeLessThanOrEqual(height);
       expect(target.y).toBeGreaterThanOrEqual(bar.y+bar.height-1);
       expect(target.y).toBeLessThan(height-80);
     }
