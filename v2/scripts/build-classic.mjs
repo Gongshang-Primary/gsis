@@ -91,12 +91,24 @@ function workspace(source,bridge) {
   // Add V2 markers at their exact periods, including nonadjacent slots.
   replace("const head='<tr><th class=\"planner-name\"",
     "const individual=addMarkers(s,type,matCells,put);const head='<tr><th class=\"planner-name\"");
-  replace("+old.map(t=>tileHtml(s,t,true))", "+(individual.get(key)||'')+old.map(t=>tileHtml(s,t,true))");
+  replace("+old.map(t=>tileHtml(s,t,true)).join('')+cards.map(t=>tileHtml(s,t)).join('')",
+    "+(individual.get(key)||'')+cards.map(t=>tileHtml(s,t)).join('')+old.map(t=>tileHtml(s,t,true)).join('')");
+  // Row order belongs to the view. The editor model and its tile IDs stay unchanged.
+  replace("const rows=type==='teacher'?people(s):s.plan.classes.map((row,index)=>({row,index})).sort((a,b)=>(a.row.level||7)-(b.row.level||7)||(groupByClass.get(a.row.id)?.order??groups.length)-(groupByClass.get(b.row.id)?.order??groups.length)||a.index-b.index).map(x=>x.row).filter",
+    "const rows=type==='teacher'?s.ctx.displayRows(type,people(s)):s.ctx.displayRows(type,s.plan.classes).filter");
+  replace("for(const group of groups)group.visibleRows=rows.filter(row=>group.classIds.includes(idOf(row)));",
+    "const tgRows=displayGroups(rows,groups,idOf);");
+  replace("ids=t=>type==='teacher'?[t.teacherId]:t.classIds;",
+    "ids=t=>type==='teacher'?[t.teacherId]:tgRows.has(t.group)?t.classIds.concat(tgRows.get(t.group)):t.classIds;");
+  replace("type==='class'&&s.data.canEdit?classFields(s,row)",
+    "row.tg?'<small> '+esc(row.level)+' TG</small>':type==='class'&&s.data.canEdit?classFields(s,row)");
+  replace("return '<td data-target=\"'+type+'\" data-row=\"'+esc(id)",
+    "return '<td '+(row.tg?'data-tg=\"'+esc(row.name)+'\"':'data-target=\"'+type+'\"')+' data-row=\"'+esc(id)");
   // Keep the original single drag target unless a comparison requires
   // individual class rows. All fragments still move the whole level.
   replace("if(group.visibleRows[0].id!==id||n!==group.period)return '';",
     `if(n!==group.period)return '';
-    group.splitRows??=group.visibleRows.some(row=>group.periods.some(p=>oldCells.has(row.id+'|'+p)));
+    group.splitRows??=group.separated || group.visibleRows.some(row=>group.periods.some(p=>oldCells.has(row.id+'|'+p)));
     if(!group.splitRows&&group.visibleRows[0].id!==id)return '';`);
   replace(`rowspan="'+group.visibleRows.length+'"`,`rowspan="'+(group.splitRows?1:group.visibleRows.length)+'"`);
   replace("+'</div></div></td>';", "+'</div></div>'+recessComparison(s,group,id,oldCells)+'</td>';");

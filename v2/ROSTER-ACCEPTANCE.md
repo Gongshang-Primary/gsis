@@ -1,5 +1,11 @@
 # Roster release acceptance
 
+## STAPLER row and card order · SRC 300 and 301
+
+1. Use nonalphabetical aSc teachers, reverse the working list, and check the saved source order in both preview and Plan management. Append a guest. Verify aliases and lessons survive a save and reopen.
+2. Compare Class POV against Deploy Info. Verify P1 forms in the saved order, TG2 before TG10, then P2. Check a group across levels, a group without a form and a card shared across forms. No extra class, assignment, period or recess may be written.
+3. At 390 and 1440 pixels check teacher and class cells with several active cards, several original cards and only one kind of card. Active cards must finish above the first grey comparison. Repeat after a move, filtering, comparison toggle and refresh. Preview must take no lock.
+
 ## Missing relief inputs · 2 January 2027 SGT
 
 1. Import a synthetic baseline with no authorised working periods and blank weekly R. Check availability must identify both counts. Teaching gaps alone are insufficient. Confirm a verified zero never appears as missing.

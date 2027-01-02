@@ -7,6 +7,8 @@ import {preferences,savePreferences} from '../server/wa-settings.mjs';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { emptyDay } from '../public/suite-roster-policy.js';
+import { levelRows } from '../public/class-info.js';
+import { plannerGridRows } from '../public/roster-stapler.js';
 
 const date = '2099-01-05';
 const staff = {email:'teacher@gsps.edu.sg',role:'user'};
@@ -2552,6 +2554,66 @@ test('Original STAPLER only offers approved controls and closes when a date spon
     await expect(page.locator('main')).not.toContainText('Math');
     await expect(page.getByRole('button',{name:'Open STAPLER'})).toHaveCount(0);
     expect(model.request(admin,'stapler',{date,action:'read'}).lock).toBeNull();
+  } finally {model.db.close();}
+});
+
+for (const width of [390,1440]) test('STAPLER keeps aSc and Deploy order with active cards before comparisons at '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const deploy={classes:['Z','A'].map(short=>({id:short,name:short,short,levels:[1,1,null,null,null,null]})),
+    subjects:[],ip:{rows:[['P1','TG10'],['P2','TG1'],['P1','TG2']].map(([level,name])=>
+      ({id:name,name,level,classIds:[],teachers:{}}))}};
+  const expected=[...levelRows(deploy).values()].flat().map(row=>row.name);
+  const model=school([],true,day=>{
+    day.staff[0].name='Zed';
+    day.staff[1].name='Aster';
+    day.lessons=['2A','2A','1A','1Z','2Z','TG1','TG2','TG10','1Z, 1A · TG2'].map((className,i)=>({
+      id:'lesson'+i,subject:'Subject '+i,periods:String(i===1 ? 0 : i),className,
+      teachers:[day.staff[i===1?1:0].id],...(className.startsWith('TG') && {groupOnly:true})}));
+  });
+  try {
+    model.sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(deploy));
+    const data=model.read();
+    data.days[date].staff.reverse();
+    writeRoster(model.sql,data);
+    const act=(action,values)=>model.request(admin,'stapler',{date,action,revision:0,...values});
+    const {token,lessons}=act('acquire',{version:0,copyLessons:true});
+    const saved=act('save',{token,version:0,lessons:lessons.map((row,i)=>i<2 ?
+      {...row,subject:'Changed '+i} : i===2 ? {...row,periods:'1'} : row)});
+    act('release',{token,version:saved.version});
+    const before=act('read');
+    const names=new Map(before.staff.map(p=>[p.id,p.name]));
+    const rows=teacher=>plannerGridRows(before.lessons,names,{teacher,order:before.rowOrder}).rows;
+    expect(rows(true).map(r=>r.name)).toEqual(['Zed','Aster']);
+    expect(rows(false).map(r=>r.name)).toEqual(expected);
+    expect(rows(false).find(r=>r.name==='TG2').cells.get(8)).toHaveLength(1);
+    const {click}=await open(page,model,admin,date,true);
+    await click('Preview STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const labels=type=>frame.locator('[data-pane='+type+'] tbody tr[data-row-name] th.planner-name > span:first-child');
+    await expect(labels('teacher')).toHaveText(['Zed','Aster']);
+    await expect(labels('class')).toHaveText(expected);
+    const cell=(type,name,p)=>frame.locator('[data-pane='+type+'] tr[data-row-name="'+name+'"] td[data-period="'+p+'"]');
+    await expect(cell('class','tg2',8)).toContainText('Subject 8');
+    await expect(cell('class','tg2',8)).not.toHaveAttribute('data-target','class');
+    await expect(cell('class','1a',2).locator('.ghost')).toHaveCount(1);
+    await expect(cell('class','1a',1).locator('.planner-tile:not(.ghost)')).toHaveCount(1);
+    for (const [type,name,n] of [['teacher','zed',1],['class','2a',2]]) {
+      const bounds=await cell(type,name,0).locator('.planner-tile').evaluateAll(cards=>cards.map(card=>{
+        const {top,bottom}=card.getBoundingClientRect();
+        return {top,bottom,grey:card.classList.contains('ghost')};
+      }));
+      expect(bounds.map(b=>b.grey)).toEqual([...Array(n).fill(false),...Array(n).fill(true)]);
+      expect(Math.max(...bounds.slice(0,n).map(b=>b.bottom))).toBeLessThanOrEqual(bounds[n].top);
+    }
+    await frame.locator('[data-comparison-toggle]').uncheck();
+    await expect(cell('class','2a',0).locator('.planner-tile')).toHaveCount(2);
+    await frame.locator('[data-comparison-toggle]').check();
+    await expect(labels('class')).toHaveText(expected);
+    const after=act('read');
+    expect(after.lock).toBeNull();
+    expect(after.version).toBe(before.version);
+    expect(after.lessons).toEqual(before.lessons);
+    expect(after.staff).toEqual(before.staff);
   } finally {model.db.close();}
 });
 
