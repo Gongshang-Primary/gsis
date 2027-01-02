@@ -345,6 +345,10 @@ export function confirmationDay(sql,date) {
       // The notification link needs the current publication identity only.
       archive: latest ? [latest] : [],
     },
+    saveAssignments(day) {
+      if (day?.date!==date) throw Error('Invalid Roster date.');
+      writer(sql,records)(key,day);
+    },
     save(day,exchange) {
       if (day?.date !== date || !day.absences?.length) throw Error('Invalid Roster confirmation.');
       writer(sql,records)(key,day);

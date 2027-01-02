@@ -1,7 +1,7 @@
 import {retainedReview} from './report-review.js';
 import { lessonLabel } from './roster-arrangements.js';
 import { publicationLabel } from './roster-publication-label.js';
-import { dailyAllocationLog } from './roster-daily-log.js';
+import { dailyAllocationLog,dutyAudit } from './roster-daily-log.js';
 import {draftStatus} from './roster-draft-time.js';
 import { physicalVenue } from './suite-roster-engine.js';
 import {groupReview} from './roster-notify-groups.js';
@@ -1684,6 +1684,11 @@ export function mount(root, ctx) {
       else ui.tools.append(button('Download daily log',()=>{
         const daily=dailyAllocationLog(logs,date);
         if (daily) download(daily,daily.name);
+      }));
+      const events=canPublish() && ctx.allocationTrail?.[date];
+      if (events?.length) ui.tools.append(button('Download full duty history',()=>{
+        const report=dutyAudit(events,date);
+        download(report,report.name);
       }));
       ui.render('Allocation log', [
         ...logs.map(log => ({ ...log, source: publicationLabel(log), published: true })),

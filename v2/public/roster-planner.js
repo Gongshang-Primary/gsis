@@ -6,7 +6,7 @@ import { periods, combinableLesson } from './suite-roster-policy.js';
 import { inspectCapacity, resolveLayer } from './suite-roster-engine.js';
 import { reliefTeacher } from './roster-confirm.js';
 
-const unfilled = (row) => !row.coverStaffId && row.origin !== 'No relief';
+import { coverage } from './roster-cover-summary.js';
 
 // A single shared assignment can appear under several teachers. Keep its original
 // identity so that the all-teachers sheet and its totals count it only once.
@@ -316,14 +316,14 @@ function selectedDetails(row, model, assign, date, trail) {
   } else {
     actions.append(clear, button('No relief needed', () => decision(row, null, assign, 'skip',
       'No relief needed', 'Automatic runs will leave this period uncovered until you resume cover.')));
-    if (row.coverStaffId && ['manual','smc'].includes(row.origin))
+    if (row.origin==='Manual blank' || (row.coverStaffId && ['manual','smc'].includes(row.origin)))
       actions.append(button('Return to auto', () => decision(row, null, assign, 'release',
         'Return to auto', 'Remove this choice and let the next run select a teacher.')));
   }
   const info = el('div', null, 'ops-selected-relief');
   info.append(
     el('strong', [row.className, row.subject, row.venue].filter(Boolean).join(' · ')),
-    el('span', row.cover ? row.cover + ' · ' + (row.charge === 0 ? 'Combined' : row.origin) : row.origin === 'No relief' ? row.origin : 'Unassigned'),
+    el('span', row.cover ? row.cover + ' · ' + (row.charge === 0 ? 'Combined' : row.origin) : ['No relief','Manual blank'].includes(row.origin) ? row.origin : 'Unassigned'),
   );
   if (trail) {
     // Changing a lesson can keep its old slot ID. Earlier decisions remain in
@@ -344,6 +344,8 @@ function selectedDetails(row, model, assign, date, trail) {
 
 export function planner({ ui, day, rows, reportColumns, schedule, state = {}, assign, allocationTrail }) {
   const teachers = indexTeachers(day, schedule, rows);
+  const counts=coverage(schedule);
+  const {unfilled}=counts;
   const model = timetable(day, schedule);
   if (state.date !== day.date || (state.id !== null && !teachers.has(state.id))) {
     state.id =
@@ -361,8 +363,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       'small',
       teachers.size +
         (teachers.size === 1 ? ' entry · ' : ' entries · ') +
-        rows.filter(unfilled).length +
-        ' unfilled',
+        counts.open + ' unfilled ' + (counts.open===1 ? 'duty' : 'duties'),
     ),
   );
   const jump = pick(
@@ -386,8 +387,8 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
   area.append(bank, workspace);
   const buttons = new Map();
   for (const [id, teacher] of teachers) {
-    const total = teacher.rows.length;
-    const covered = total - teacher.rows.filter(unfilled).length;
+    const {required:total,open}=counts.tally(teacher.rows);
+    const covered=total-open;
     const status = !total
       ? 'complete no-relief'
       : covered === total
@@ -398,13 +399,13 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
     const card = el('article', null, 'ops-absence-card ' + status);
     const b = button('', () => select(id));
     b.dataset.selectAbsence = id;
-    const fraction = el('span', covered + '/' + total, 'ops-absence-fraction');
-    fraction.setAttribute('aria-label', covered + ' of ' + total + ' periods resolved');
+    const fraction = el('span', String(open), 'ops-absence-fraction');
+    fraction.setAttribute('aria-label', open + ' of ' + total + ' required periods unfilled');
     b.append(
       fraction,
       el('strong', teacher.name),
       el('small', periodRange(teacher.periods)),
-      el('span', total ? 'Relief Required' : 'No Relief', 'ops-absence-state'),
+      el('span', open ? (open===1 ? 'Period unfilled' : 'Periods unfilled') : total ? 'Covered' : 'No Relief', 'ops-absence-state'),
     );
     card.append(b);
     cards.append(card);
@@ -429,8 +430,8 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       return;
     }
     const anchor = el('div', null, 'ops-relief-anchor');
-    const tally =
-      teacher.rows.filter((r) => !unfilled(r)).length + ' of ' + teacher.rows.length + ' resolved';
+    const {open,required}=counts.tally(teacher.rows);
+    const tally=open+' of '+required+' required periods unfilled';
     const reset = button('All periods', () => choose(null));
     anchor.append(
       el('h3', teacher.name),
@@ -457,7 +458,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       const topic = model.byId.get(state.id)?.lessons.get(p);
       lessonText(lesson, row || topic);
       const status = row
-        ? row.cover || (row.origin === 'No relief' ? row.origin : 'Unassigned')
+        ? row.cover || (['No relief','Manual blank'].includes(row.origin) ? row.origin : 'Unassigned')
         : topic?.suspended
           ? 'Suspended'
           : affected

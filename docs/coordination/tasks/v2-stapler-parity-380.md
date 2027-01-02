@@ -247,3 +247,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · School relief window
 
 [Separate the school relief window from actual timetable periods](v2-relief-window-499.md)
+
+### 2 January 2027 · Manual allocation audit
+
+[Persist one manual relief decision per session with exact receipts and held blanks](v2-allocation-commit-500.md)

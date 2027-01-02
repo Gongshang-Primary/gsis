@@ -703,6 +703,8 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     guardRecessDecisions(day, prior[date]);
     requireThat(same(day.peerReservations, prior[date]?.peerReservations),
       'Peer requests changed. Reload the roster.');
+    requireThat(same(day.manualBlank ?? [],prior[date]?.manualBlank ?? []),
+      'Change manual holds in Assign Relief.');
     const reasons = day.noCoverReasons ?? {};
     const skipped = day.manualNoCover ?? [];
     requireThat(Array.isArray(skipped) && Object.keys(reasons).length === skipped.length &&
@@ -717,6 +719,9 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
         );
         requireThat(a.protected === undefined || prior[date]?.assignments.some(prev=>same(prev,a) || (prev.protected && a.origin !== 'automatic' && a.demandId === prev.demandId)),
           'Cannot change protected status directly.');
+        if (a.manualReceiptId!==undefined)
+          requireThat(a.origin==='smc' && prior[date]?.assignments.some(prev=>same(prev,a)),
+            'Only a completed duty edit can issue a manual receipt.');
         if (a.origin === 'peer') requireThat(prior[date]?.assignments.some(prev=>same(prev,a)),
           'Accept a peer request first.');
         if (a.origin === 'automatic') {
@@ -765,7 +770,7 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
       const assignment = day.assignments.find(a => a.demandId === d.id);
       requireThat(assignment
         ? was?.assignments.some(a => same(a,assignment))
-        : was?.manualNoCover?.includes(d.id),
+        : was?.manualNoCover?.includes(d.id) || was?.manualBlank?.includes(d.id),
       'No matching timetable teacher for this date. Release any old cover first.');
     }
   }

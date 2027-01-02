@@ -78,6 +78,7 @@ export function staplerSnapshot(day, ctx = {}) {
       ...(fixed ? { protected: true } : {}),
       ...(charge === 0 ? { charge: 0, overrideReason: 'Combined' } : {}),
     })),
+    ...(day.manualBlank?.length ? {manualBlank:day.manualBlank.map(demandKey)} : {}),
     ...(day.manualNoCover?.length ? { manualNoCover: day.manualNoCover.map(demandKey) } : {}),
     ...(day.peerReservations?.length ? { peerReservations: day.peerReservations.map(r => ({
       staffId: ids.get(r.staffId), periods: r.periods, status: 'pending',

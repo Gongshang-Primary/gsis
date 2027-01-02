@@ -61,7 +61,7 @@ export function groupReview(tools,day,rows,demands) {
           const who=by==='absent' ? row.cover : row.absent;
           const status=row.charge===0?'Combined · 0 R':row.origin;
           line.append(el('strong',title),el('span',[who,status].filter(Boolean).join(' · '),
-            row.origin==='Unfilled'?'ops-warning-text':''));
+            ['Unfilled','Manual blank'].includes(row.origin)?'ops-warning-text':''));
           block.append(line);
         }
         host.append(block);

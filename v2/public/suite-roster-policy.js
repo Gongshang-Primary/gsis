@@ -240,7 +240,9 @@ export function snapshot(day, runId = 'preview') {
   }
   const manualNoCover = day.manualNoCover ?? [];
   requireThat(Array.isArray(manualNoCover) && manualNoCover.length <= 2000, 'Check periods marked No relief.');
-  const decisions = new Set([...day.assignments.map((a) => a.demandId), ...manualNoCover]);
+  const manualBlank=day.manualBlank ?? [];
+  requireThat(Array.isArray(manualBlank),'Check manually held periods.');
+  const decisions = new Set([...day.assignments.map((a) => a.demandId), ...manualNoCover,...manualBlank]);
   const demands = deriveDemands(timetable, unavail, policy, decisions).filter(matchTeachers);
   const missing = new Set(decisions);
   for (const d of demands) missing.delete(d.id);
@@ -305,6 +307,9 @@ export function snapshot(day, runId = 'preview') {
   const demandIds = new Set(required.map((d) => d.id));
   requireThat(new Set(manualNoCover).size === manualNoCover.length &&
     manualNoCover.every((id) => demandIds.has(id)), 'Check the periods marked No relief.');
+  requireThat(new Set(manualBlank).size===manualBlank.length &&
+    manualBlank.every(id=>demandIds.has(id) && !manualNoCover.includes(id)),
+    'Check manually held periods.');
   const peerReservations = day.peerReservations ?? [];
   requireThat(Array.isArray(peerReservations) && peerReservations.length <= 2000 &&
     peerReservations.every((r) => staffIds.has(r.staffId) && r.status === 'pending' &&
@@ -319,6 +324,7 @@ export function snapshot(day, runId = 'preview') {
     inputDigest: runId,
     staff: people,
     manualNoCover,
+    ...(manualBlank.length && {manualBlank}),
     peerReservations,
     absences: unavail,
     demands: required.sort((a, b) => a.period - b.period),
@@ -343,7 +349,7 @@ export function schedule(day, runId) {
   const persons = new Map(s.staff.map((p) => [p.staffId, p]));
   const regular = new Set(day.staff.filter(regularStaff).map(p=>p.id));
   const original = new Map(day.staff.map(p=>[p.id,p]));
-  const skipped = new Set(s.manualNoCover);
+  const skipped = new Set([...s.manualNoCover,...(s.manualBlank || [])]);
   const used = new Set();
   const booked = new Set();
   for (const a of day.assignments) {
@@ -438,7 +444,7 @@ export function display(day, s = schedule(day)) {
       absent: d.absentStaffIds.map(name).join(', '),
       cover: name(a?.staffId),
       coverStaffId: a?.staffId || null,
-      origin: a?.origin || (skipped.has(d.id) ? 'No relief' : 'Unfilled'),
+      origin: a?.origin || (skipped.has(d.id) ? 'No relief' : s.manualBlank?.includes(d.id) ? 'Manual blank' : 'Unfilled'),
       ...(a?.charge === 0 ? { charge: 0 } : {}),
     };
   });
@@ -611,7 +617,7 @@ export function run(day, id, mode, at, countsForDate) {
           day.staff.find((p) => p.id === staffId).name,
           p.employment,
           n,
-          p.dailyAdhoc ? 'ad hoc' : p.weekly ? Math.max(0, p.weekly.remaining - charges) : 'unknown',
+          p.dailyAdhoc ? 'ad hoc' : p.weekly ? p.weekly.remaining - charges : 'unknown',
           annual,
         ].join(' | '),
       );

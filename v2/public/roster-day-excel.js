@@ -132,7 +132,7 @@ export function reliefSheets({date,rows}) {
     const p=row.period;
     if (!Number.isInteger(p) || p<0 || p>39) throw Error('Check the relief periods.');
     last=Math.max(last,p);
-    const flag=row.cover ? row.charge===0 ? 'Combined' : row.origin : row.origin==='No relief' ? 'No relief':'Unfilled';
+    const flag=row.cover ? row.charge===0 ? 'Combined' : row.origin : ['Manual blank','No relief'].includes(row.origin) ? row.origin:'Unfilled';
     const count=row.cover && row.charge!==0 ? 1:0;
     list.push([date,p,displayLabel(row),row.subject,row.venue||'',row.absent||'',row.cover||'',flag,count]);
     const cover=words(row.cover,flag);
@@ -223,7 +223,7 @@ export function buildWorkbook(ExcelJS,kind,date,sheets,state) {
         height=Math.max(height,appendix?span+4:span);
         const planCell=kind==='STAPLER' && name!=='Plan' && i>2 ||
           kind==='STAPLER week' && values[2]==='Plan' && i>4;
-        const warning=['Unfilled','Suspended'].includes(c.value) ||
+        const warning=['Unfilled','Manual blank','Suspended'].includes(c.value) ||
           (planCell && lines.some(s=>s==='Suspended' || s.startsWith('Suspended · ')));
         const change=planCell && lines.some(s=>/^(?:Edited|Transferred|Relief) · /.test(s));
         const tint=warning ? 'FFFFE4BC' : change ? 'FFDBF3EA' : planCell && c.value==='Moved or removed' ?

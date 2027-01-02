@@ -11,6 +11,7 @@ const sources = [
   ['roster_personal_links', 'personal', 'detail'],
   ['roster_logs', 'logs', 'detail'],
   ['roster_edits', 'edits', 'detail'],
+  ['roster_manual_receipts', 'manual', 'receipt'],
   ['roster_arrangement_links', 'arrangements', 'detail'],
   ['roster_opening_history', 'opening', 'detail'],
   ['roster_daily_originals', 'daily', 'content'],

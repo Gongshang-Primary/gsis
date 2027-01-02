@@ -85,6 +85,8 @@ test('Assign Relief groups staff, filters periods and counts shared cover once',
   assert.equal(await assign.count(), 2);
   assert.equal((await body.innerText()).includes('private'), false);
   assert.match(await page.locator('.ops-absence-bank h3').innerText(), /3 unfilled/);
+  assert.equal(await page.locator('[data-select-absence=Alpha] .ops-absence-fraction').textContent(),'1');
+  assert.equal(await page.locator('[data-select-absence=Beta] .ops-absence-fraction').textContent(),'2');
   const jump = page.getByLabel('Find absent teacher');
   await jump.click();
   await page.getByRole('combobox', { name: 'Search staff' }).fill('et');

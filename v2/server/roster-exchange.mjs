@@ -83,7 +83,7 @@ function open(data, date, block, now) {
   return block.rows.every(
     (d) =>
       !block.state.startedPeriods.includes(d.period) &&
-      !block.state.manualNoCover.includes(d.id) &&
+      !block.state.manualNoCover.includes(d.id) && !block.state.manualBlank?.includes(d.id) &&
       !block.state.assignments.some((a) => a.demandId === d.id && (a.origin !== 'automatic' || a.protected)),
   );
 }
@@ -212,7 +212,7 @@ function status(data, r, now, starts, available, project, people, view) {
 
 // A dated request reserves the recipient's time while a response is possible.
 // Rebuild from live rows and the server clock. Never trust a prior projection.
-export function withPeerReservations(data, starts, now = Date.now(), project = unchanged) {
+export function withPeerReservations(data, starts, now = Date.now(), project = unchanged, pendingDemands) {
   const days = { ...data.days };
   let changed = false, people;
   for (const [date, day] of Object.entries(days)) {
@@ -234,7 +234,10 @@ export function withPeerReservations(data, starts, now = Date.now(), project = u
     if (status(data, r, now, starts, available, project, people) !== 'pending') continue;
     const block = available.find((b) => b.id === r.block);
     if (!entry.claims.has(r.to)) entry.claims.set(r.to, new Set());
-    for (const row of block.rows) entry.claims.get(r.to).add(row.period);
+    for (const row of block.rows) {
+      pendingDemands?.add(row.id);
+      entry.claims.get(r.to).add(row.period);
+    }
   }
   for (const [date, { claims }] of cache) {
     if (!claims.size) continue;
@@ -297,6 +300,7 @@ function proposalState(data, proposal, block, people, now, starts, project) {
   }
   if (!reviewedAccounts(proposal,people))
     return result('unlinked','The teacher or colleague account changed. Review the arrangement again.');
+  if (block.state.manualBlank?.includes(demand.id)) return result('closed','Held for manual allocation.');
   if (block.state.manualNoCover.includes(demand.id)) return result('closed','Marked no relief.');
   const assigned = block.state.assignments.find(a=>a.demandId===demand.id);
   if (assigned) {

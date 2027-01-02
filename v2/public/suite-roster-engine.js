@@ -379,6 +379,30 @@ function stateFor(p, assignments, policy) {
   );
   return { rel, occupied, breaks };
 }
+// Manual decisions use the same occupied periods and break subjects as Auto.
+// Keep negative balances visible. Never turn an unverified opening into zero.
+export function manualLoad(p, assignments, policy) {
+  const {rel,occupied,breaks}=stateFor(p,assignments,policy);
+  const id=resolveLayer(p,policy);
+  const layer=policy.layers.find(l=>l.id===id);
+  const charged=rel.reduce((n,a)=>n+(a.charge ?? 1),0);
+  const remaining=p.dailyAdhoc ? null : Number.isFinite(p.weekly?.remaining)
+    ? p.weekly.remaining-charged : null;
+  const total=occupied.size, relief=rel.length, streak=consecutive(occupied,breaks);
+  const warnings=[];
+  if (!p.dailyAdhoc && remaining===null) warnings.push('quota-unverified');
+  if (remaining<0) warnings.push('quota-exhausted');
+  if (!layer) warnings.push('layer-unverified');
+  if (layer?.maxTotal!=null && total>layer.maxTotal) warnings.push('daily-total');
+  if (layer?.maxRelief!=null && relief>layer.maxRelief) warnings.push('daily-relief');
+  if (layer?.maxConsecutive!=null && streak>layer.maxConsecutive) warnings.push('consecutive');
+  const weekly=Number.isFinite(p.actualWeeklyOccupied) ? p.actualWeeklyOccupied+charged : null;
+  if (p.employmentCapRequired && (weekly==null || p.actualWeeklyCap==null)) warnings.push('employment-cap-unverified');
+  if (p.actualWeeklyCap!=null && weekly>p.actualWeeklyCap) warnings.push('employment-cap');
+  return {remaining,total,relief,charged,consecutive:streak,weekly,warnings,
+    limits:{total:layer?.maxTotal ?? null,relief:layer?.maxRelief ?? null,
+      consecutive:layer?.maxConsecutive ?? null,weekly:p.actualWeeklyCap ?? null}};
+}
 function quotaRemaining(p, state) {
   return p.dailyAdhoc === true && p.hasBaseline === false
     ? 40
@@ -639,9 +663,12 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   const excludedDemands = s.demands.filter(
     (d) => matches(d.subject, policy.noReliefSubjects) || s.manualNoCover?.includes(d.id),
   );
+  // A manual blank still needs cover. Show it in unresolved counts and
+  // exclude it from every search, including continuity and backfill.
+  const held=new Set(s.manualBlank);
   const remaining = new Map(
     s.demands
-      .filter((d) => !retainedIds.has(d.id) && !excludedDemands.some((x) => x.id === d.id))
+      .filter((d) => !retainedIds.has(d.id) && !held.has(d.id) && !excludedDemands.some((x) => x.id === d.id))
       .sort(demandOrder)
       .map((d) => [d.id, d]),
   );
@@ -931,7 +958,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   if (!exhausted && remaining.size && options.backfill !== false) {
     const demands = new Map(s.demands.map(d=>[d.id,d]));
     const layers = new Map(policy.layers.map((layer,i)=>[layer.id,i]));
-    const excludedIds=new Set(excludedDemands.map(d=>d.id));
+    const excludedIds=new Set([...held,...excludedDemands.map(d=>d.id)]);
     // A displaced singleton can become part of an earlier anchored
     // teaching block in its new layer. Check the whole proposed exchange
     // before changing the draft, just as we check the final adapter result.
@@ -1042,7 +1069,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     unresolved: [...remaining.values()].map((d) => ({
       demandId: d.id,
       reason: exhausted ? 'search-budget' : 'no-valid-assignment-found',
-    })),
+    })).concat([...held].map(demandId=>({demandId,reason:'manual-blank'}))),
     noRelief: excludedDemands.map((d) => d.id),
     layers: layerRows,
     comparisons: audit,
@@ -1092,7 +1119,7 @@ export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
       !person ||
       !layer ||
       used.has(d.id) ||
-      excluded.has(d.id) ||
+      excluded.has(d.id) || s.manualBlank?.includes(d.id) ||
       a.subject !== d.subject ||
       a.lessonId !== d.lessonId ||
       a.period !== d.period ||
@@ -1114,7 +1141,7 @@ export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
     used.add(d.id);
     list.push(a);
   }
-  if (!keepsContinuity(s,p,expected,excluded,proposal.assignments))
+  if (!keepsContinuity(s,p,expected,new Set([...excluded,...(s.manualBlank || [])]),proposal.assignments))
     fail('Engine response split a continuous block.');
   const missing = s.demands
     .filter((d) => !used.has(d.id) && !excluded.has(d.id))
