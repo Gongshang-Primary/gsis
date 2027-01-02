@@ -217,6 +217,26 @@ for (const change of ['unchanged','edited','withdrawn','reassigned','retimed','s
   });
 }
 
+for (const legacy of [false,true]) test('A peer offer ends at the earlier saved or current cutoff · older record '+legacy,t=>{
+  const start=Date.parse(date+'T08:00:00+08:00');
+  t.mock.timers.enable({apis:['Date'],now:start-3600000});
+  const {sql,state,act}=setup(t);
+  const [offer]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  const data=readRoster(sql);
+  if(legacy) delete data.exchange.requests[0].expiresAt;
+  else data.exchange.requests[0].expiresAt=start-60000;
+  writeRoster(sql,data);
+  const cutoff=legacy ? start : start-60000;
+  const current=()=>state('b').exchange[date].requests[0];
+  assert.equal(current().expiresAt,cutoff);
+  t.mock.timers.setTime(cutoff-1);
+  assert.equal(current().status,'pending');
+  t.mock.timers.tick(1);
+  assert.equal(current().status,'expired');
+  assert.throws(()=>act('b','accept',{id:offer.id}),/expired/);
+  assert.deepEqual(readRoster(sql).days[date].assignments,[]);
+});
+
 test('Both participants review the exact room and hours, even when a new draft reuses the lesson ID', t=>{
   const {sql,state,act,block}=setup(t);
   assert.equal(block.venue,'');
@@ -235,6 +255,8 @@ test('Both participants review the exact room and hours, even when a new draft r
   const [received]=current();
   for (const request of [sent,received]) {
     assert.equal(request.label,'P2 to P3 · 1T · EL');
+    assert.equal(request.expiresAt,Date.parse(date+'T08:05:00+08:00'));
+    assert.equal(request.reliefCharge,2);
     assert.equal(request.venue,'Hall');
     assert.equal(request.time,hall.time);
     assert.doesNotMatch(JSON.stringify(request),/@|Private reason|first_2/);
@@ -244,6 +266,8 @@ test('Both participants review the exact room and hours, even when a new draft r
   assert.equal(lab.venue,'Lab');
   assert.equal(current()[0].venue,'Hall');
   assert.equal(current()[0].status,'expired');
+  assert.equal(current()[0].reliefCharge,undefined);
+  assert.equal(current()[0].expiresAt,undefined);
   assert.throws(()=>act('b','accept',{id:sent.id}));
   act('a','ask',{id:lab.id,recipientId:'b'});
   const second=current()[1];

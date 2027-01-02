@@ -123,44 +123,100 @@ export function proposalPanel(host, ctx, date, { schedule, state, render } = {})
   host.append(section);
 }
 
-function responseControls(row, date, save) {
-  if (row.status !== 'pending') return '';
-  const summary = ['Relief cover', date, coverLabel(row), row.incoming ? row.from : row.to].join(' · ');
-  if (!row.incoming)
-    return row.mine ? button('Withdraw', () => confirmAction('Withdraw request?', summary, 'Withdraw',
-      () => save('withdraw', row.id, {}, 'Request withdrawn.'))) : '';
-  const accept = button('Accept', () => confirmAction('Accept request?',
-    summary + '. Duty officers can change cover before publication.', 'Accept',
-    () => save('accept', row.id, {}, 'Request accepted. Check My Relief Duties after publication.')), 'primary');
-  const decline = button('Decline', () => {
-    const dialog = modal('Decline request?');
-    const field = el('label', 'Reason for declining');
-    const input = el('textarea');
-    input.required = true;
-    input.maxLength = 2000;
-    input.rows = 3;
-    field.append(input);
-    dialog.add(el('strong', summary), field, el('p', row.unverifiedRequester
-      ? 'This older request has no verified sender account. Only you can see the reason.'
-      : 'Only you and the requesting teacher can see the reason.'));
-    dialog.submit('Decline', () => {
-      const reason = input.value.trim();
-      if (!reason) throw Error('Enter a reason for declining.');
-      return save('decline', row.id, { reason }, 'Request declined.');
-    });
-    dialog.show();
+const deadline = new Intl.DateTimeFormat('en-GB', {
+  timeZone:'Asia/Singapore', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
+});
+const expired = row => Number.isFinite(row.expiresAt) && Date.now() >= row.expiresAt;
+const cutoff = row => Number.isFinite(row.expiresAt)
+  ? (row.incoming ? 'Reply before ' : 'Replies close at ') + deadline.format(row.expiresAt) + ' SGT' : '';
+const expiredMessage = 'This request has expired. Close this window to review your duties.';
+
+// These rows belong to this view only. Leave the server snapshot and any
+// open draft alone when a bell or a return from a sleeping tab ends an offer.
+function requestView(row) {
+  return {...row, status:row.status==='pending' && expired(row) ? 'expired' : row.status};
+}
+
+function watchCutoffs(rows, watch, changed) {
+  const pending=rows.filter(row=>row.status==='pending' && Number.isFinite(row.expiresAt));
+  if (!pending.length) return;
+  watch?.(()=>{
+    let next=Infinity, retired=false;
+    for (const row of pending) {
+      if (row.status!=='pending') continue;
+      if (!expired(row)) {
+        next=Math.min(next,row.expiresAt);
+        continue;
+      }
+      row.status='expired';
+      if (row.statusNode) row.statusNode.textContent='expired';
+      row.controls?.remove();
+      if (row.dialog?.actions.isConnected) {
+        row.dialog.error.textContent=expiredMessage;
+        row.dialog.actions.lastElementChild.disabled=true;
+      }
+      retired=true;
+    }
+    if (retired) changed();
+    return next;
   });
-  return actions(accept, decline);
+}
+
+function responseControls(row, date, save) {
+  if (row.status !== 'pending' || !(row.incoming || row.mine)) return '';
+  const summary = ['Relief cover', date, coverLabel(row), row.incoming ? row.from : row.to].join(' · ');
+  function choice(label,message) {
+    return button(label,()=>{
+      const dialog = modal(label+' request?');
+      row.dialog=dialog;
+      dialog.add(el('strong',summary));
+      if (cutoff(row)) dialog.add(el('p',cutoff(row)));
+      if (label==='Accept') {
+        const cost = Number.isInteger(row.reliefCharge)
+          ? 'This cover uses '+row.reliefCharge+' R from your weekly balance.'
+          : 'This cover counts towards your weekly R balance.';
+        dialog.add(el('p',cost+' Duty officers can change cover before publication.'));
+      }
+      let input;
+      if (label==='Decline') {
+        const field = el('label', 'Reason for declining');
+        input = el('textarea');
+        input.required = true;
+        input.maxLength = 2000;
+        input.rows = 3;
+        field.append(input);
+        dialog.add(field, el('p', row.unverifiedRequester
+          ? 'This older request has no verified sender account. Only you can see the reason.'
+          : 'Only you and the requesting teacher can see the reason.'));
+      }
+      dialog.submit(label,()=>{
+        if (expired(row) || row.status!=='pending') throw Error(expiredMessage);
+        const reason=input?.value.trim();
+        if (input && !reason) throw Error('Enter a reason for declining.');
+        return save(label.toLowerCase(), row.id, reason ? {reason} : {}, message);
+      });
+      dialog.show();
+    },label==='Accept' ? 'primary' : '');
+  }
+  row.controls = row.incoming ? actions(
+    choice('Accept','Request accepted. Check My Relief Duties after publication.'),
+    choice('Decline','Request declined.')) : choice('Withdraw','Request withdrawn.');
+  return row.controls;
 }
 
 function requestStatus(row) {
   const status = el('div', row.status);
+  if (row.status==='pending' && cutoff(row)) {
+    row.statusNode=status;
+    status.append(el('br'),el('small',cutoff(row)));
+  }
   if (row.reason) status.append(instructionNote({ instruction: row.reason }));
   return status;
 }
 
-export function lessonCover({ ui, ctx, date, state, render }) {
-  const { blocks = [], requests = [] } = ctx.exchange[date] || {};
+export function lessonCover({ ui, ctx, date, state, render, watchRequests }) {
+  const { blocks = [], requests:source = [] } = ctx.exchange[date] || {};
+  const requests=source.map(requestView);
   if (state.unavailableRequest || (state.focusRequestId && !requests.some(r =>
       r.incoming && r.id === state.focusRequestId && r.status === 'pending'))) {
     ui.tools.append(el('p','This request is unavailable. Review your current cover requests.'));
@@ -197,10 +253,13 @@ export function lessonCover({ ui, ctx, date, state, render }) {
     ),
   );
   proposalPanel(ui.tools, ctx, date, { render });
-  const status = waiting
-    ? waiting + (waiting === 1 ? ' request needs' : ' requests need') + ' your reply'
-    : date;
-  ctx.status(status);
+  const showCount = n => ctx.status(n ? n + (n === 1 ? ' request needs' : ' requests need') + ' your reply' : date);
+  showCount(waiting);
+  let table;
+  watchCutoffs(requests,watchRequests,()=>{
+    showCount(requests.filter(r=>r.incoming && r.status==='pending').length);
+    table?.refresh();
+  });
   async function save(action, id, values, message) {
     if (!ui.tools.isConnected) throw Error('Open the lesson again.');
     const saved=await ctx.save({ lessonAction: { date, action, id, ...values } });
@@ -252,7 +311,7 @@ export function lessonCover({ ui, ctx, date, state, render }) {
   }
   if (state.requests) {
     if (!requests.length) ui.tools.append(el('p', 'No cover requests for this date.'));
-    const table = ui.render('Cover requests', requests, [
+    table = ui.render('Cover requests', requests, [
       ['label', 'Lesson', undefined, coverLabel],
       ['from', 'From'],
       ['to', 'To'],
@@ -280,7 +339,7 @@ export function lessonCover({ ui, ctx, date, state, render }) {
 
 // Only the current visible publication for each date is eligible. No drafts,
 // superseded publications or other teachers' requests belong here.
-export function myReliefDuties({ ui, ctx, date, today, render, request, personalDuties, noticePublication, unavailableRequest }) {
+export function myReliefDuties({ ui, ctx, date, today, render, request, personalDuties, noticePublication, unavailableRequest, watchRequests }) {
   const selected = noticePublication ? date : undefined;
   const cancellation = currentCancellations(ctx,date);
   const current = ctx.waDuties?.[date]?.publication || cancellation?.publication;
@@ -387,7 +446,7 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   }
   renderDates();
   const records = Object.entries(ctx.exchange || {}).flatMap(([day, entry]) =>
-    (entry.requests || []).filter(r => r.incoming || r.mine).map(r => ({...r, date:day})));
+    (entry.requests || []).filter(r => r.incoming || r.mine).map(r => requestView({...r, date:day})));
   records.sort((a,b) => Number(b.status === 'pending') - Number(a.status === 'pending') ||
     (a.status === 'pending' ? a.date.localeCompare(b.date) : b.date.localeCompare(a.date)));
   function requests(title, empty, rows) {
@@ -415,8 +474,10 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     else personalTimetable(timetable,ctx,today);
   }
   compareDay();
-  ctx.status(dates.length + ' dates with published duties · ' +
+  const showCount=()=>ctx.status(dates.length + ' dates with published duties · ' +
     records.filter(r => r.incoming && r.status === 'pending').length + ' awaiting your reply');
+  showCount();
+  watchCutoffs(records,watchRequests,showCount);
   // Reclassify dated sections without closing a request, changing the
   // working date, or navigating away from an explicitly selected notice.
   return now=>{

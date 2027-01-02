@@ -755,7 +755,11 @@ export function mount(root, ctx) {
   const dayNotice = el('p', null, 'ops-warning roster-date-notice');
   dayNotice.setAttribute('role', 'status');
   dayNotice.hidden = true;
-  let midnight,updateDutyDay;
+  let midnight,updateDutyDay,updateRequests;
+  function watchRequests(update) {
+    updateRequests=update;
+    checkDay();
+  }
   function checkDay() {
     clearTimeout(midnight);
     if (destroyed || document.hidden) return;
@@ -768,7 +772,7 @@ export function mount(root, ctx) {
     const when = root.querySelector('.roster-duty-date');
     const label = date === now ? 'today' : 'on this date';
     if (when && when.textContent !== label) when.textContent = label;
-    const next = Date.parse(now + 'T00:00:00+08:00') + 86400000;
+    const next = Math.min(Date.parse(now + 'T00:00:00+08:00') + 86400000, updateRequests?.() ?? Infinity);
     midnight = setTimeout(checkDay, Math.max(1, next - Date.now()));
     updateDutyDay?.(now);
   }
@@ -1291,6 +1295,7 @@ export function mount(root, ctx) {
     stopPlanning?.();
     stopPlanning = null;
     updateDutyDay = undefined;
+    updateRequests = undefined;
     ctx.checkRoster?.();
     const viewer = !canPublish();
     const day = dayAt();
@@ -1369,7 +1374,7 @@ export function mount(root, ctx) {
     if (!offline && tab === 'Timetable') return timetable({ ui, day, ctx, go });
     if (tab === 'Lessons') return editRows('lessons');
     if (!offline && tab === 'Lesson cover')
-      return lessonCover({ ui, ctx, date, state: coverState, render });
+      return lessonCover({ ui, ctx, date, state: coverState, render, watchRequests });
     if (tab.startsWith('WhatsApp ')) {
       ui.tools.replaceChildren();
       return whatsappView({ ctx, ui, tab, render, date, go });
@@ -1567,7 +1572,7 @@ export function mount(root, ctx) {
       );
     }
     if (tab === 'Duties') {
-      updateDutyDay=myReliefDuties({ui,ctx,date,today:today(),render,request,personalDuties,
+      updateDutyDay=myReliefDuties({ui,ctx,date,today:today(),render,request,personalDuties,watchRequests,
         noticePublication:noticeFor(date),
         unavailableRequest:coverState.unavailableRequest});
       return;

@@ -173,7 +173,7 @@ function pendingFor(data,date,block,now,starts,project,people) {
     status(data,r,now,starts,null,project,people)==='pending');
 }
 
-function status(data, r, now, starts, available, project, people) {
+function status(data, r, now, starts, available, project, people, view) {
   const day = data.days?.[r.date];
   if (r.status === 'accepted') {
     if (people && !agreementAccounts(r,r.proposalId && data.exchange?.proposals?.find(p=>p.id===r.proposalId),people))
@@ -201,7 +201,13 @@ function status(data, r, now, starts, available, project, people) {
   if (r.expiresAt != null && (!Number.isFinite(r.expiresAt) || now >= r.expiresAt)) return 'expired';
   const b = (available || blocks(day, r.from, starts, null, project)).find((x) => sameBlock(r,x));
   if (r.time !== undefined && r.time !== b?.time) return 'expired';
-  return open(data, r.date, b, now) && eligible(b, r.to) ? 'pending' : 'expired';
+  if (!open(data, r.date, b, now) || !eligible(b, r.to)) return 'expired';
+  if (view) {
+    // Older requests can lack a saved cutoff. The first live bell still applies.
+    view.expiresAt = Math.min(r.expiresAt ?? b.at, b.at);
+    view.reliefCharge = b.rows.length;
+  }
+  return 'pending';
 }
 
 // A dated request reserves the recipient's time while a response is possible.
@@ -356,9 +362,9 @@ function requestViews(data, user, me, people, starts, now, project, sql, onlyDat
     const row = {
       id:r.id, label:r.label, from:r.fromName, to:r.toName, mine, incoming,
       venue:requestedVenue(r), time:r.time || '',
-      status:past ? (r.status === 'pending' ? 'expired' : r.status)
-        : status(data, r, now, starts, null, project, people),
     };
+    row.status = past ? (r.status === 'pending' ? 'expired' : r.status)
+      : status(data, r, now, starts, null, project, people, row);
     if (row.status === 'declined' &&
         ((mine && fromEmail === user.email) || (incoming && toEmail === user.email)))
       entitled.set(r.id, row);
