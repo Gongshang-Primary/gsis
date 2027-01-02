@@ -221,7 +221,8 @@ function responseControls(row, date, save) {
 }
 
 function requestStatus(row) {
-  const status = el('div', row.status);
+  const status = el('div', row.retainedPeriods?.length ?
+    'Partly replaced · Cover remains for '+row.retainedPeriods.map(p=>'P'+p).join(', ') : row.status);
   if (row.status==='pending' && cutoff(row)) {
     row.statusNode=status;
     status.append(el('br'),el('small',cutoff(row)));

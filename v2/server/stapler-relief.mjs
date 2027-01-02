@@ -1,3 +1,4 @@
+import { planExchange,verifiedPeerRows } from './roster-exchange.mjs';
 import { Problem } from './classes.mjs';
 import { providerAvailability } from './roster-availability.mjs';
 import { dutyIdentities } from './roster-duty-identity.mjs';
@@ -12,10 +13,11 @@ function sameBase(before,after,id,period) {
     a.className===b.className && !!a.groupOnly===!!b.groupOnly;
 }
 
-export function reconcileRelief(sql,before,proposed,members) {
+export function reconcileRelief(sql,before,proposed,members,data={},starts,now) {
   // A new plan can repair an invalid recess on an unallocated day.
   // Do not require a valid old schedule when it has no decisions to match.
-  if (!before.assignments.length && !before.manualBlank?.length && !before.manualNoCover?.length) {
+  const related=['requests','proposals','notes'].some(k=>data.exchange?.[k]?.some(r=>r.date===before.date));
+  if (!related && !before.assignments.length && !before.manualBlank?.length && !before.manualNoCover?.length) {
     const {demands}=schedule(proposed);
     return {day:proposed,impact:{kept:0,reopened:0,ended:0,removedHolds:0,unfilled:demands.length}};
   }
@@ -26,7 +28,9 @@ export function reconcileRelief(sql,before,proposed,members) {
   // grouping. Validate actual assignments and holds only after matching.
   const hints=[...before.assignments,...(before.manualNoCover || []).map(demandId=>({demandId})),
     ...(before.manualBlank || []).map(demandId=>({demandId}))];
-  const view=before.assignments.length ? providerAvailability(sql,undefined,undefined,{date:before.date,members})(proposed) : proposed;
+  const project=providerAvailability(sql,undefined,undefined,{date:before.date,members});
+  const verified=verifiedPeerRows(data,before,project);
+  const view=before.assignments.length ? project(proposed) : proposed;
   const candidate=snapshot({...view,assignments:hints,manualBlank:[],manualNoCover:[]});
   const next=dutyIdentities(proposed,candidate);
   const matches=id=>next.has(id) && old.get(id)?.work===next.get(id).work;
@@ -34,6 +38,7 @@ export function reconcileRelief(sql,before,proposed,members) {
   const demands=new Map(candidate.demands.map(d=>[d.id,d]));
   const assignments=before.assignments.filter(a=>{
     const id=a.staffId, person=people.get(id), duty=demands.get(a.demandId), period=duty?.period;
+    if (a.origin==='peer' && !verified.has(a.demandId)) return false;
     if (!matches(a.demandId) || !person?.active || person.employment==='Excluded' ||
         reportedConflict(view,id,period) ||
         candidate.absences.some(r=>r.staffId===id && r.periods.includes(period))) return false;
@@ -55,11 +60,13 @@ export function reconcileRelief(sql,before,proposed,members) {
     (day.manualBlank?.length || 0)-(day.manualNoCover?.length || 0);
   const impact={kept:assignments.length,reopened:before.assignments.length-assignments.length-ended,
     ended,removedHolds,unfilled:remaining.size-assignments.length-(day.manualNoCover?.length || 0)};
-  return {day,impact};
+  const exchange=related && planExchange(data,before,day,{project,starts,now,old,
+    originalProject:providerAvailability(sql),current:dutyIdentities(day,state)});
+  return {day,impact,...(exchange && {exchange})};
 }
 
-export function reliefReview(sql,before,proposed,members) {
-  try { return reconcileRelief(sql,before,proposed,members); }
+export function reliefReview(sql,before,proposed,members,data,starts,now) {
+  try { return reconcileRelief(sql,before,proposed,members,data,starts,now); }
   catch (error) {
     throw new Problem('Check existing relief before applying this timetable. '+error.message,409);
   }

@@ -291,10 +291,12 @@ function blocked(sql,data,date,now,applying=false) {
   if (day.verified===false) return 'Verify the school calendar and dated timetable before applying this plan.';
   if (Object.hasOwn(data.published || {},date) || data.archive?.some(r=>r.date===date))
     return 'This date already has a publication.';
-  if ((!applying && (day.assignments.length || day.manualNoCover?.length || day.manualBlank?.length)) ||
-      day.assignments.some(a=>a.origin==='peer') || day.peerReservations?.length ||
-      data.exchange?.requests?.some(r=>r.date===date && ['pending','accepted'].includes(r.status)) ||
-      data.exchange?.notes?.some(r=>r.date===date))
+  const open=data.exchange?.requests?.filter(r=>r.date===date && ['pending','accepted'].includes(r.status)) || [];
+  const notes=data.exchange?.notes?.filter(r=>r.date===date) || [];
+  if ((!applying && (day.assignments.length || day.manualNoCover?.length || day.manualBlank?.length ||
+      day.peerReservations?.length || open.length || notes.length)) ||
+      [...open,...notes].some(r=>!Array.isArray(r.rows) || !r.rows.length || !r.from || !r.block) ||
+      (day.peerReservations?.length && !open.some(r=>r.status==='pending')))
     return 'Resolve existing cover, peer requests or instructions first.';
   if (freezeStarted(day,preferences(sql).timing.periodStarts,now).started)
     return 'This school day has started.';
@@ -1293,7 +1295,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         try {
           const members=plan.members ? reviewedMembers(plan.members,initial) :
             [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
-          output.reliefImpact=reviewedDay(sql,reviewDay,plan,initial,members,published,state,output.schoolPeriodStarts).impact;
+          output.reliefImpact=reviewedDay(sql,reviewDay,plan,initial,members,published,state,output.schoolPeriodStarts,data,now).impact;
         } catch (error) {
           output.blocked=error instanceof Problem ? error.message : 'Review existing relief before applying.';
         }
@@ -1329,7 +1331,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   return output;
 }
 
-function reviewedDay(sql,day,plan,initial,members,published,state,starts) {
+function reviewedDay(sql,day,plan,initial,members,published,state,starts,data,now) {
   const {date}=day;
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
   const lessons=operationalLessons(validated(date,plan.staff,plan.lessons,plan)).map(row=>({...row,teachers:row.teachers.map(id=>{
@@ -1356,7 +1358,7 @@ function reviewedDay(sql,day,plan,initial,members,published,state,starts) {
     'A planned teacher is now marked daily ad hoc. Review the staff list.',409);
   const updated={...day,staff,lessons,staplerDate:date,appliedRecess:appliedBreaks(day,plan,state.version,initial)};
   if (updated.recess) checkBreaks(updated,starts);
-  return reliefReview(sql,day,updated,new Set(labels.keys()));
+  return reliefReview(sql,day,updated,new Set(labels.keys()),data,starts,now);
 }
 
 const sponsoredReview='This timetable needs review by the duty officer before Apply.';
@@ -1409,7 +1411,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now(),o
     originalPlacements(state,initial,plan,starts));
   check(!conflict,sponsored ? sponsoredReview : conflict,409);
   let result;
-  try { result=reviewedDay(sql,day,plan,initial,members,published,state,starts); }
+  try { result=reviewedDay(sql,day,plan,initial,members,published,state,starts,previous,now); }
   catch (error) {
     if (sponsored) throw new Problem(sponsoredReview,409);
     throw error;
@@ -1423,7 +1425,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now(),o
     date,state.version,request,user.email,now);
   saveAppliedTimetable(sql,updated,state.version,command.reviewedStarts);
   sql.exec('DELETE FROM stapler_locks WHERE day=?',date);
-  return {...previous,days:{...previous.days,[date]:updated}};
+  return {...previous,days:{...previous.days,[date]:updated},...(result.exchange && {exchange:result.exchange})};
 }
 
 // Ordinary save commands must never silently replace an activated timetable.

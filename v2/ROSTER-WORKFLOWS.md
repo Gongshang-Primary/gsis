@@ -372,3 +372,8 @@ The date, teacher and period identify unavailable time. A partial clock interval
 On a future, unreleased date, a duty officer can see the number kept, reopened, ended and unfilled. A room change by itself keeps the existing decision. If the assigned teacher now has another lesson or has reported an absence, the period reopens for manual assignment or Fill gaps. A lesson that no longer needs relief disappears from the count.
 
 A deliberate manual blank still counts as unfilled. Auto leaves it alone. No relief keeps its reason and stays outside the unfilled count. Both decisions expire if their lesson disappears. The audit records the totals for the applied version. Check the resulting duties before Daily Notify. Applying the timetable does not send a teacher relief notice.
+### Check colleague agreements after a revision
+
+If a colleague accepted P2 to P4 and now teaches P3, the P2 and P4 agreements remain. The request shows the remaining periods. Only P3 needs a new decision. A room move alone keeps valid cover. Check the current room in the released duties. The request keeps the original agreement.
+
+An unanswered offer expires if its periods, lesson or recipient availability change. The teacher can send a new offer. A matching pending offer keeps its original deadline. Notes stay with the same confirmed absence and teaching periods. Bringing back a removed lesson does not restore a retired offer or note.

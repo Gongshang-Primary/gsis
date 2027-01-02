@@ -598,7 +598,7 @@ export class Suite {
         }
         markCalculatedOpenings(previous,data,body.quotaReview);
         if (!Object.hasOwn(body.data, 'releaseAbsence')) protectAbsences(previous, data);
-        if (!Object.hasOwn(body.data, 'lessonAction') && !Object.hasOwn(body.data,'releaseAbsence')) {
+        if (!reliefImpact && !Object.hasOwn(body.data, 'lessonAction') && !Object.hasOwn(body.data,'releaseAbsence')) {
           if (previous.exchange) data = { ...data, exchange: previous.exchange };
           else if (Object.hasOwn(data, 'exchange'))
             throw new Problem('Save lesson actions separately.');

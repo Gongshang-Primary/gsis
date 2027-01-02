@@ -235,3 +235,11 @@ test('Midnight moves a duty from Upcoming to Today and keeps the open receipt fo
   await expect(page.getByRole('table',{name:'Past duties'})).toContainText('Art');
   await expect(page.getByRole('table',{name:'Upcoming'})).toHaveCount(0);
 });
+test('A revised peer agreement lists only the remaining periods without offering a new acceptance',async({page})=>{
+  const row={id:'synthetic',label:'P2 to P4 · 4A · Art',from:'A',to:'B',incoming:true,
+    status:'replaced',retainedPeriods:[2,4]};
+  await open(page,{},true,{[monday]:{requests:[row]}});
+  await expect(page.getByText('Partly replaced · Cover remains for P2, P4')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Accept',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Decline',exact:true})).toHaveCount(0);
+});

@@ -26,11 +26,14 @@ function fixture(t,options) {
    const receipt=run().manualReceipt;
    return {receipt,run,cmd};
  }
- function peer(){
+ function peer(accept=true,withNote=false){
    const block=f.state(sender).exchange[date].blocks[0];
+   if (withNote) f.send({lessonAction:{date,id:block.id,action:'instruct',text:'Synthetic lesson notes'}},f.state(sender));
    f.send({lessonAction:{date,id:block.id,action:'ask',recipientId:provider}},f.state(sender));
    const request=f.read().exchange.requests.at(-1);
-   f.send({lessonAction:{date,id:request.id,action:'accept'}},f.state(colleague));
+   const agree=()=>f.send({lessonAction:{date,id:request.id,action:'accept'}},f.state(colleague));
+   if (accept) agree();
+   return agree;
  }
 return {...f,day,draft,manual,ids,call,peer};
 }
@@ -174,4 +177,129 @@ test('A real published decision keeps its Auto selection evidence after a room c
   assert.equal(record.rows[0].venue,'Another room');
   assert.equal(record.rows[0].coverStaffId,provider);
   assert.match(JSON.stringify(f.state().allocationLogs),/Automatic selection/);
+});
+test('Only the clashing period of accepted peer relief reopens and never revives',t=>{
+  const f=fixture(t,{stapler:true,required:'2-4',busy:5});
+  f.peer(true,true);
+  const previous=f.read(), ids=f.ids();
+  const [original]=previous.exchange.requests;
+  const {confirmed,apply}=f.draft(rows=>rows[1].periods='3');
+  assert.equal(confirmed.blocked,'');
+  assert.equal(confirmed.reliefImpact.kept,2);
+  assert.equal(confirmed.reliefImpact.reopened,1);
+  apply();
+  const current=f.read(), [updated]=current.exchange.requests;
+  assert.deepEqual(current.exchange.notes,previous.exchange.notes);
+  assert.deepEqual(updated.rows,original.rows);
+  assert.equal(updated.status,'replaced');
+  assert.equal(updated.decidedAt,original.decidedAt);
+  assert.deepEqual(updated.retainedRows,[ids[0],ids[2]]);
+  const survivors=previous.days[date].assignments.filter(a=>a.demandId!==ids[1]);
+  assert.deepEqual(f.day().assignments,survivors);
+  const receipt=f.state(colleague).exchange[date].requests[0];
+  assert.deepEqual(receipt.retainedPeriods,[2,4]);
+  assert.equal(receipt.status,'replaced');
+  f.draft(rows=>rows[1].periods='5').apply();
+  assert.deepEqual(f.read().exchange.requests,[updated]);
+  assert.deepEqual(f.day().assignments,survivors);
+  f.allocate(duty,'fill-only');
+  assert.equal(f.day().assignments.find(a=>a.demandId===ids[1]).origin,'automatic');
+  f.publish();
+  assert.deepEqual(f.read().published[date].map(row=>row.origin),['peer','automatic','peer']);
+});
+
+test('A room change preserves accepted peer consent and note scope through publication',t=>{
+  const f=fixture(t,{stapler:true});
+  f.peer(true,true);
+  const previous=f.read(),[record]=previous.exchange.requests;
+  const {apply,confirmed}=f.draft(rows=>rows[0].venue='Room B');
+  assert.equal(confirmed.blocked,'');
+  apply();
+  assert.deepEqual(f.day().assignments,previous.days[date].assignments);
+  const revised=f.read().exchange.requests[0];
+  assert.equal(revised.block,record.block);
+  assert.equal(revised.decidedAt,record.decidedAt);
+  assert.equal(f.state(colleague).exchange[date].requests[0].status,'accepted');
+  assert.equal(f.state(sender).exchange[date].blocks[0].instruction,'Synthetic lesson notes');
+  f.publish();
+  assert.equal(f.read().published[date][0].origin,'peer');
+});
+
+test('A changed pending block expires in full and is never resurrected or shortened',t=>{
+  const f=fixture(t,{stapler:true,required:'2-4',busy:5});
+  const accept=f.peer(false);
+  const request=f.read().exchange.requests[0];
+  assert.ok(f.state().data.days[date].peerReservations.length);
+  f.draft(rows=>rows[1].periods='3').apply();
+  const retired=f.read().exchange.requests[0];
+  assert.equal(retired.id,request.id);
+  assert.equal(retired.status,'expired');
+  assert.deepEqual(retired.rows,request.rows);
+  assert.equal(f.state().data.days[date].peerReservations,undefined);
+  f.draft(rows=>rows[1].periods='5').apply();
+  assert.deepEqual(f.read().exchange.requests,[retired]);
+  assert.throws(accept,/expired/);
+  assert.deepEqual(f.day().assignments,[]);
+});
+
+test('An untouched pending offer keeps its initial reply deadline across Apply',t=>{
+  const f=fixture(t,{stapler:true});
+  const accept=f.peer(false);
+  const previous=f.read().exchange.requests;
+  f.draft(rows=>rows[1].venue='Another room').apply();
+  assert.deepEqual(f.read().exchange.requests,previous);
+  assert.ok(f.state().data.days[date].peerReservations.length);
+  accept();
+  assert.equal(f.day().assignments[0].origin,'peer');
+});
+
+test('Removed lessons retire old instructions and agreements even if the same cards return',t=>{
+  const f=fixture(t);
+  f.peer(true,true);
+  f.draft(rows=>rows[0].suspended=true).apply();
+  assert.equal(f.read().exchange.requests[0].status,'replaced');
+  assert.deepEqual(f.read().exchange.notes,[]);
+  assert.equal(f.read().exchange.retiredNotes[0].text,undefined);
+  f.draft(rows=>rows[0].suspended=false).apply();
+  assert.equal(f.state(sender).exchange[date].blocks[0].instruction,'');
+  assert.equal(f.day().assignments.length,0);
+});
+test('The second change cannot bring back a previously retired peer period',t=>{
+  const f=fixture(t,{required:'2-4',busy:5});
+  f.peer();
+  const ids=f.ids();
+  f.draft(rows=>rows[1].periods='3').apply();
+  const original=f.read().exchange.requests[0];
+  f.draft(rows=>rows[1].periods='4').apply();
+  const revised=f.read().exchange.requests[0];
+  assert.deepEqual(revised.retainedRows,[ids[0]]);
+  assert.equal(revised.retiredAt,original.retiredAt);
+  assert.equal(f.day().assignments.length,1);
+  assert.deepEqual(f.state(colleague).exchange[date].requests[0].retainedPeriods,[2]);
+  f.draft(rows=>rows[1].periods='5').apply();
+  assert.deepEqual(f.read().exchange.requests,[revised]);
+});
+
+test('A changed recipient account cannot inherit a peer duty or the agreement',t=>{
+  const f=fixture(t);
+  f.peer();
+  f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','changed@gsps.edu.sg') WHERE staff=?",provider);
+  const {confirmed,apply}=f.draft();
+  assert.equal(confirmed.reliefImpact.reopened,1);
+  apply();
+  assert.deepEqual(f.day().assignments,[]);
+  assert.equal(f.read().exchange.requests[0].status,'replaced');
+  const replacement={role:'user',email:'changed@gsps.edu.sg'};
+  assert.equal(f.state(replacement).exchange[date]?.requests?.length || 0,0);
+});
+
+test('Keeping an accepted period does not require positive weekly R',t=>{
+  const f=fixture(t);
+  f.edit(day=>{day.staff.find(p=>p.id===provider).quota='0';});
+  f.peer();
+  const before=f.day().assignments;
+  f.draft(rows=>rows[1].venue='Court').apply();
+  f.allocate();
+  assert.deepEqual(f.day().assignments,before);
+  assert.equal(f.day().staff.find(p=>p.id===provider).quota,'0');
 });

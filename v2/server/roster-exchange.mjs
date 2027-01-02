@@ -9,7 +9,7 @@ import { schoolInterval } from '../public/roster-period-time.js';
 import { absenceOwner } from './roster-duty-accounts.mjs';
 import { arrangementLinks, confirmationOwner } from './roster-arrangement-links.mjs';
 import { newSharedSources } from './roster-shared-sources.mjs';
-import { absenceBindings, sameBlock, retireLessons } from './roster-lesson-lifecycle.mjs';
+import { absenceBindings, sameBlock, retireLessons, continueNotes, boundTo } from './roster-lesson-lifecycle.mjs';
 import { Problem } from './classes.mjs';
 import { fitsPeerCover } from './roster-caps.mjs';
 const unchanged = day => day;
@@ -182,9 +182,10 @@ function status(data, r, now, starts, available, project, people, view) {
   if (r.status === 'accepted') {
     if (people && !agreementAccounts(r,r.proposalId && data.exchange?.proposals?.find(p=>p.id===r.proposalId),people))
       return 'unlinked';
+    const active=r.appliedBlock ? {...r,block:r.appliedBlock} : r;
     return day && r.rows.every((id) =>
       day.assignments.some((a) => a.demandId === id && a.origin === 'peer' && a.staffId === r.to),
-    ) && (available || blocks(day, r.from, starts, null, project)).some(b => sameBlock(r,b))
+    ) && (available || blocks(day, r.from, starts, null, project)).some(b => sameBlock(active,b))
       ? 'accepted'
       : 'replaced';
   }
@@ -356,7 +357,7 @@ function requestedVenue(request) {
 }
 
 function requestViews(data, user, me, people, starts, now, project, sql, onlyDate) {
-  const byDate = new Map(), entitled = new Map(), today = currentDate(now);
+  const byDate = new Map(), entitled = new Map(), today = currentDate(now), peers=new Map();
   const proposals = new Map((data.exchange?.proposals || []).map(p => [p.id,p]));
   for (const r of data.exchange?.requests || []) {
     if (onlyDate && r.date !== onlyDate) continue;
@@ -377,6 +378,15 @@ function requestViews(data, user, me, people, starts, now, project, sql, onlyDat
     };
     row.status = past ? (r.status === 'pending' ? 'expired' : r.status)
       : status(data, r, now, starts, null, project, people, row);
+    if (row.status==='replaced' && r.retainedRows?.length && !past) {
+      const day=data.days?.[r.date];
+      if (day) {
+        if (!peers.has(r.date)) peers.set(r.date,new Map(schedule(day).assignments
+          .filter(a=>a.origin==='peer').map(a=>[a.demandId,a])));
+        row.retainedPeriods=r.retainedRows.map(id=>peers.get(r.date).get(id))
+          .filter(a=>a?.staffId===r.to).map(a=>a.period).sort((a,b)=>a-b);
+      }
+    }
     if (row.status === 'declined' &&
         ((mine && fromEmail === user.email) || (incoming && toEmail === user.email)))
       entitled.set(r.id, row);
@@ -588,7 +598,7 @@ function sameLesson(a,b) {
 
 // A peer accepts the original lesson, not every future use of its demand ID.
 // The separate release path handles cancellations and unavailable providers.
-export function guardPeerCover(before, state) {
+export function guardPeerCover(before, state, applying=false) {
   const peers=state.assignments.filter(a=>a.origin==='peer');
   if (!peers.length) return;
   requireThat(before,'Accept a peer request first.');
@@ -597,8 +607,9 @@ export function guardPeerCover(before, state) {
   const team=d=>JSON.stringify([[...(d.staffIds || [])].sort(),[...(d.releaseStaffIds ?? d.absentStaffIds)].sort()]);
   for (const {demandId} of peers) {
     const old=prior.get(demandId), next=current.get(demandId);
-    requireThat(old && next && sameLesson(old,next) && old.lessonId===next.lessonId &&
-      old.sharedKey===next.sharedKey && team(old)===team(next),
+    const priorLesson=applying && old ? {...old,venueId:next?.venueId} : old;
+    requireThat(old && next && sameLesson(priorLesson,next) && old.lessonId===next.lessonId &&
+      (applying ? !!old.sharedKey===!!next.sharedKey : old.sharedKey===next.sharedKey) && team(old)===team(next),
       'Resolve peer cover before changing the agreed lesson.');
   }
 }
@@ -800,4 +811,86 @@ export function prepareLessonRequests(data,report,staffId,contacts,starts,projec
   }
   return {...data,exchange:{...exchange,requests:exchange.requests || [],notes,confirmations,
     ...(proposals.length ? {proposals} : {})}};
+}
+// An accepted duty and a pending question are different commitments.
+// Keep original IDs, recipients, decisions and timestamps. A pending
+// question cannot silently shrink or reappear when a card is restored.
+export function planExchange(data,before,day,{starts,now,project,originalProject,old,current}) {
+  const exchange=data.exchange;
+  const date=day.date;
+  const here=row=>row.date===date;
+  const affected=new Set([...old.keys()].filter(id=>old.get(id).work!==current.get(id)?.work));
+  const retiredAt=new Date(now).toISOString();
+  const changed={...data,days:{...data.days,[date]:day}};
+  const earlier=new Map(), later=new Map();
+  let priorState,nextState;
+  function prior(id) {
+    if (!earlier.has(id)) earlier.set(id,blocks(before,id,starts,priorState ??= peerSchedule(before,originalProject)));
+    return earlier.get(id);
+  }
+  function revised(id) {
+    if (!later.has(id)) later.set(id,blocks(day,id,starts,nextState ??= peerSchedule(day,project)));
+    return later.get(id);
+  }
+  const {notes,retiredNotes}=continueNotes(exchange,here,affected,retiredAt,prior,revised);
+  const peers=new Map(day.assignments.filter(a=>a.origin==='peer').map(a=>[a.demandId,a.staffId]));
+  const approved=new Set();
+  const proposals=exchange.proposals?.map(p=>{
+    if (!here(p) || p.retiredAt) return p;
+    const block=proposalBlock(revised(p.from),p);
+    if (!affected.has(p.demandId) && sameAbsence(day,p) &&
+        matchesReviewedLesson(p,block?.rows[0]) && (!p.combine || combinationMatches(day,p))) return p;
+    return {...p,retiredAt};
+  });
+  const linked=new Map(proposals?.map(p=>[p.id,p]));
+  let people;
+  const requests=exchange.requests?.map(r=>{
+    if (!here(r)) return r;
+    if (r.status==='pending') {
+      const block=revised(r.from);
+      people ??= directory(project.profiles()).people;
+      if (!r.rows.some(id=>affected.has(id)) && !linked.get(r.proposalId)?.retiredAt &&
+          status(data,r,now,starts,prior(r.from),originalProject,people)==='pending' &&
+          status(changed,r,now,starts,block,project,people)==='pending') return r;
+      return {...r,status:'expired',retiredAt};
+    }
+    const active=r.status==='accepted' ? r.rows : r.retainedRows;
+    if (!active?.length) return r;
+    const retainedRows=active.filter(id=>peers.get(id)===r.to && !affected.has(id));
+    for (const id of retainedRows) {
+      requireThat(!approved.has(id),'Review conflicting peer agreements.');
+      approved.add(id);
+    }
+    if (retainedRows.length===active.length) {
+      if (r.status!=='accepted') return r;
+      const block=revised(r.from).find(b=>boundTo(r,b) && b.rows.length===r.rows.length &&
+        b.rows.every((d,i)=>d.id===r.rows[i]));
+      if (block) return block.id===(r.appliedBlock ?? r.block) ? r : {...r,appliedBlock:block.id};
+    }
+    return {...r,status:'replaced',retiredAt:r.retiredAt || retiredAt,retainedRows};
+  });
+  requireThat(approved.size===peers.size,'Review the original peer agreements.');
+  return {...exchange,...(requests && {requests}),...(notes && {notes}),
+    ...(retiredNotes.length && {retiredNotes}),...(proposals && {proposals})};
+}
+
+export function verifiedPeerRows(data,day,project) {
+  const peers=day.assignments.filter(a=>a.origin==='peer');
+  if (!peers.length) return;
+  const rows=new Map(), proposals=new Map(data.exchange?.proposals?.map(p=>[p.id,p]));
+  const {people}=directory(project.profiles());
+  for (const request of data.exchange?.requests || []) {
+    if (request.date!==day.date) continue;
+    for (const id of request.status==='accepted' ? request.rows : request.retainedRows || []) {
+      requireThat(!rows.has(id),'Review conflicting peer agreements.');
+      rows.set(id,request);
+    }
+  }
+  const valid=new Set();
+  for (const {demandId,staffId} of peers) {
+    const request=rows.get(demandId);
+    requireThat(request?.to===staffId,'Review the original peer agreements.');
+    if (agreementAccounts(request,proposals.get(request.proposalId),people)) valid.add(demandId);
+  }
+  return valid;
 }
