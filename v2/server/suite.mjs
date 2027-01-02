@@ -28,6 +28,7 @@ import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbo
 import { quotaInputs, validateQuotaSettings, openingCap, rosterGroup } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
 import {reliefExclusions} from './roster-eligibility.mjs';
+import {regularDefaults,markCalculatedOpenings} from './roster-regular.mjs';
 import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
 import { readRoster, writeRoster, reportIndex, noticeRoster, confirmationDay } from './suite-roster-storage.mjs';
 import { allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
@@ -152,9 +153,15 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
   if (!authorised || brief) return { absenceContacts, periodStarts };
   const inputs = quotaInputs(plan);
   const {blocked:excluded,datedOnly}=reliefExclusions(sql);
+  const dates=new Set(Object.values(state.days || {}).filter(day=>!day.staplerDate &&
+    (user.role==='admin' || state.onDuty?.[day.date]?.includes(user.email))).map(day=>day.date));
+  const defaults=regularDefaults(sql,{periodStarts,plan,inputs,profiles,dates,settings:state.quotaSettings});
+  const reliefDefaults={};
   const visibleIds=new Set(inputs.staff.map(p=>p.id)), datedIds=new Set();
   for (const day of Object.values(state.days || {})) {
     if (user.role!=='admin' && !state.onDuty?.[day.date]?.includes(user.email)) continue;
+    const eligible=defaults(day,excluded);
+    if (eligible) reliefDefaults[day.date]=eligible;
     for (const person of day.staff || []) {
       visibleIds.add(person.id);
       if (person.group==='Daily ad hoc' && datedOnly.has(person.id)) datedIds.add(person.id);
@@ -175,6 +182,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     absenceContacts,
     ...rosterCalendar(sql),
     ...(blocked.length ? {reliefExclusions:blocked} : {}),
+    ...(Object.keys(reliefDefaults).length ? {reliefDefaults} : {}),
     ...(datedIds.size ? {datedReliefOnly:[...datedIds]} : {}),
     periodStarts,
     issuedClock: planningClock(sql,state,Date.now(),user),
@@ -578,6 +586,7 @@ export class Suite {
           if (JSON.stringify(data.quotaSettings) !== JSON.stringify(previous.quotaSettings))
             throw new Problem('Save R calculation settings separately.', 403);
         }
+        markCalculatedOpenings(previous,data,body.quotaReview);
         if (!Object.hasOwn(body.data, 'releaseAbsence')) protectAbsences(previous, data);
         if (!Object.hasOwn(body.data, 'lessonAction') && !Object.hasOwn(body.data,'releaseAbsence')) {
           if (previous.exchange) data = { ...data, exchange: previous.exchange };

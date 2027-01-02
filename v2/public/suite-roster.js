@@ -10,6 +10,7 @@ import { reviewDutyCoverage } from './roster-duty-coverage.js';
 import { dutyLink } from './roster-link.js';
 import { adHocPeriods, checkAdHoc, newAdHocContact, adHocDefault, adHocStatus } from './roster-adhoc.js';
 import { openingCap } from './roster-quota.js';
+import { staffPeriods } from './roster-working-periods.js';
 import { updateChoice, dutyEditor, teamAt, openingBalances, statistics, availability, availabilityPeriods, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
@@ -318,11 +319,11 @@ export function mount(root, ctx) {
     if (offline) return day;
     const away = reportedAway(day, ctx.data.absenceCalendar, ctx.absenceContacts, ctx.periodStarts);
     return withReliefExclusions(away.length ? { ...day, reportedAway: away } : day,
-      {blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly)});
+      {blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly),defaults:ctx.reliefDefaults?.[day.date]});
   }
   async function save(day, report, publication, defaults = false, clear, choice) {
-    if (!offline && (day.reportedAway || day.reliefExclusions)) {
-      const { reportedAway, reliefExclusions, ...clean } = day;
+    if (!offline && (day.reportedAway || day.reliefExclusions || day.reliefDefaults)) {
+      const { reportedAway, reliefExclusions, reliefDefaults, ...clean } = day;
       day = clean;
     }
     const current = withReports(day);
@@ -330,7 +331,7 @@ export function mount(root, ctx) {
     // A late report cannot erase an accepted commitment. Allow other edits
     // while it is reviewed. Do not assign or publish conflicting cover.
     const blocked=current.reportedAway?.length || current.reliefExclusions?.length ||
-      current.staff.some(p=>p.active===false);
+      current.staff.some(p=>p.active===false || !p.available);
     const prior = old && blocked &&
       new Map(schedule(old).assignments.map(a => [a.demandId, a]));
     const scheduled = schedule(current);
@@ -388,6 +389,8 @@ export function mount(root, ctx) {
   }
   function editRows(kind, adhoc = false) {
     const day = dayAt(), revision = ctx.revision;
+    const regular=kind==='staff' && !offline && !adhoc;
+    const defaults=new Map(ctx.reliefDefaults?.[day.date]?.map(row=>[row.id,row]));
     const closed = adhoc && !offline && day.date < today();
     const checkDay = (next, before, after) => {
       requireThat(next.date === day.date, 'Roster date changed. Refresh and check the date.');
@@ -404,6 +407,7 @@ export function mount(root, ctx) {
       ...(kind === 'staff'
         ? {
             baseline: r.group === 'Daily ad hoc' || r.baseline === false ? 'No' : 'Yes',
+            ...(regular && !r.available && r.approvedFor===day.date && {available:'NONE'}),
           }
         : {}),
       ...(kind === 'absences' ? { staff: asName(r.staff) } : {}),
@@ -474,7 +478,8 @@ export function mount(root, ctx) {
         async (values) => {
           const next = dayAt();
           const rec = decode({ ...row, id: row?.id || id(), ...values });
-          if (kind==='staff' && rec.available!==row?.available) delete rec.approvedFor;
+          if (regular) staffPeriods(rec,row,day.date);
+          else if (kind==='staff' && rec.available!==row?.available) delete rec.approvedFor;
           if (adhoc) checkDay(next,row,rec);
           next[kind] = row
             ? next[kind].map((x) => (x.id === row.id ? rec : x))
@@ -492,6 +497,8 @@ export function mount(root, ctx) {
             : 'This entry applies only to this date. Use Add from Contacts for a private duties link.'));
         }
       }
+      if (regular) inputs.available.parentElement.after(el('small',
+        'Enter periods such as 1-3,6. Use NONE for a day off or DEFAULT to remove an override. Only verified regular teachers qualify by default.'));
       if (!offline && row && kind === 'absences') {
         inputs.staff.disabled = true;
         inputs.periods.after(
@@ -521,8 +528,11 @@ export function mount(root, ctx) {
         enhanceStaffSelect(list);
       }
     }
-    const cols = selected.map(([k, label]) => kind==='staff' && k==='available' ?
-      [k,label,r=>el('span',r.approvedFor===day.date && !r.available ? 'None confirmed' : r.available)] :
+    const cols = selected.map(([k, label]) => regular && k==='quota' ?
+      [k,label,r=>el('span',defaults.get(r.id)?.reviewR ? (r.quota || 'Unknown')+' · Review R' : r.quota)] :
+      kind==='staff' && k==='available' ?
+      [k,label,r=>el('span',r.approvedFor===day.date && (!r.available || r.available==='NONE') ? 'None confirmed' :
+        r.available || (regular ? defaults.has(r.id) ? 'Policy default' : 'Check eligibility' : ''))] :
       [k, label]);
     cols.push([
       'actions',
@@ -578,8 +588,12 @@ export function mount(root, ctx) {
           seen.add(record.id);
           checkDay(next,existing,record);
         }
-        if (existing && kind==='staff' && model.available!==existing.available) delete existing.approvedFor;
-        if (existing) Object.assign(existing, model);
+        if (regular) {
+          if (existing?.approvedFor) record.approvedFor=existing.approvedFor;
+          staffPeriods(record,existing,day.date);
+          if (existing && !record.approvedFor) delete existing.approvedFor;
+        } else if (existing && kind==='staff' && model.available!==existing.available) delete existing.approvedFor;
+        if (existing) Object.assign(existing, record);
         else next[kind].push(record);
       }
       schedule(next);
@@ -1764,7 +1778,7 @@ export function mount(root, ctx) {
       const options = {ctx, refresh: () => render()};
       if (meetingMode) return meetingAvailability(ui, planning, {...options, snapshot:s});
       const cap = inspectCapacity(s, day.policy, availabilityPeriods(planning, ctx.periodStarts));
-      return availability(ui, day, cap, {...options, snapshot:s, go});
+      return availability(ui, planning, cap, {...options, snapshot:s, go});
     }
     const rows = display(day, s);
     if (offline || canPublish()) {

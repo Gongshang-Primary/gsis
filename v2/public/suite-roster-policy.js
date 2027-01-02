@@ -58,23 +58,40 @@ export function timetableTeacher(day, staff) {
 }
 // Only intersect the published exclusions with identities on this date.
 // This temporary projection must never replace the teacher's saved group.
-export function withReliefExclusions(day,{blocked,datedOnly}) {
+export function withReliefExclusions(day,{blocked,datedOnly,defaults}) {
+  if (defaults?.length) day={...day,reliefDefaults:defaults};
   if (!blocked?.size || !day.staff?.length) return day;
   const ids=day.staff.filter(p=>blocked.has(p.id) && !(datedOnly?.has(p.id) &&
     p.group==='Daily ad hoc' && p.baseline===false && p.available?.trim())).map(p=>p.id);
   return ids.length ? {...day,reliefExclusions:ids} : day;
 }
 
+const schoolPeriods=Array.from({length:17},(_,p)=>p);
+const blankRegular=p=>p.available==='' && !p.approvedFor && p.baseline!==false &&
+  p.group!=='Daily ad hoc' && p.group!=='Excluded';
+
+function defaultPeriods(day,p,evidence) {
+  if (!evidence || evidence.group!==p.group || !blankRegular(p)) return [];
+  const restrictions=day.policy.employmentRestrictedPeriods;
+  const blocked=new Set([p.group,...(evidence.tags || [])].flatMap(tag=>restrictions[tag] || []));
+  return schoolPeriods.filter(n=>!blocked.has(n));
+}
+
 export function excludedFromRelief(day,id,period) {
   if (!id) return false;
   if (day.reliefExclusions?.includes(id)) return true;
   const person=day.staff?.find(p=>p.id===id);
+  if (period!=null && person && blankRegular(person)) {
+    const proof=day.reliefDefaults?.find(row=>row.id===id);
+    if (!defaultPeriods(day,person,proof).includes(period)) return true;
+  }
   return person?.active===false || person?.group==='Excluded' || (person?.group==='Daily ad hoc' &&
     period != null && !periods(person.available).includes(period));
 }
 
 export function snapshot(day, runId = 'preview') {
   const blocked=new Set(day.reliefExclusions);
+  const defaults=new Map(day.reliefDefaults?.map(row=>[row.id,row]));
   const { staff, lessons, absences, date, policy } = day;
   requireThat(
     /^20\d\d-\d\d-\d\d$/.test(date) && new Date(date).toISOString().slice(0, 10) === date,
@@ -163,6 +180,7 @@ export function snapshot(day, runId = 'preview') {
       'Check weekly employment cap and workload.',
     );
     const active=p.active!==false && !blocked.has(p.id);
+    const match=defaults.get(p.id);
     const profile = {
       staffId: p.id,
       active,
@@ -171,10 +189,11 @@ export function snapshot(day, runId = 'preview') {
       adhocEligible: active && adhoc,
       hasBaseline: !adhoc && p.baseline !== false,
       employment: p.group,
+      ...(match?.group===p.group && match.tags && {employmentTags:match.tags}),
       occupied: occupied
         .get(p.id)
         .map((o) => ({ ...o, occupied: !absentPeriods.get(p.id)?.has(o.period) })),
-      available: periods(p.available),
+      available: blankRegular(p) ? defaultPeriods(day,p,match) : periods(p.available),
       subjects: occupied.get(p.id).map((o) => o.subject).filter(Boolean),
       levels: [...levels.get(p.id)],
     };
@@ -193,7 +212,7 @@ export function snapshot(day, runId = 'preview') {
       requireThat(number(p.rotation, 1000000), 'Invalid rotation rank.');
       profile.rotation = +p.rotation;
     }
-    if (p.quota !== '') profile.weekly = { quality: 'verified', remaining: Number(p.quota) };
+    if (p.quota !== '' && !match?.reviewR) profile.weekly = { quality: 'verified', remaining: Number(p.quota) };
     return profile;
   });
   // Subject exclusions may be changed later. Existing commitments retain
@@ -308,6 +327,7 @@ export function schedule(day, runId) {
   const s = snapshot(day, runId);
   const demand = new Map(s.demands.map((d) => [d.id, d]));
   const persons = new Map(s.staff.map((p) => [p.staffId, p]));
+  const regular = new Set(day.staff.filter(blankRegular).map(p=>p.id));
   const skipped = new Set(s.manualNoCover);
   const used = new Set();
   const booked = new Set();
@@ -333,7 +353,10 @@ export function schedule(day, runId) {
       // A later directory change must not make an existing day unreadable.
       // New choices and publication are checked separately at save time.
       p.employment !== 'Excluded' &&
-        p.available.includes(d.period) &&
+        // Raw history has no derived eligibility. A later change in the
+        // dated source must not erase an accepted commitment. Save and
+        // publication recheck the current evidence for each new decision.
+        (p.available.includes(d.period) || (regular.has(a.staffId) && d.period<=16)) &&
         (combined || !base) &&
         !s.absences.some((u) => u.staffId === a.staffId && u.periods.includes(d.period)) &&
         !booked.has(key),

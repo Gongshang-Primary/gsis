@@ -136,7 +136,7 @@ function quotaSource(rows,day,inputs,review,saved) {
       ' · '+matched+' matched by staff ID · '+unmatched+' unmatched'),
     el('p','Weekly R proposals · '+positive+' positive · '+zero+' zero · '+unavailable+' unavailable'),
     el('p','Matched baseline staff · '+blankR+' blank R · '+blankPeriods+' blank working schedule'+
-      (blankPeriods===1?'':'s')+'. Applying R leaves working periods unchanged.','hint'));
+      (blankPeriods===1?'':'s')+'. Applying R leaves working periods unchanged. Verified regular staff can use the relief policy default. Check Staff for overrides.','hint'));
   return source;
 }
 

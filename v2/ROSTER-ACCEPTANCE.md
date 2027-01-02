@@ -24,7 +24,7 @@
 
 ## Missing relief inputs · 2 January 2027 SGT
 
-1. Import a synthetic baseline with no authorised working periods and blank weekly R. Check relief eligibility must identify both counts. Teaching gaps alone are insufficient. Confirm a verified zero never appears as missing.
+1. Import a synthetic baseline with no overrides and blank weekly R. Verify **Policy default** for linked regular teachers and **Check eligibility** for unknown links. Check relief eligibility must distinguish unverified weekly R from zero. Confirm no automatic duty for either case.
 2. In Find meeting time select two teachers and verify a reported absence rules out a common period. On expiry, discard working eligibility and hide the input summary.
 3. Use Review staff periods and Review relief calculations without applying changes. Verify the selected date stays fixed. Public timetable readers must not see working inputs. Own arrangements use separate rules and Contacts links.
 

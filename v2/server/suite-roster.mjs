@@ -396,8 +396,8 @@ function mergeDuty(next, previous, user) {
 // Reported periods are always derived from the saved calendar and directory.
 // Discard any client projection before comparing, replaying or persisting a day.
 function storedDay(day) {
-  if (!day || (!Object.hasOwn(day,'reportedAway') && !Object.hasOwn(day,'reliefExclusions'))) return day;
-  const {reportedAway,reliefExclusions, ...stored} = day;
+  if (!day || (!Object.hasOwn(day,'reportedAway') && !Object.hasOwn(day,'reliefExclusions') && !Object.hasOwn(day,'reliefDefaults'))) return day;
+  const {reportedAway,reliefExclusions,reliefDefaults, ...stored} = day;
   return stored;
 }
 

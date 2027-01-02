@@ -23,6 +23,9 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
         body: `<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
    import {mount} from './suite-roster.js';
    const ctx={data:{},user:{email:'test@example.org',role:'admin'},staff:[],save:async data=>{await window.store(data);ctx.data=data},status:text=>document.querySelector('#status').textContent=text};
+   // This fixture enters working lessons by hand. It does not import a
+   // dated staff timetable or apply a suspended timetable.
+   ctx.readTimetable=async()=>({day:null});
    const root=document.querySelector('main');
    const mounted=mount(root,ctx);
    window.viewer=(data)=>{
@@ -77,6 +80,8 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   assert.match(await page.locator('tbody').innerText(), /Sample Beta/);
   await click('Home');
   await click('Check availability');
+  await page.getByText('Timetable not yet available for this date.').waitFor();
+  await click('Check relief eligibility');
   assert.match(await page.locator('tbody').innerText(), /Sample Beta/);
   await click('Home');
   await click('Assign Relief');

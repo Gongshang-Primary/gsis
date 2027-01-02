@@ -73,12 +73,16 @@ function reliefInputs(cap,{snapshot,go},day) {
   const balances=new Map(cap.balances.map(row=>[row.staffId,row.remainingR]));
   const staff=snapshot.staff.filter(p=>p.hasBaseline && balances.has(p.staffId));
   const offDuty=new Set(day.staff.filter(p=>day.date && p.approvedFor===day.date && !p.available).map(p=>p.id));
-  const unlisted=staff.filter(p=>!p.available.length && !offDuty.has(p.staffId)).length;
+  const defaults=new Set(day.reliefDefaults?.map(row=>row.id));
+  const regular=day.staff.filter(p=>!p.available && defaults.has(p.id) && balances.has(p.id)).length;
+  const unlisted=staff.filter(p=>!p.available.length && !offDuty.has(p.staffId) && !defaults.has(p.staffId)).length;
   const unverified=staff.filter(p=>balances.get(p.staffId)===null).length;
-  if (!unlisted && !unverified) return;
+  if (!unlisted && !unverified && !regular) return;
   const panel=el('section',null,'card');
   panel.setAttribute('aria-label','Relief inputs');
   panel.append(el('h3','Relief inputs'));
+  if (regular) panel.append(el('p','Policy default · '+regular+' of '+staff.length+
+    '. Timetable gaps are checked against absences, commitments, R and workload limits.'));
   const actions=el('div',null,'toolbar');
   for (const [count,label,action,target] of [
     [unlisted,'No working periods listed','Review staff periods','Staff'],
@@ -359,7 +363,7 @@ export function meetingAvailability(ui,day,options={}) {
     }
     download.disabled=!ids.length || expired;
     summary.textContent=!ids.length ? 'Choose teachers to find common periods for a meeting or lunch.' :
-      [checked && 'All free · '+(common.join(', ') || 'None'),
+      [checked && (common.length>0 || !shared.length) && 'All free · '+(common.join(', ') || 'None'),
         (shared.length || !checked) && 'Common lesson gaps · '+(shared.join(', ') || 'None')].filter(Boolean).join('  |  ');
     table.append(head,body);
     box.replaceChildren(table);

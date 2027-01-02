@@ -7,6 +7,27 @@ export const scheduleBells=starts=>Array.from({length:17},(_,p)=>starts?.[p]);
 export const schoolDay=day=>day && day.verified!==false && day.schoolDay!==false &&
   day.lessons?.some(lesson=>!lesson.suspended);
 
+// The individual form and Staff workbook use the same explicit choices.
+// Deleting text alone may not lift a restriction or cancel a day off.
+export function staffPeriods(record,previous,date) {
+  const value=String(record.available ?? '').trim().toUpperCase();
+  if (record.group==='Daily ad hoc') {
+    delete record.approvedFor;
+    return;
+  }
+  if (value==='DEFAULT') {
+    record.available='';
+    delete record.approvedFor;
+  } else if (value==='NONE') {
+    record.available='';
+    record.approvedFor=date;
+  } else if (!value && (previous?.available || previous?.approvedFor)) {
+    throw Error('Enter NONE for a day off or DEFAULT to remove the override for '+record.name+'.');
+  } else if (record.available!==previous?.available) {
+    delete record.approvedFor;
+  }
+}
+
 // The dated list, in imported order, defines membership. A name can
 // invalidate a link, never create one. Do not guess employment from R.
 export function scheduleRows(day,inputs,blocked) {

@@ -1,5 +1,11 @@
 # Roster feature comparison
 
+## Regular staff and dated overrides · SRC 314
+
+Automatic relief uses Classic timetable gaps for regular teachers with verified dated membership, active accounts and current Deploy links. No advance entry of a working schedule is required. A confirmed day off, explicit periods and an unverified link are distinct. Roster controls R. The school’s configured limits and dated ad hoc activations remain separate.
+
+Run the [SQLite tests](tests/roster-default-eligibility.test.mjs) and [Staff phone checks](tests/roster-transparency.spec.js). Confirm a saved decision survives refresh, publication and a later change of evidence. Verify the Staff form and workbook cannot reopen restrictions by erasing them. The [three person meeting tests](tests/roster-staff-baseline.spec.js) exercise P0, P13 and P16 independently of R. Authenticated production checks remain open.
+
 ## Meeting or lunch · Q226 and SRC 311 to 313
 
 Classic's common period check is the default for all staff. V2 checks the dated timetable, absences, pending colleague commitments, working and issued cover and explicit restrictions in one service. It returns only period status by visible timetable alias. A blue gap requires confirmation. The separate duty view handles allocation rules. See [service checks](tests/roster-meeting.test.mjs) and [role checks](tests/roster-staff-baseline.spec.js). Live verification remains open.
