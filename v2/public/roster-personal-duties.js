@@ -25,7 +25,7 @@ function lessonCell(cell, row) {
 
 export function assignmentDetails(row) {
   const author=row.author || row.assignedBy;
-  if (!row.decision) return document.createTextNode(author);
+  if (!row.decision) return el('span',author);
   const host=el('div',author);
   host.append(el('br'),button('Why this duty?',()=>{
     const dialog=modal('P'+row.period+' · '+[row.className,row.subject].filter(Boolean).join(' · '));
