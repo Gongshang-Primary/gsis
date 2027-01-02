@@ -58,7 +58,7 @@ async function openDirectory(page, prefix, width, multiple = false) {
     }
     const show = () => renderDirectory(document.querySelector('#page'), state, { status: () => {} });
     window.dispose = show();
-    window.deploymentReady = (subjects = false) => {
+    window.deploymentReady = (subjects = false, publishedClasses, fourth = '4Rs') => {
       state.deploymentPending = false;
       state.deploymentAvailable = true;
       state.people[0].teachingAssignments = [
@@ -76,18 +76,19 @@ async function openDirectory(page, prefix, width, multiple = false) {
       state.people[1].ftLevels = ['P1'];
       if (subjects) {
         state.subjectHeaders = ['FT', 'SS', 'EL', 'Sci', 'Art'];
+        state.publishedClasses=publishedClasses;
         state.people[0].teachingAssignments.push(
-          { subject: 'SS', level: 4, groupName: '4Rs' },
+          { subject: 'SS', level: 4, groupName: fourth },
           { subject: 'EL', level: 3, groupName: '3P' },
         );
         state.people[1].teachingAssignments.push(
           { subject: 'SS', level: 3, groupName: '3P' },
-          { subject: 'EL', level: 4, groupName: '4Rs' },
+          { subject: 'EL', level: 4, groupName: fourth },
         );
         state.people.push({
           id: 'third', name: 'Gamma', active: 'Y', teachingAssignments: [
             { subject: 'SS', level: 3, groupName: 'Blue', classNames: ['3P'] },
-            { subject: 'SS', level: 4, groupName: 'Blue', classNames: ['4Rs', '4Rs'] },
+            { subject: 'SS', level: 4, groupName: 'Blue', classNames: [fourth, fourth] },
           ],
         });
         if (location.pathname === '/contacts/') window.dispose();
@@ -141,6 +142,48 @@ test('SS shows only its classes, with exact class filters, phone search and visi
   const tab = workbook.worksheets[0];
   expect(tab.rowCount).toBe(2);
   expect(tab.getRow(2).getCell(tab.getRow(1).values.indexOf('SS')).value).toBe('3P, 4Rs');
+});
+
+test('Both subject menus distinguish an empty published class from an unknown code on a phone', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 320);
+  await page.evaluate(() => window.deploymentReady(true,['3P','4Rp','4R','4D'],'4Rp'));
+  const dialog=page.getByRole('dialog');
+  await button(page,'Tools').click();
+  await button(page,'Columns').click();
+  await dialog.getByLabel('SS',{exact:true}).check();
+  await button(dialog,'Apply').click();
+  const rows=page.locator('.sheet-grid tbody tr:visible');
+  const search=page.getByRole('searchbox',{name:'Search contacts'});
+  for (const query of ['SS 4Rp','4Rp ss']) {
+    await search.fill(query);
+    await expect(rows).toHaveCount(2);
+  }
+  for(const query of ['SS 4R','4R ss']) {
+    await search.fill(query);
+    await expect(rows).toHaveCount(0);
+    await expect(page.locator('.directory .empty')).toContainText('0 contacts for 4R SS');
+  }
+  const missing='4Rs is missing from the published plan. P4 classes include 4D, 4R, 4Rp.';
+  await search.fill('4Rs SS');
+  await expect(page.getByText(missing,{exact:true})).toBeVisible();
+  await search.clear();
+  await button(page,'Filter SS').click();
+  await dialog.getByLabel('Search values').fill('4Rs');
+  await expect(dialog).toContainText(missing);
+  await dialog.getByLabel('Search values').fill('4D');
+  await expect(dialog).toContainText('0 contacts for 4D SS');
+  await button(dialog,'OK').click();
+  await expect(rows).toHaveCount(3);
+  await button(page,'+ Add filter').click();
+  await button(dialog,'SS').click();
+  await dialog.getByPlaceholder('Find a value').fill('4Rs');
+  await expect(dialog).toContainText(missing);
+  await dialog.getByPlaceholder('Find a value').fill('4D');
+  await expect(dialog).toContainText('0 contacts for 4D SS');
+  await dialog.getByPlaceholder('Find a value').clear();
+  await dialog.getByRole('checkbox',{name:'3P',exact:true}).check();
+  await button(dialog,'Show 2 contacts').click();
+  await expect(rows.locator('[data-field="classes:SS"]')).toHaveText(['3P','3P, 4Rp']);
 });
 
 test('Columns offers late subject headers without losing pending choices', async ({ page }) => {

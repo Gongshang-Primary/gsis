@@ -43,6 +43,7 @@ test('directory reads the last published copy exclusively, including after repub
   const read = () => projection(store, profiles);
   assert.deepEqual(read().people, []);
   assert.equal(read().deploymentAvailable, false);
+  assert.deepEqual(read().publishedClasses, []);
   assert.deepEqual(publishedTeachers(store), []);
   apply('publish');
   assert.equal(read().deploymentAvailable, true);
@@ -60,6 +61,22 @@ test('directory reads the last published copy exclusively, including after repub
   apply('publish');
   assert.deepEqual(read().people, []);
   assert.equal(read().deploymentAvailable, true);
+});
+
+test('class choices come from the last publication even without an assignment', (t) => {
+  const {store, apply}=fixture(t);
+  const read=()=>projection(store,new Map());
+  const classes=[{ id:id(), name:'Respect', short:'Rs', levels:[null,null,null,'',null,null] }];
+  apply('classes',{base:[], classes});
+  assert.deepEqual(read().publishedClasses,[]);
+  apply('publish');
+  const published=read();
+  assert.deepEqual(published.publishedClasses,['4Rs']);
+  assert.deepEqual(published.people.flatMap(p=>p.teachingAssignments),[]);
+  apply('classes',{base:classes,classes:[...classes,{id:id(),name:'Peace',short:'P',levels:[null,null,'',null,null,null]}]});
+  assert.deepEqual(read().publishedClasses,['4Rs']);
+  apply('publish');
+  assert.deepEqual(read().publishedClasses,['3P','4Rs']);
 });
 
 test('directory allowlist excludes private IDs, notes, publisher, unlinked details and inactive staff', (t) => {
@@ -162,6 +179,7 @@ test('published classes, PAL, multi level TG, appointment and programme membersh
     ],
   );
   assert.ok(result.subjectHeaders.includes('EL'));
+  assert.deepEqual(result.publishedClasses,['1K','2K']);
   assert.deepEqual(one.teachingAssignments.map((a) => a.classNames), [['1K'], ['1K'], ['1K'], ['2K']]);
   assert.doesNotMatch(JSON.stringify(result), /Private/);
 });

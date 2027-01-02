@@ -487,6 +487,8 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
           choice(v || '(Blanks)', chosen.has(v), (yes) => (yes ? chosen.add(v) : chosen.delete(v))),
         ),
       );
+      const hint = !visible.length && c.emptyFilterHint?.(search.value);
+      if (hint) list.append(element('p', hint, 'muted'));
     }
     search.oninput = refresh;
     const tools = element('div', null, 'sheet-tools');

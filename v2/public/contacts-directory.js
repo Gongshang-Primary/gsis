@@ -346,6 +346,24 @@ export function renderDirectory(root, state, { status, temp = false }) {
     return unique(names.map(asSubject)).filter((s) => s !== 'FT').map(classKey);
   }
   keys.push(...subjectKeys());
+  function classSearch(text) {
+    const parts = text.trim().split(/\s+/);
+    if (parts.length !== 2) return;
+    const [code, subject] = /^[1-6]/.test(parts[0]) ? parts : parts.reverse();
+    if (!/^[1-6]\S+$/.test(code)) return;
+    const key = keys.find((k) => isClassKey(k) && normal(labelFor(k)) === normal(subject));
+    if (key) return { key, code };
+  }
+  function classHint(key, code) {
+    if (!state.deploymentAvailable || !state.publishedClasses?.length || !isClassKey(key)) return;
+    const query = code.trim();
+    if (!/^[1-6]\S+$/.test(query)) return;
+    const level = query[0];
+    const classes = unique(state.publishedClasses.filter((v) => v.startsWith(level)));
+    const exact = classes.find((v) => normal(v) === normal(query));
+    if (exact) return '0 contacts for ' + exact + ' ' + labelFor(key) + '. Check filters and published assignments.';
+    if (classes.length) return query + ' is missing from the published plan. P' + level + ' classes include ' + classes.join(', ') + '.';
+  }
   const media = matchMedia('(max-width: 660px), (max-height: 500px) and (max-width: 950px)');
   const initial = defaults(media.matches);
   const settings = {
@@ -366,6 +384,8 @@ export function renderDirectory(root, state, { status, temp = false }) {
   count.setAttribute('role', 'status');
   const grid = el('div');
   const empty = el('p', null, 'empty');
+  empty.setAttribute('role', 'status');
+  let target;
   const query = search('Search contacts', settings.query);
   const filterButton = button('+ Add filter', () => filtersDialog(), 'primary');
   const more = button(
@@ -381,6 +401,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
     'Clear filters',
     () => {
       settings.query = query.value = '';
+      target = undefined;
       settings.filters = {};
       view.filters = {};
       table.refresh();
@@ -491,6 +512,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
     key,
     label: labelFor(key),
     value: (r) => r.fields[key],
+    emptyFilterHint: isClassKey(key) ? (query) => classHint(key, query) : undefined,
     filterValues: multiValueKeys.has(key) || isClassKey(key)
       ? (r) => {
           if (planField(key) && !state.deploymentAvailable) return [];
@@ -564,7 +586,8 @@ export function renderDirectory(root, state, { status, temp = false }) {
     const total = rows.filter((r) => settings.inactive || !r.inactive).length;
     count.textContent = displayed.length + ' of ' + total;
     empty.hidden = displayed.length > 0;
-    empty.textContent = total ? 'No matching contacts.' : 'No contacts available.';
+    empty.textContent = (!displayed.length && target && classHint(target.key, target.code)) ||
+      (total ? 'No matching contacts.' : 'No contacts available.');
     copyButton.disabled = !displayed.length;
     filterPills(chips, settings.filters, filtersDialog, (key) => {
       delete settings.filters[key];
@@ -748,7 +771,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
           list.append(group);
         }
       } else list.replaceChildren(...results.map((v) => choice(v)));
-      if (!list.childElementCount) list.append(el('p', 'No matching values.', 'muted'));
+      if (!list.childElementCount) list.append(el('p', classHint(key, find.value) || 'No matching values.', 'muted'));
       list.scrollTop = 0;
       update();
     }
@@ -791,12 +814,14 @@ export function renderDirectory(root, state, { status, temp = false }) {
   function visible(r, filters) {
     return (
       (settings.inactive || !r.inactive) &&
-      r.text.includes(normal(settings.query)) &&
+      (target ? r.values[target.key].some((code) => normal(code) === normal(target.code)) :
+        r.text.includes(normal(settings.query))) &&
       matches(r, filters, state.deploymentAvailable)
     );
   }
   query.oninput = () => {
     settings.query = query.value;
+    target = classSearch(settings.query);
     table.refresh();
   };
   bar.append(query, filterButton, more, tools);
@@ -854,6 +879,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
   function refreshTeaching() {
     const extra = subjectKeys().filter((key) => !keys.includes(key));
     keys.push(...extra);
+    target = classSearch(settings.query);
     view.hidden.push(...extra);
     for (const key of extra) {
       const column = dataColumn(key);

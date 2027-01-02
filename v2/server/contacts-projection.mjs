@@ -78,7 +78,10 @@ function teachingAssignments(plan, people) {
       person.teachingAssignments.push({ level: Number(level.slice(1)), subject, groupName, classNames });
     }
   }
-  return [...new Set(subjects.values())].filter(Boolean);
+  return {
+    subjectHeaders: [...new Set(subjects.values())].filter(Boolean),
+    publishedClasses: forms.map((row) => rowName(plan, row)),
+  };
 }
 
 function contact(teacher, plan, profile = {}) {
@@ -156,7 +159,7 @@ export function projection(store, profiles = new Map(), extra = [], { includeIna
     deploymentAvailable: !!plan,
     deploymentPending: false,
     groups: (plan?.groups ?? []).map(shortName).filter(Boolean),
-    subjectHeaders: teachingAssignments(plan ?? {}, people),
+    ...teachingAssignments(plan ?? {}, people),
     organisations: organisationMemberships(plan ?? {}, people),
     people: [...people.values()],
     ...(includeInactive ? { inactivePeople } : {}),
