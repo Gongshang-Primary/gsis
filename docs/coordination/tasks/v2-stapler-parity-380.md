@@ -119,3 +119,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Identity and duty changes
 
 [Instruction review](v2-stapler-instruction-identity-466.md) follows SRC 293. Keep distinct teachers apart. Preserve changed guidance under the original names. Dot must reconcile exact, manual and saved name matches separately on the official Classic site.
+
+### 2 January 2027 · Lesson model
+
+[Immutable history and comparisons](v2-stapler-lesson-model-467.md) verifies the embedded editor against original Classic operations and records the remaining rendering costs.

@@ -5,7 +5,7 @@ import {validClasses} from './stapler-classes.js';
 import {fromClassic} from './classic-plan.js';
 
 function unavailable(issue) {
-  return {comparisonAvailable:false,comparisonTiles:[],comparisonDifferences:[],comparisonIssues:[issue]};
+  return {comparisonAvailable:false,comparisonTiles:[],comparisonGhosts:[],comparisonDifferences:[],comparisonIssues:[issue]};
 }
 
 const classId=name=>'form:'+legacyClassKey(name);
@@ -139,6 +139,8 @@ export function classicComparison(data,plan,model) {
     const special=renamed.length || plan.classes.some(c=>/[;/]/.test(c.name));
     const result=special ? compareLabels(plan,day,model) : model.comparison(plan,day);
     return {comparisonAvailable:result.available,comparisonTiles:result.tiles,
+      // Only literal or retired labels need the second membership comparison.
+      comparisonGhosts:special ? null : result.ghosts,
       comparisonDifferences:result.differences,comparisonIssues:result.issues};
   } catch {
     return unavailable('The original lessons or current plan could not be verified. Refresh and review the day timetable.');

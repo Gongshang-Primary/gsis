@@ -1,3 +1,4 @@
+import {adaptEditorModel} from '../scripts/classic-model.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
@@ -43,4 +44,46 @@ test('Teacher column still edits standalone groups and staff only lessons. Class
 test('Bulk build adapters stop if the original model or period controls change',()=>{
   assert.throws(()=>adaptBulkModel(''),/bulk/i);
   assert.throws(()=>adaptBulkUI(''),/bulk/i);
+  assert.throws(()=>adaptEditorModel(''),/STAPLER model/);
+});
+
+test('immutable local moves reproduce Classic history without copying unchanged cards or sharing mutable ones',()=>{
+  const shared=new Function(adaptEditorModel(adaptBulkModel(source))+'\nreturn GSISRosterStapler;')();
+  const input=shared.canonical(toClassic(data,shared)),original=structuredClone(input);
+  const id=input.tiles[0].id;
+  const day={id:'base',date:data.date,periods:input.periods,teachers:[
+    {staffId:'Ada',name:'Ada',cells:[['Art','P4A, 4B','Hall',''],['Art','4A, 4B','Hall','']]},
+    {staffId:'Bo',name:'Bo',cells:[['Music','','Lab','4A']]},
+  ]};
+  let prior=input;
+  for(const cmd of [
+    {type:'move',tileId:id,period:8},
+    {type:'move',tileId:id,period:7,teacherId:'Dee'},
+    {type:'pit',tileId:id},
+    {type:'move',tileId:id,period:0,teacherId:'Ada'},
+  ]) {
+    const expected=model.apply(structuredClone(prior),cmd,{previous:original});
+    const next=shared.apply(prior,cmd,{previous:input,localLesson:true});
+    assert.deepEqual(next,expected);
+    assert.ok(Object.isFrozen(next) && Object.isFrozen(next.tiles[0].classIds));
+    assert.deepEqual(shared.comparison(next,day),model.comparison(expected,day));
+    assert.notEqual(next.tiles[0],prior.tiles[0]);
+    assert.equal(next.tiles[1],prior.tiles[1]);
+    assert.equal(next.baseline,input.baseline);
+    assert.throws(()=>{next.tiles[1].venue='Changed';},TypeError);
+    assert.deepEqual(fromClassic(next,data,shared),fromClassic(expected,data,model));
+    prior=shared.canonical(next);
+    assert.deepEqual(input,original);
+  }
+  const conflict={type:'move',tileId:id,period:1};
+  assert.throws(()=>shared.apply(input,conflict,{localLesson:true}),/already|conflict|overlap|two|clash/i);
+  for(const patch of [{period:90},{teacherId:'missing'},{classId:'unknown'}])
+    assert.throws(()=>shared.apply(input,{...conflict,period:9,...patch},{localLesson:true}));
+  assert.deepEqual(input,original);
+  const plain=structuredClone(input);
+  for(const [start,options] of [[plain,{localLesson:true}],[input,{}]]){
+    const next=shared.apply(start,{type:'pit',tileId:id},options);
+    next.tiles[1].venue='Changed';
+    assert.deepEqual(start,original);
+  }
 });

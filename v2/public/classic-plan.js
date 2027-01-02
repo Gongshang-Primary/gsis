@@ -294,6 +294,8 @@ function baseFor(data,source,model) {
   const saved=bases.get(data.lessons);
   if (saved?.model===model && saved.fingerprint===fingerprint) return saved.base;
   const base=projection(source,model);
+  // The private source for subsequent baseline checks is never edited.
+  model.canonical(base.plan);
   bases.set(data.lessons,{model,fingerprint,base});
   return base;
 }
