@@ -1,5 +1,7 @@
 # Roster recovery and migration decision
 
+**Break timing compatibility**  A revision can now retain a 30 minute recess placed in one period with two 15 minute periods as its reset position, or the reverse. PR 432 records the exact school bells for these moves. Keep a verified build containing that reader for restoration and rollback. Earlier builds reject those revisions even if the current plan has since been reset. Check both offline exports and the historical revisions in a closed rehearsal. Never replace school records to accommodate an older reader.
+
 The optional WhatsApp Venues review record stays with the sealed original and its messaging settings. Count and verify it in the inventory when present. Never copy a pending check or its claim into the Roster rehearsal. Earlier backups do not require this record.
 
 **Current scope**  This is a local rehearsal for the V2 school SQLite Durable Object. The legacy Google service remains the production writer until a separate, witnessed handover. A code deployment, green test or successful rehearsal grants no change of authority.

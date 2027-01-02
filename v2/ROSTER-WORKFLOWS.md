@@ -1,5 +1,7 @@
 # Roster v0.9.9y workflow inventory
 
+**Recess placement**  The [original planner](../roster-update/public/roster-stapler-model.js) moves a placed break through adjacent lessons one period at a time. A parked break has no vacated lesson slot. Place it on continuous periods of the same total duration, including a single longer period. Check displaced cards in the Card Pit. Reset restores the original break and leaves displaced teaching for review. Follow the [synthetic checks](ROSTER-ACCEPTANCE.md) before testing a saved date.
+
 Reference build [dd51f4a2](https://github.com/Gongshang-Primary/gsis/tree/dd51f4a2d0147ae0f6c1a75f6ef4877b41da153f/roster-update/public). This is a source inspection and a checklist for a signed in reviewer. A matching tile does not prove the workflow works. Record each path as passed, blocked, changed or missing with build, role and evidence. Use disposable data in an isolated environment for mutations. Stop before any write during production inspection.
 
 ## Staff and duty workflows

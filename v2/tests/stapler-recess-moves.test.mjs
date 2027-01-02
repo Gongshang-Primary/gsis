@@ -106,6 +106,25 @@ test('a class suspension parks a whole overlapping recess once and leaves other 
   assert.equal(suspendCards(rows,'teacher','one',5,6,'Workshop')[1],rows[1]);
 });
 
+test('a parked break fits by minutes at the final bell and in reverse without relaxing grid shifts',()=>{
+  const starts=['07:00','07:30','08:00','08:15','08:30'],ends=['07:30','08:00','08:15','08:30','09:00'];
+  const rows=placeRecess([{...music,periods:'4'}],['4A'],2,3,5);
+  const move=(list,to)=>moveRecess(list,list[1],to,false,starts,ends);
+  assert.throws(()=>move(rows,4),/fit|matching/);
+  const parked=parkRecess(rows,rows[1]);
+  const placed=move(parked,4);
+  assert.equal(placed[1].periods,'4');
+  assert.equal(placed[1].defaultPeriods,'2,3');
+  assert.equal(placed[0].pit,true);
+  assert.equal(parked[0].pit,undefined);
+  assert.deepEqual(resetRecess(placed,5),[placed[0],rows[1]]);
+  const reverse=parkRecess(placed,placed[1]);
+  assert.equal(move(reverse,2)[1].periods,'2,3');
+  assert.throws(()=>move(reverse,3),/matching/);
+  assert.throws(()=>move(reverse,5),/fit/);
+  assert.throws(()=>moveRecess(reverse,reverse[1],2,false,starts,[...ends.slice(0,2),'08:10','08:30','09:00']),/gap/);
+});
+
 test('restoring a parked break checks the original duration and rejects a gap',()=>{
   const rows=placeRecess([],['4A'],0,1,5);
   const parked=parkRecess(rows,rows[0]);

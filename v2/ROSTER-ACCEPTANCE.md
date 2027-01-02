@@ -1,5 +1,12 @@
 # Roster release acceptance
 
+## Parked breaks and unequal periods · 2 January 2027 SGT
+
+1. In the [original planner](tests/roster-stapler.spec.js) use two adjacent 15 minute periods as the recess default. Park the break. Move it to one 30 minute period containing a lesson. Check the Card Pit for the displaced lesson. Save and verify that the working day still has its lesson.
+2. In the [V2 controls](tests/stapler-recess-moves.spec.js) place the break at the last bell by click, keyboard, drag and dialog. Check the teacher, room and destination times in the review. Undo and redo. Reset the break. Leave the displaced lesson parked for review.
+3. Move back from one period to two. Reject any gap, partial period or change of duration. A placed break must still advance one compatible slot at a time when moving lessons.
+4. In a synthetic school check both offline day copies, the planner JSON and the closed backup rehearsal. Verify that only Apply changes supervision. Use the [recovery procedure](ROSTER-RECOVERY.md) before any rollback.
+
 ## Identity in a Classic matrix · 2 January 2027 SGT
 
 1. Generate an original [two day matrix](tests/classic-history-fixture.mjs) with one named teacher. Give each day to a different teacher with the same name in V2. Expect Check identities on both days. Preserve the daily totals. Repeat with a different current name and the same published name.

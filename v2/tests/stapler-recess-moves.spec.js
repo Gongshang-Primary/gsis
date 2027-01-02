@@ -12,17 +12,20 @@ async function open(page,options={}) {
     return route.fulfill({path:fileURLToPath(new URL('../public'+pathname,import.meta.url))});
   });
   await page.goto('https://recess.test/');
-  await page.evaluate(async ({clash=false,start=4,length=1,forms=false})=>{
+  await page.evaluate(async ({clash=false,start=4,length=1,forms=false,split=false})=>{
     const {sharedStapler}=await import('/roster-stapler.js');
     const {placeRecess}=await import('/stapler-board.js');
     const date='2099-01-05',user={role:'admin',email:'fixture@example.org'};
     const rows=[{id:'music',periods:forms || length===1?'2':'6',subject:'Music',className:'P4A / 4B · Blue',
       teachers:['one','two'],venue:'Hall',suspended:false}];
     if (clash) rows.push({id:'art',periods:'3',subject:'Art',teachers:['two'],className:'6A',venue:'Lab',suspended:false});
+    if (split) rows[0].periods='4';
     const lessons=placeRecess(rows,forms ? ['4A','Orchid','4 Dance','4B'] : ['4A','4B'],start,start+length-1);
     const state={date,canApply:true,canEdit:true,canConfirm:true,revision:1,version:1,initialised:true,
       requests:[],sponsors:[],history:[],emptyClasses:['4A','4B'],lessons,startLessons:lessons,operational:rows,
       staff:[{id:'one',name:'One'},{id:'two',name:'Two'}]};
+    if (split) Object.assign(state,{starts:['07:00','07:30','08:00','08:15','08:30'],
+      ends:['07:30','08:00','08:15','08:30','09:00'],endOfDayMinutes:540});
     if (forms) Object.assign(state,{emptyClasses:['4A','Orchid','4B'],customClasses:['4 Dance'],
       formLevels:[{name:'4A',level:4},{name:'Orchid',level:4},{name:'4B',level:5}]});
     const ctx={user,status(){},stapler:async ({action})=>{
@@ -120,6 +123,44 @@ test('Recess level movement identifies every affected class before it parks a le
   await button('Undo').click();
   await expect(cell('4A P2')).toContainText('Music');
   await expect(pit).toContainText('Card Pit (0)');
+});
+
+for (const method of ['click','drag','keyboard','dialog']) test('Parked half hour at the final bell via '+method,async({page})=>{
+  const {button,cell,pit}=await open(page,{split:true,start:2,length:2});
+  await cell('4A P2').getByRole('button').click();
+  await button('Send to Pit').click();
+  const parked=pit.getByRole('button',{name:/Recess · 4A · P2,3/});
+  const destination=cell('4A P4');
+  if (method==='drag') await parked.dragTo(destination);
+  if (method==='click') {
+    await parked.click();
+    await destination.getByRole('button',{name:/Music/}).click();
+  }
+  if (method==='keyboard') {
+    await parked.press('Enter');
+    await destination.press('Enter');
+  }
+  if (method==='dialog') {
+    await button('Manage recess').click();
+    await button('4A · Card Pit · P2,3').click();
+    await page.getByLabel('Start at').selectOption('4');
+    await button('Place recess').click();
+  }
+  const review=page.getByRole('dialog',{name:'Review recess change'});
+  await expect(review).toContainText('Music');
+  await expect(review).toContainText('08:30 to 09:00');
+  await review.getByRole('button',{name:'Move to Card Pit'}).click();
+  await expect(destination).toContainText('Recess');
+  await expect(pit).toContainText('Music');
+  await expect(cell('4B P2')).toContainText('Recess');
+  await button('Undo').click();
+  await expect(parked).toBeVisible();
+  await expect(destination).toContainText('Music');
+  await button('Redo').click();
+  await button('Manage recess').click();
+  await button('Reset recesses').click();
+  for (const p of [2,3]) await expect(cell('4A P'+p)).toContainText('Recess');
+  await expect(pit).toContainText('Music');
 });
 
 test('A parked recess can be placed from the Pit or reset after a class suspension',async ({page})=>{
