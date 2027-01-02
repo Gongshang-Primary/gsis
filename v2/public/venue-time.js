@@ -14,6 +14,14 @@ export function requiresApproval(room, later = false, prior) {
   return policy === 'approval' || (policy === 'notify' && !!later);
 }
 
+// Status is the result of an amendment. It cannot by itself justify
+// asking the owner to approve the same occurrence again.
+export function sameBookingDetails(prior, next) {
+  return ['room','date','from','to'].every(key=>prior[key]===next[key]) &&
+    prior.purpose.trim()===next.purpose.trim() && prior.size===Number(next.size || 0) &&
+    prior.owner.toLowerCase()===(next.owner || prior.owner).trim().toLowerCase();
+}
+
 // Singapore calendar dates have fixed 24 hour days. Compare at minute
 // resolution so a room's turnaround can extend into the adjacent date.
 export const dayMinutes = 1440;

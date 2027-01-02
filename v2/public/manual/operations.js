@@ -553,7 +553,7 @@ const venues = {
         'After a change to the baseline or applied suspended timetable, refresh My bookings and check Cancelled bookings. A new clash cancels the affected confirmed booking unless it has already ended. Shared spaces and buffers count. Other dates in a series stay booked if they do not clash.',
         'Look for “Cancelled · Baseline timetable conflict” or “Cancelled · Suspended timetable conflict”. Book another available room. Email and WhatsApp notices explain which timetable changed. Check the website even if no notice arrives.',
         'An existing pending request still needs a decision when you amend it in the same room. If you move it, check the new room’s policy. Keep the first occurrence before the others. To change the order, review the affected bookings with the room owner first.',
-        'Choose Amend to change one occurrence. Select whole periods for the changed booking. Check the approval message before saving.',
+        'Choose Amend to change one occurrence. Select whole periods for the changed booking. Check the approval message before saving. If all details match the original, the action stays disabled. Choose Cancel to close the form and keep the current approval.',
         'To release one date, choose Cancel and confirm with Cancel booking.',
         'To release this and later active bookings in the same series, choose Cancel remaining. Check every listed date, room and period before selecting Cancel series. A later booking may have moved to a different room.',
         'Check Cancelled bookings and the dates left in Upcoming. A cancelled or declined entry cannot be amended.'

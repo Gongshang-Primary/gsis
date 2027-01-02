@@ -8,7 +8,7 @@ import {
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { unitKey } from './venue-fields.js';
-import { bookingEnded, firstOccurrences, interval, spaceMatcher, requiresApproval, roomPolicy, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
+import { bookingEnded, firstOccurrences, interval, spaceMatcher, requiresApproval, roomPolicy, sameBookingDetails, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
   today,
@@ -477,6 +477,7 @@ export function mount(root, ctx) {
         if (v.from >= v.to) throw Error('Choose an end period at or after the start period.');
         const target = room(v.room);
         if (!target) throw Error('Choose a venue.');
+        if (regular && b && sameBookingDetails(b,v)) throw Error('No changes to this booking.');
         for (let i = 0; i < occurrences; i++) {
           const when = plusDays(v.date, i * 7);
           if (regular && timetable(when).some((item) => overlaps(target, item, v.from, v.to, when)))
@@ -544,10 +545,18 @@ export function mount(root, ctx) {
       inputs.room.closest('label').after(result);
       const seriesReview = el('section', null, 'venue-series-review');
       inputs.repeat?.closest('label').after(seriesReview);
+      const submit=inputs.room.form.querySelector('button.primary');
+      const cancel=submit.parentElement.querySelector('button[type=button]');
       const update = () => {
+        // The form locks both actions while saving. Edits during that
+        // request must not allow a second submission.
+        if (cancel.disabled) return;
         const count = Number(inputs.repeat?.value || 1);
-        inputs.room.form.querySelector('button.primary').textContent = action(inputs.room.value);
-        result.textContent = (later || b?.status === 'Pending') && pending(inputs.room.value)
+        submit.textContent=action(inputs.room.value);
+        const unchanged=b && sameBookingDetails(b,Object.fromEntries(
+          Object.entries(inputs).map(([key,field])=>[key,field.value])));
+        if (b) submit.disabled=unchanged;
+        result.textContent = b && pending(inputs.room.value)
           ? 'Changes to this occurrence need approval.'
           : pending(inputs.room.value)
             ? 'Approval required for each date.'
@@ -557,12 +566,13 @@ export function mount(root, ctx) {
                 ? 'Confirms immediately if available. The booking appears in Owner notices.'
                 : 'Confirms immediately if available.';
         if (b?.series) result.textContent += ' Keep the first occurrence ahead of all later dates.';
+        if (unchanged) result.textContent='This booking stays '+b.status.toLowerCase()+'. '+result.textContent;
         const clashes = reviewSeries(seriesReview, inputs, count, pending);
         if (inputs.repeat) inputs.repeat.setCustomValidity(clashes ? 'Resolve the marked dates before booking.' : '');
         if (clashes) result.textContent = 'Check ' + clashes + (clashes === 1 ? ' date' : ' dates') +
           ' before booking. Change the room, date or time.';
       };
-      for (const field of [inputs.room, inputs.date, inputs.from, inputs.to, inputs.repeat])
+      for (const field of b ? Object.values(inputs) : [inputs.room,inputs.date,inputs.from,inputs.to,inputs.repeat])
         field?.addEventListener('input', update);
       update();
     }
