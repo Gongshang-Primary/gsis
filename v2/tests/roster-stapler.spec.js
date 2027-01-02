@@ -3915,6 +3915,8 @@ test('Dated timetable rows preview, undo and save separate instructions without 
     await expect(d).toContainText('Alex · Gate duty');
     const totals='Active lessons · Teacher POV 4 · Class POV 2';
     await d.getByText('Active lessons · Teacher POV 3 · Class POV 1',{exact:true}).click();
+    await expect(d).toContainText('Teacher periods without a class 2 · Shared across classes 0 · Extra class appearances 0');
+    await expect(d.getByText('Day notes 1 · Duty instructions 1 · Teacher periods with instructions 2')).toBeVisible();
     await d.getByText('Other duties without a class (1)',{exact:true}).click();
     await expect(d.locator('details[open] li').filter({hasText:'Gate duty'}).first()).toBeVisible();
     await d.getByRole('checkbox').check();
@@ -3948,6 +3950,7 @@ test('Dated timetable rows preview, undo and save separate instructions without 
     await click('Save draft');
     await expect(main).toContainText('Saved draft · Version 1');
     await expect(main.getByText(totals,{exact:true})).toBeVisible();
+    await expect(main.getByText('Day notes 1 · Duty instructions 1 · Teacher periods with instructions 2')).toBeVisible();
     const saved=model.request(admin,'stapler',{date,action:'read'});
     expect(saved.version).toBe(1);
     expect(saved.confirmedVersion).toBeFalsy();
