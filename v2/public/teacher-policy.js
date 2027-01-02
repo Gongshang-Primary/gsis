@@ -147,3 +147,16 @@ export function teacherErrors(rows, plan) {
   for (const matches of seen.values()) if (matches.length > 1) issues.push(...matches);
   return issues;
 }
+export function affectedByStatus(plan) {
+  const placed = new Set([
+    ...(plan.ip?.assignments || []).map((a) => a.teacherId),
+    ...plan.safety.flatMap((slot) => Object.values(slot.teachers)),
+    ...Object.values(plan.placements || {}).flatMap((grid) =>
+      Object.values(grid).flatMap((roles) => Object.values(roles).flat()),
+    ),
+  ]);
+  const links = new Set([...Object.keys(plan.span || {}), ...Object.values(plan.span || {})]);
+  return (teacher, status) =>
+    (teacher.status === 'Deploy' && status !== 'Deploy' && placed.has(teacher.id)) ||
+    (teacher.status !== 'Inactive' && status === 'Inactive' && links.has(teacher.id));
+}

@@ -420,8 +420,8 @@ export class School extends DurableObject {
       const state = this.ctx.storage.transactionSync(() =>
         this.store.apply(user, action, body, locks),
       );
-      if (action === 'publication-review') return json(state);
-      if (!state.publicationReplay) this.send({ type: 'changed' });
+      if (action === 'publication-review' || action === 'contact-pull-review') return json(state);
+      if (!state.publicationReplay && !state.pullReplay) this.send({ type: 'changed' });
       if (state.publicationReceipt?.cancellations) await this.scheduleExpiry();
       return json(this.state(user, state));
     } catch (error) {

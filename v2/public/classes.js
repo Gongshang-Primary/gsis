@@ -1,3 +1,5 @@
+import { pullLabel, reviewPull } from './contact-pull.js';
+import { affectedByStatus } from './teacher-policy.js';
 import { readerSheet } from './published-view.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { rowName } from './ip-policy.js';
@@ -536,7 +538,36 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   let refreshing = false;
   const contactsButton = isTeacher ? button('Refresh from Contacts', refreshContacts) : null;
   const linkButton = isTeacher ? button('Add from Contacts', linkContact) : null;
-  if (contactsButton) get('add').after(contactsButton, linkButton);
+  const pullButton = isTeacher ? button('Pull latest Contacts', pullContacts) : null;
+  const lastPull = isTeacher ? el('small') : null;
+  if (contactsButton) {
+    contactsButton.title = 'Preview names and statuses locally. Use Pull latest Contacts to record a complete review.';
+    get('add').after(contactsButton, linkButton, pullButton, lastPull);
+  }
+  async function pullContacts() {
+    const revision = ctx.plan.revision;
+    const stale = () => paused() || edits.length || ctx.user.role !== 'admin' ||
+      ctx.plan?.id !== planId || ctx.plan.revision !== revision;
+    if (refreshing || stale()) return;
+    refreshing = true;
+    pullButton.textContent='Fetching Contacts…';
+    paint();
+    try {
+      const target = {id:planId,revision};
+      const review = await ctx.request('contact-pull-review', target);
+      if (stale()) throw Error('The draft or access changed. Pull again.');
+      if (review.revision !== revision || !review.source?.epoch || !Array.isArray(review.rows) ||
+          review.rows.length + review.draftOnly !== rows.length)
+        throw Error('Incomplete Contacts response. Retry the pull.');
+      reviewPull(ctx,target,review,stale);
+    } catch (error) {
+      if (!destroyed) ctx.alert(error.message);
+    } finally {
+      refreshing = false;
+      pullButton.textContent='Pull latest Contacts';
+      if (!destroyed) paint();
+    }
+  }
   async function linkContact() {
     const revision = ctx.plan.revision;
     const stale = () => paused() || edits.length || ctx.user.role !== 'admin' ||
@@ -909,6 +940,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     get('redo').disabled = paused() || !redo.length;
     if (contactsButton) {
       contactsButton.hidden = ctx.user.role !== 'admin';
+      pullButton.hidden = contactsButton.hidden;
+      pullButton.disabled = paused() || dirty || refreshing;
+      pullButton.title = dirty ? 'Save or discard edits before pulling Contacts.' : '';
+      lastPull.hidden = ctx.user.role === 'user';
+      lastPull.textContent = pullLabel(ctx.state?.contactPulls?.[planId]);
       linkButton.hidden = contactsButton.hidden || ctx.state?.published?.id === planId;
       linkButton.disabled = paused() || dirty || refreshing || rows.length >= 500;
       linkButton.title = dirty ? 'Save or discard edits before adding a contact.' : '';
@@ -1404,22 +1440,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     let clearAssignmentsRevision;
     if (isTeacher) {
       const plan = ctx.plan;
-      const placed = new Set([
-        ...(plan.ip?.assignments || []).map((a) => a.teacherId),
-        ...plan.safety.flatMap((slot) => Object.values(slot.teachers)),
-        ...Object.values(plan.placements || {}).flatMap((grid) =>
-          Object.values(grid).flatMap((roles) => Object.values(roles).flat()),
-        ),
-      ]);
-      const links = new Set([...Object.keys(plan.span || {}), ...Object.values(plan.span || {})]);
-      const affected = base.filter((t) =>
-        rows.some(
-          (r) =>
-            r.id === t.id &&
-            ((t.status === 'Deploy' && r.status !== 'Deploy' && placed.has(t.id)) ||
-              (t.status !== 'Inactive' && r.status === 'Inactive' && links.has(t.id))),
-        ),
-      );
+      const removes = affectedByStatus(plan);
+      const status = new Map(rows.map((row) => [row.id, row.status]));
+      const affected = base.filter((t) => status.has(t.id) && removes(t, status.get(t.id)));
       if (affected.length) {
         if (
           !confirm(

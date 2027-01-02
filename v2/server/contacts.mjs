@@ -1,3 +1,4 @@
+import { preferredValue } from './contact-preferred.mjs';
 import { setupContactsSource, contactsVersion } from './contacts-source.mjs';
 import { designation } from '../public/contacts-signature.js';
 import { linkChoices } from './teacher-link.mjs';
@@ -98,6 +99,7 @@ const emailPattern = /^[a-z0-9][a-z0-9._+-]*@gsps\.edu\.sg$/;
 const codes = ['Art', 'CL', 'TL', 'ML', 'SS', 'Sci', 'Music', 'EL', 'Math', 'PHE'];
 const domains = { email: 'gsps.edu.sg', icon: 'moe.edu.sg', ces: 'schools.gov.sg' };
 function validated(key, raw) {
+  if (key === 'preferredName') return preferredValue(raw);
   let value = string(raw, 150);
   if (!value) return '';
   if (key === 'directoryMk' && value !== 'MK') throw new Problem('Choose MK or leave blank.');
@@ -116,8 +118,6 @@ function validated(key, raw) {
     value = value.replace(/\s/g, '');
     if (!/^[89]\d{7}$/.test(value)) throw new Problem('Enter an eight digit mobile number starting with 8 or 9, or leave it blank.');
   }
-  if (key==='preferredName' && /[\x00-\x1f\x7f]/.test(value))
-    throw new Problem('Use one line for your preferred name.');
   if (key === 'ext' && !/^\d{1,8}$/.test(value)) throw new Problem('Enter a numeric extension.');
   if (
     ['dayOfBirth', 'monthOfBirth'].includes(key) &&

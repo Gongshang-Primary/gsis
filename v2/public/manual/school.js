@@ -98,6 +98,8 @@ const deploy = {
         'If another planner changes the same field, compare Saved and Mine. Choose Use saved or Keep mine before saving. Edits to other fields stay in your draft.',
         'Choose Deploy for staff available for assignment, Active for current staff outside deployment or Inactive for former staff.',
         'As an Admin, use Add from Contacts to select an existing contact. Add to saved draft writes the record directly. For Refresh from Contacts, review the proposed names and statuses before Apply to draft.',
+        'For a complete review, save or discard local edits first. As an Admin choose Pull latest Contacts. Compare the saved and latest revisions. Select the draft or Contacts value for each difference. Check names, statuses and any assignments that would be removed.',
+        'Open Other matches to review preferred names. Save pull to draft records the review time in Singapore and the Contacts revision. It leaves the published directory alone. If the reply is lost, choose Retry save. If the directory or draft changed, close and pull again.',
         'Open Exclusions. Use one row per teacher and mark the excluded levels from P1 to P6 with an ×. Add any necessary notes.',
         'Check Span of Control and select Save changes. Review warnings in Info › Checks.'
       ], ['If a staff member is missing from a teacher picker, check the loaded plan, the staff status and the relevant exclusions before adding another record.']),

@@ -479,7 +479,7 @@ async function mutate(op, data) {
       selected = null;
       page = 'Plans';
     }
-    if (updated && !['publish', 'duplicate', 'republish', 'users', 'pal-access'].includes(op)) {
+    if (updated && !['publish', 'duplicate', 'republish', 'users', 'pal-access', 'pull-contacts'].includes(op)) {
       reversals.set(updated.id, {
         revision: updated.revision,
         action: op === 'undoSave' ? 'redoSave' : 'undoSave',

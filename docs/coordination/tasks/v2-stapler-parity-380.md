@@ -359,3 +359,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Contacts revision at publication
 
 [Reject directory changes between Deploy review and publication](v2-deploy-contact-source-527.md)
+
+### 3 January 2027 · Contacts pull
+
+[Record a complete reviewed Contacts pull for each saved Deploy plan](v2-deploy-contacts-pull-528.md)

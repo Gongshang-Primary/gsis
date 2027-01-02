@@ -1,3 +1,4 @@
+import { setupPull, pullStatus, pullReview, pullReplay, preparePull } from './contact-pull.mjs';
 import { setupContactsSource } from './contacts-source.mjs';
 import { readerState } from './deploy-reader.mjs';
 import { setupPublications, publicationRequest, checkPublication, recordPublication } from './publication.mjs';
@@ -23,9 +24,11 @@ import { ambiguousPal, setupPal, palAccess, changePalAccess, canEditPal, require
 import { manualPal, canOverridePal, overridesPal } from '../public/ip-policy.js';
 import { mergeOrderedRows, Problem, string } from './classes.mjs';
 
-const adminOnly = new Set(['link-teacher', 'delete', 'refresh', 'recover']);
+const adminOnly = new Set(['link-teacher', 'delete', 'refresh', 'recover', 'pull-contacts', 'contact-pull-review']);
 export const operations = [
   'link-teacher',
+  'contact-pull-review',
+  'pull-contacts',
   'recover',
   'republish',
   'publication-review',
@@ -164,6 +167,7 @@ export class Store {
     sql.exec('CREATE INDEX IF NOT EXISTS plan_history ON audit(plan)');
     setupPublications(sql);
     setupContactsSource(sql);
+    setupPull(sql);
   }
 
   read(user, internal = false) {
@@ -205,6 +209,7 @@ export class Store {
     }
     const result = { user, plans, published };
     if (internal) return result;
+    if (user.role !== 'user') result.contactPulls=pullStatus(this.sql);
     result.palAccess = palAccess(this.sql,user,plans);
     if (user.role !== 'admin') result.publishedReports = readerState(user,published).plans[0]?.reports ?? [];
     if (user.role === 'user') {
@@ -229,6 +234,10 @@ export class Store {
       requirePalAdmin(user,palEditor);
       const permitted = ['expectedActor','id','revision','clientId',action==='pal'?'enabled':'changes'];
       if (Object.keys(body).some(key=>!permitted.includes(key))) throw new Problem('Save PAL changes separately.');
+    }
+    if (action==='pull-contacts') {
+      const receipt=pullReplay(this.sql,user,body);
+      if (receipt) return {...this.read(user),pullReceipt:receipt,pullReplay:true};
     }
     const preview = action === 'publication-review';
     if (preview) action = body.edition === undefined ? 'publish' : 'republish';
@@ -325,12 +334,14 @@ export class Store {
         throw new Problem('Another user is editing this cell.', 409);
       }
     };
+    if (action==='contact-pull-review') return pullReview(this.sql,source);
+    let pull;
     const originalState = source ? structuredClone(source) : null;
     let plan = source;
     let detail;
     const reconcile =
       plan?.ip?.rows &&
-      ['classes', 'subjects', 'types', 'loads', 'teachers', 'venues', 'pal'].includes(action);
+      ['classes', 'subjects', 'types', 'loads', 'teachers', 'pull-contacts', 'venues', 'pal'].includes(action);
     const prior = reconcile && {
       subjects: [...plan.subjects],
       classes: [...plan.classes],
@@ -513,6 +524,13 @@ export class Store {
         detail = linkTeacher(this.sql, plan, published, body);
         refreshTeachers(plan, true);
         break;
+      case 'pull-contacts': {
+        pull=preparePull(this.sql,plan,body,checkLock);
+        mergeTeachers(plan,pull.changes,checkLock,body.clearAssignmentsRevision,user);
+        checkPlacedTeachers(plan);
+        detail='Reviewed Contacts revision ' + body.source.revision + ' · ' + pull.changes.length + ' teacher rows changed';
+        break;
+      }
       case 'teachers': {
         const changes = mergeTeachers(plan, body.edits, checkLock, body.clearAssignmentsRevision, user, body.revision === plan.revision);
         checkPlacedTeachers(plan);
@@ -656,7 +674,7 @@ export class Store {
         );
         return this.read(user);
     }
-    if (['teachers', 'groups', 'appointments', 'memberships', 'subjects', 'specifics'].includes(action))
+    if (['teachers', 'pull-contacts', 'groups', 'appointments', 'memberships', 'subjects', 'specifics'].includes(action))
       refreshTeachers(plan, true);
     if (reconcile) {
       const changes = reconcileIP(
@@ -673,7 +691,7 @@ export class Store {
       throw new Problem('Remove the duplicate reporting contact in Span before adding that teacher.', 409);
     // A change of status or SL membership affects only the direct links concerned.
     if (
-      ['teachers', 'groups', 'memberships', 'appointments'].includes(action) &&
+      ['teachers', 'pull-contacts', 'groups', 'memberships', 'appointments'].includes(action) &&
       Object.keys(plan.span).length
     ) {
       const staff = officers(plan);
@@ -689,6 +707,7 @@ export class Store {
     }
     if (originalState && action !== 'duplicate') {
       if (
+        action === 'pull-contacts' ||
         action === 'link-teacher' ||
         action === 'publish' ||
         body.removals?.length ||
@@ -698,7 +717,7 @@ export class Store {
         action === 'redoSave'
       )
         snapshot(this.sql, originalState, user, action);
-      if (body.clientId && action !== 'publish')
+      if (body.clientId && action !== 'publish' && action !== 'pull-contacts')
         this.sql.exec(
           'INSERT OR REPLACE INTO reversals VALUES(?,?,?,?,?,?)',
           plan.id,
@@ -725,6 +744,10 @@ export class Store {
       JSON.stringify({ ...plan, audit: [] }),
     );
     this.sql.exec('INSERT INTO audit(plan,data) VALUES(?,?)', plan.id, JSON.stringify(event));
+    if (pull) {
+      const pullReceipt=pull.save(plan,user.email);
+      return {...this.read(user),pullReceipt};
+    }
     if (action === 'publish') {
       const publicationReceipt = recordPublication(this.sql, publication, {
         ...plan, audit: [], publishedAt: event.at, publishedBy: user.email,

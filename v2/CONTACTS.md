@@ -1,5 +1,11 @@
 # GSiS Contacts V2
 
+In Deploy › Teachers, **Refresh from Contacts** stages selected name and status changes locally. **Pull latest Contacts** compares every linked teacher with the saved draft. Only administrators can save this review. Save or discard local edits first. Match by permanent staff identity, never by display name. Add missing staff separately with **Add from Contacts**.
+
+Review Basic Name, effective Status and Preferred Name. Choose explicitly when the draft and Contacts disagree. Check the list before removing assignments. **Save pull to draft** writes one saved revision with a Singapore time and Contacts revision. A directory or plan change during review blocks the save. **Retry save** repeats the same choices after an interrupted reply. A preview, local edit or partial comparison cannot record a successful pull.
+
+Preferred name choices are private to the administrator review until publication. They stay out of the planning grid, spreadsheet, recovery history and public plan data. Saving a pull leaves existing publications and the current Contacts profile intact.
+
 Deploy shows the Contacts revision checked when you open Publish or Republish. A saved profile change, including a teacher’s own edit, invalidates an earlier review. Reopen the review and check the directory again. A repeated save receipt leaves the revision unchanged.
 
 Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [Contacts v0.9](https://contacts.gsps.edu.sg/) for current staff. The existing /temp/ bookmark also works. Each page shows its data source in the top bar.
