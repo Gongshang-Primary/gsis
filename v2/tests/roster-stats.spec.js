@@ -174,6 +174,9 @@ test('Released school presets use complete periods and display missing calendar 
   await expect(page.getByLabel('From date')).toHaveValue('2026-09-14');
   await expect(page.getByLabel('To date')).toHaveValue('2026-11-20');
   await expect(page.locator('details')).toContainText('0 of 68 calendar dates');
+  const archive=page.getByRole('link',{name:'View earlier Google history (read only)'});
+  await expect(archive).toHaveAttribute('href','https://roster.gsps.edu.sg/archive.html');
+  await expect(page.locator('details')).toContainText('Statistics · SMC / Admin');
   await expect(page.locator('details')).toContainText('Do not assume zero activity');
   await page.getByLabel('Past ranges').selectOption('semester');
   await expect(page.getByLabel('From date')).toHaveValue('2026-06-29');

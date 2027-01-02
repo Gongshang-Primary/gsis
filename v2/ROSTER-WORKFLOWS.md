@@ -162,3 +162,9 @@ In the officer comparison, a uniquely matched replacement with identical lesson 
 1. With editing access and permission to manage plan staff, select **Add teacher**. On a saved or untouched plan, choose a published timetable name and **Review published link**. Check the name in **Plan staff**. **Save staff revision** writes a new plan revision and returns to both grids.
 2. For a local change, use **Add selected teacher** or **Add new teacher**. The person stays a planning guest even if the displayed name matches a published teacher. Review any cards, then use **Save to online**. If there is an eligible published match, choose **Plan staff** in the planner. Select **Link a planning teacher**, check both names and the card counts, then save the staff revision.
 3. If no match is available, check Deploy or reassign the guest’s lessons before Apply. Card Pit, recess and suspension markers alone do not require a link. A new staff revision must be confirmed separately. No step here creates a Contacts entry or changes the working day.
+
+## Earlier Google history
+
+In My Relief Duties choose **View earlier Google history (read only)**. Official Roster opens in a new tab and checks the existing account. The archive starts with My relief history. Its coverage notice determines the cutoff. Choose **My Calculations** for earlier figures or **Statistics · SMC / Admin** for an authorised date range. The same route is in V2 under **My calculations** and **Statistics → Data coverage**.
+
+Keep the Google archive, newer official Roster dates and V2 publications separate. A gap in one source does not establish zero duties. Opening a link does not import balances or change availability.
