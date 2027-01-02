@@ -196,10 +196,24 @@ test('Duty edits share a lock across teacher and class views and save only the f
     await leave();
     await expect(card).toContainText('Manual blank');
     await expect(a.locator('.ops-absence-fraction')).toHaveText('2');
-    await action('No relief needed').click();
-    await leave();
-    await expect(card).toContainText('No relief');
-    await expect(a.locator('.ops-absence-fraction')).toHaveText('1');
+    // Let the real socket deliver the saved cell while the HTTP receipt is
+    // still in transit. A fresh control must not silently drop the next edit.
+    let deliver;
+    const receipt=new Promise(resolve=>{deliver=resolve;});
+    await a.route('**/roster/api/save',async route=>{
+      const response=await route.fetch();
+      await receipt;
+      await route.fulfill({response});
+    },{times:1});
+    try {
+      await action('No relief needed').click();
+      await leave();
+      await expect(card).toContainText('No relief');
+      await expect(a.locator('.ops-absence-fraction')).toHaveText('1');
+      await expect(action('Return to auto')).toBeDisabled();
+      await expect(pick('C')).toBeDisabled();
+    } finally { deliver(); }
+    await expect(action('Return to auto')).toBeEnabled();
     await action('Return to auto').click();
     await leave();
     await expect(a.locator('.ops-absence-fraction')).toHaveText('2');

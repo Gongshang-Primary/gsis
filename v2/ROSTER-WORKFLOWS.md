@@ -416,3 +416,6 @@ Check the scope for new dates and Save changes. If Deploy changed, refresh and r
 ### Duty summary retries
 
 A rejected summary may have one authorised retry. The history keeps both records. A retry still sending or with an uncertain result holds subsequent summaries for that officer and date, even if peer cover changes. Review the provider result first. Never repeat an uncertain send. A later slot can send a material update to other verified officers.
+### Receiving a duty edit
+
+When you leave the period or press Enter, wait for Duty saved and its revision before choosing another teacher. Other officers can see the new choice while your receipt is on the way. New choices in this editor remain unavailable until the receipt arrives. For an uncertain result, use Retry decision to check the same request. The original period and revision stay attached.
