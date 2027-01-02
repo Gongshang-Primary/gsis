@@ -523,3 +523,8 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. In a synthetic school, [choose a published teacher](tests/roster-stapler.spec.js) before local edits. Opening the review must leave the version unchanged. Save a staff revision, then verify the planner reopens with the linked teacher.
 2. Open a saved guest lesson and a second card in the Pit. Check the reminder before Confirm. Select both teachers in Plan staff. Verify the alias, placed lesson and parked card survive linking. Recheck the original working day.
 3. [Use the built Worker](tests/roster-stapler-worker.spec.js) to add a local guest and place a lesson. Save without confirmation. Verify the reminder before Apply. Reopen in a new session. Repeat sponsorship, loss of access, changed published edition and the phone picker.
+
+## Read only archive access · 2 January 2027 SGT
+
+1. [My Relief Duties](tests/roster-personal-history.spec.js) shows the earlier history route even before opening V2 publication history. Verify the fixed official archive URL, new tab and no referrer. Check that opening the V2 page itself makes no archive request.
+2. Check [Statistics](tests/roster-stats.spec.js) across a range with missing V2 dates and [My calculations](tests/roster-transparency.spec.js) on a phone. Each opens the same archive with guidance for the appropriate view. Never forward staff, date, session or booking data in the URL. Record authenticated archive coverage separately.

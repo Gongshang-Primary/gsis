@@ -4,6 +4,7 @@ import { periods, publishedCounts, publishedEvidence } from './suite-roster-poli
 import { openingEligible } from './roster-opening-source.js';
 import { knownOpening } from './roster-opening-record.js';
 import { historyReview } from './roster-history-review.js';
+import { archiveLink } from './roster-archive.js';
 
 const measures = [['absent', 'Known timetable periods absent'], ['relief', 'Cover periods'], ['combined', 'Combined'], ['charged', 'R used']];
 const absenceDays = daily => ['absentDays',daily ? 'Teachers absent on timetable' : 'Timetable absence days'];
@@ -480,6 +481,7 @@ export function statistics(ui, ctx, date, state) {
   const hint = el('p','','hint'), results = el('div'), pager = el('div',null,'toolbar');
   const evidence = el('details'), heading = el('summary'), notes = el('p');
   evidence.append(heading,notes);
+  if (!ctx.offline) evidence.append(archiveLink('Statistics · SMC / Admin'));
   ui.tools.after(hint,evidence,results,pager);
   function draw() {
     const matrix = state.group==='matrix', annual=state.group==='annual', daily=state.group==='date';

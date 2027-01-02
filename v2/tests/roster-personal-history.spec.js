@@ -56,6 +56,11 @@ async function open(page, intercept=()=>{}) {
 test('Updates precede the personal timetable even without duties. Empty history is scoped and loaded only on request',async({page})=>{
   const {requests,unexpected}=await open(page);
   await expect(ui(page)).toContainText(/Updates to acknowledge.*No outstanding updates.*My published duty history.*Your timetable/s);
+  const archive=page.getByRole('link',{name:'View earlier Google history (read only)'});
+  await expect(archive).toHaveAttribute('href','https://roster.gsps.edu.sg/archive.html');
+  await expect(archive).toHaveAttribute('target','_blank');
+  await expect(archive).toHaveAttribute('rel','noopener noreferrer');
+  await expect(archive).toBeVisible();
   expect(requests).toEqual([]);
   await expand(page);
   await expect(panel(page)).toContainText('No verified duty publications to show.');

@@ -7,6 +7,7 @@ import { dateLabel, personalTimetable } from './roster-personal-timetable.js';
 import { schoolInterval } from './roster-period-time.js';
 import { publicationLabel } from './roster-publication-label.js';
 import { personalHistoryPanel } from './roster-personal-history.js';
+import { archiveLink } from './roster-archive.js';
 import { personalDutyTable } from './roster-personal-duties.js';
 
 function coverLabel(row) {
@@ -352,7 +353,10 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     receipts(updates,'Acknowledgement history', dates.filter(day => ctx.waDuties[day].acknowledged).reverse());
     content.append(updates);
   }
-  if (ctx.personalHistory && !ctx.brief) content.append(personalHistoryPanel(ctx));
+  if (ctx.personalHistory && !ctx.brief) {
+    if (!ctx.offline) content.append(archiveLink());
+    content.append(personalHistoryPanel(ctx));
+  }
   if (!selected && timetable) content.append(timetable);
   function section(title, empty, items, target=content) {
     const host = el('section');

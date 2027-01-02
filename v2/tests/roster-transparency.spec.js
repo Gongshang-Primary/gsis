@@ -56,6 +56,9 @@ test('How relief works uses the school rules and retries an account bound calcul
   await expect(page).toHaveURL(/#Learn$/);
   await expect(prompt).toBeVisible();
   const review=page.locator('details').filter({hasText:'My calculations'});
+  await expect(review.getByRole('link',{name:'View earlier Google history (read only)'}))
+    .toHaveAttribute('href','https://roster.gsps.edu.sg/archive.html');
+  await expect(review).toContainText('choose My Calculations');
   await expect(review).toContainText('Current weekly relief quota · 45 R');
   await expect(review.locator('.school-equation math').last()).toHaveAttribute('aria-label',/ = 45$/);
   await expect(review).toContainText('Opening 7.5 R · 1 duty · 1 R charged');

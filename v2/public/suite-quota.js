@@ -4,6 +4,7 @@ import { button, el, modal } from './ui.js';
 import { plusDays } from './suite-calendar-ui.js';
 import { defaultQuotaSettings, validateQuotaSettings, calculateQuotas, openingCap, rosterGroup } from './roster-quota.js';
 import { groups } from './suite-roster-policy.js';
+import { archiveLink } from './roster-archive.js';
 
 const round = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : '');
 const known = (v) => v !== null && v !== undefined && v !== '';
@@ -284,6 +285,7 @@ export function personalCalculation(ctx,date,expanded,{explain=false}={}) {
   const status = el('p');
   status.setAttribute('role','status');
   panel.append(el('summary','My calculations'),status,content);
+  if (!ctx.offline) panel.append(archiveLink('My Calculations'));
   const {revision} = ctx;
   let started = false;
   async function read() {
