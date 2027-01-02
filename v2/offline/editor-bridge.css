@@ -1,5 +1,6 @@
 /* Keep both projections visible between the controls and the resize grip. */
 main { padding:8px 14px; }
+.planner-grid .planner-tile strong { overflow-wrap:anywhere; }
 [data-stapler-app] { min-width:0; }
 [data-stapler-message]:empty { display:none; }
 [data-stapler-message]:not(:empty) { margin:5px 0; }
@@ -23,7 +24,6 @@ main { padding:8px 14px; }
   .planner-grid { --slot:clamp(84px,calc((100vw - 458px) / var(--slots,17)),116px); }
   .planner-grid :is(td,th):not(.planner-name) { width:var(--slot); min-width:var(--slot); max-width:var(--slot); }
   .planner-grid .planner-tile { width:100%; min-width:0; max-width:100%; }
-  .planner-grid .planner-tile strong { overflow-wrap:anywhere; }
   .planner-grid [data-period-apply] { display:block; width:100%; min-height:24px; padding:2px; margin-top:2px; }
   .planner-grid :is(thead,tfoot) th:not(.planner-name) { line-height:1.25; font-size:10px; }
   .planner-grid td, .planner-grid th { overflow-wrap:anywhere; }

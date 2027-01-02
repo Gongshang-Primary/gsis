@@ -1984,6 +1984,27 @@ test('Card Pit keyboard placement skips original only class rows in both grids',
   } finally {model.db.close();}
 });
 
+test('A long teacher name wraps on the original comparison cards at phone width',async({page})=>{
+  const teacher='LongUnbrokenTeacherNameForThePhoneComparison';
+  const model=school([],true,day=>{day.staff[0].name=teacher;});
+  try {
+    await page.setViewportSize({width:390,height:820});
+    const {click}=await open(page,model,admin);
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const cell=(pane,n)=>frame.locator('[data-pane="'+pane+'"] tbody tr').first().locator('[data-period="'+n+'"]');
+    await cell('teacher',0).locator('[data-tile]').click();
+    await cell('teacher',2).click();
+    for (const pane of ['teacher','class']) {
+      const ghost=cell(pane,0).locator('.ghost');
+      await expect(ghost.locator('strong')).toHaveText(teacher);
+      expect(await ghost.evaluate(card=>card.scrollWidth-card.clientWidth)).toBeLessThanOrEqual(1);
+      expect(await ghost.evaluate(card=>card.scrollHeight-card.clientHeight)).toBeLessThanOrEqual(1);
+    }
+  } finally {model.db.close();}
+});
+
 test('Original STAPLER moves the same card through both grids and the Pit and confirms without Apply',async({page})=>{
   const model=school([],true), errors=[];
   model.writes=[];
