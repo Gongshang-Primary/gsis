@@ -172,9 +172,13 @@ test('weekly class and TG views use the same membership rules and only disclose 
     {...row,id:'three',className:'4A',periods:'3',subject:'Music'},
     {...row,id:'four',className:'Other',periods:'4',teachers:['private'],subject:'Unrelated'},
   ];
-  data.days[other]={...day,date:other,lessons:[{...row,className:'4A · Blue',subject:'Hidden'}]};
+  data.days[other]={...day,date:other,lessons:[{...row,className:'4A · Blue',subject:'Saved Art'}]};
   rememberBaseline(sql,admin,{date,through:other,week:'even',staffIds:['a','private'],
     days:[{date,week:'even'},{date:other,week:'odd'}]},data.days);
+  // The first day contains a suspension flag outside the import format.
+  // Its issued snapshot remains visible. The second has a valid saved
+  // baseline and a later private edit, with no release at all.
+  data.days[other].lessons=[{...row,className:'4A · Yellow',subject:'Hidden'}];
   const rows=display(day);
   const next={...data,published:{[date]:rows},archive:[{date,id:'visible',rows}],visibility:{[date]:true}};
   saveTimetable(sql,data,next);
@@ -196,8 +200,11 @@ test('weekly class and TG views use the same membership rules and only disclose 
   assert.throws(()=>read('4A','other'),{status:400});
   assert.doesNotMatch(JSON.stringify(read(undefined,'directory')), /Blue|private/);
   assert.ok(read(undefined,'directory',admin).names.tg.includes('4A · Blue'));
-  assert.deepEqual(teacherPattern(sql,{role:'user'},other,undefined,'directory'),
-    {names:{teacher:[],class:[],tg:[]}});
+  const directory=teacherPattern(sql,{role:'user'},other,undefined,'directory');
+  assert.deepEqual(directory.names,{teacher:['One','Other teacher'],class:['4A'],tg:['4A · Blue']});
+  const saved=teacherPattern(sql,{role:'user'},other,'4A · Blue','tg');
+  assert.deepEqual(saved.days.map(d=>[d.date,d.lessons.map(l=>l.subject)]),[[other,['Saved Art']]]);
+  assert.doesNotMatch(JSON.stringify([directory,saved]),/Yellow|Hidden|private|quota|available/i);
   assert.throws(()=>read(undefined,'all'),{status:403});
   const exported=read(undefined,'all',admin);
   assert.deepEqual(exported.days.map(d=>[d.date,d.week]),[[date,'even'],[other,'odd']]);
