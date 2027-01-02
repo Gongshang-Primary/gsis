@@ -293,6 +293,34 @@ test('My absences keeps Select on one line and scrolls the table within the phon
   } finally {f.close();}
 });
 
+for (const revisit of [false,true]) test('A general note cannot follow an unvisited teacher address to another class · revisit '+revisit,async({page})=>{
+  const f=await harness(page,{batch:true,separateRooms:true});
+  try {
+    await page.goto(opener+'#Report');
+    const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+    for (const name of ['teacher','second']) {
+      await alias.fill(name);
+      await alias.press('Enter');
+    }
+    for (const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+    await page.getByRole('button',{name:"I'm not available during the above selected periods"}).click();
+    await expect(page.getByLabel('Instructions for P2 to P3')).toBeVisible();
+    await page.getByLabel('General note for this absence').fill('First two classes only');
+    f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',CASE staff WHEN 'second' THEN 'spare@gsps.edu.sg' ELSE 'second@gsps.edu.sg' END) WHERE staff IN ('second','spare')");
+    if (revisit) {
+      await page.getByLabel('Absent teacher',{exact:true}).selectOption('second@gsps.edu.sg');
+      await expect(page.getByLabel('General note for this absence')).toHaveValue('');
+      await expect(page.getByText(/earlier general note was cleared/)).toBeVisible();
+    } else {
+      f.releaseReport();
+      await page.getByRole('button',{name:'Submit absence',exact:true}).click();
+      await expect.poll(()=>f.errors.join(' ')).toContain('general note');
+      await expect(page.getByText(/teachers or dates for the general note/).first()).toBeVisible();
+    }
+    expect(f.read().absenceCalendar).toHaveLength(0);
+  } finally { f.close(); }
+});
+
 test('two teachers can review a shared class with separate instructions and a single proposal per period',async({page})=>{
   const f=await harness(page,{batch:true});
   try {

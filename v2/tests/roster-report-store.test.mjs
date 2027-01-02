@@ -502,9 +502,16 @@ test('long notes index a short calendar atomically and preserve scope through ro
 test('8000 per teacher date overrides the common note and a rejected larger batch has no partial effects',t=>{
   const {call,sql}=fixture(t,0);
   const second=actor('secondteacher');
-  const make=(text,until)=>({requestId:crypto.randomUUID(),revision:0,absenceEntry:{
-    alias:teacher.email,aliases:[teacher.email,second.email],periods:[2],date,until,
-    generalNote:'課'.repeat(8000),generalNotes:[{date,email:second.email,text}]}});
+  const aliases=[teacher.email,second.email];
+  function make(text,until) {
+    const noteDates=[];
+    for (let d=Date.parse(date);d<=Date.parse(until);d+=86400000) noteDates.push(new Date(d).toISOString().slice(0,10));
+    const {noteReview}=noteDates.length*aliases.length>366 ? {} :
+      call(admin,'arrangements',{date,email:teacher.email,batch:aliases,periods:[2],noteDates});
+    return {requestId:crypto.randomUUID(),revision:0,absenceEntry:{
+      alias:teacher.email,aliases,periods:[2],date,until,noteReview,
+      generalNote:'課'.repeat(8000),generalNotes:[{date,email:second.email,text}]}};
+  }
   const individual='📚'.repeat(4000);
   assert.throws(()=>call(admin,'report',make(individual+'!',date)),/general notes/);
   assert.throws(()=>call(admin,'report',make(individual,'2099-08-01')),/366/);

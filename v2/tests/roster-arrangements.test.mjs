@@ -179,8 +179,9 @@ test('Lesson text belongs only to the selected teacher, period and date',t=>{
 test('teacher and date notes replace only their matching general note and reject unselected targets',t=>{
   const {suite}=fixture(t), admin=user('admin','admin');
   const aliases=[user('teacher').email,user('peer').email];
+  const {noteReview}=arrangementPreview(suite.sql,admin,{date,email:aliases[0],batch:aliases,periods:[3]});
   const send=generalNotes=>suite.run('roster','report',admin,{expectedActor:admin.email,revision:0,
-    requestId:crypto.randomUUID(),absenceEntry:{date,alias:aliases[0],aliases,periods:[3],generalNote:'Common',generalNotes}});
+    requestId:crypto.randomUUID(),absenceEntry:{date,alias:aliases[0],aliases,periods:[3],generalNote:'Common',noteReview,generalNotes}});
   const note={date,email:aliases[0],text:'Teacher only'};
   for(const invalid of [[note,note],[{...note,date:'2099-01-06'}],[{...note,email:user('other').email}]])
     assert.throws(()=>send(invalid),/general notes/);
@@ -598,6 +599,37 @@ test('a teaching group label alone is not a class for Combine',t=>{
 });
 
 import { newSharedSources } from '../server/roster-shared-sources.mjs';
+
+for (const indexed of [false,true]) test('A common note checks unvisited teachers before saving any row, indexed '+indexed,t=>{
+  const f=batchSchool(t,{indexed});
+  const baseline=f.read().absenceCalendar;
+  const generalNote='All selected classes';
+  const {noteReview}=f.review();
+  assert.ok(noteReview);
+  assert.equal(f.review(1).noteReview,noteReview);
+  const entry={date,alias:f.aliases[0],aliases:f.aliases,periods:[2,3],generalNote};
+  assert.throws(()=>f.post(entry),{status:409});
+  assert.throws(()=>f.post({...entry,noteReview,until:'2099-01-06'}),{status:409});
+  f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff='peer'",user('elsewhere').email);
+  assert.throws(()=>f.post({...entry,noteReview}),{status:409});
+  assert.deepEqual(f.read().absenceCalendar,baseline);
+  const refreshed=f.review().noteReview;
+  assert.notEqual(refreshed,noteReview);
+  const {rows}=f.post({...entry,noteReview:refreshed});
+  assert.equal(rows.filter(row=>row.generalNote===generalNote).length,2);
+  assert.ok(rows.every(row=>!Object.hasOwn(row,'noteReview')));
+});
+
+test('A whole date range shares one review even without relief lessons',t=>{
+  const f=batchSchool(t);
+  const until='2099-01-06',noteDates=[date,until];
+  const {noteReview}=f.review(0,{periods:[],noteDates});
+  assert.equal(f.review(1,{date:until,periods:[],noteDates}).noteReview,noteReview);
+  const entry={date,until,alias:f.aliases[0],aliases:f.aliases,periods:[2,3],reliefRequired:false};
+  assert.throws(()=>f.post({...entry,noteReview,instructionsNA:true}),/general note/);
+  const {rows}=f.post({...entry,noteReview,generalNote:'No cover needed'});
+  assert.equal(rows.filter(row=>row.generalNote==='No cover needed').length,4);
+});
 
 function batchSchool(t,{indexed=false,coTeaching=false}={}) {
   const {sql,day,data,suite}=fixture(t), admin=user('admin','admin');
