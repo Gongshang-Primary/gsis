@@ -3,7 +3,7 @@
 ## Common meeting and lunch periods · SRC 311 to 313
 
 1. Use the same date and three teachers as a teacher, administrator and duty officer. Check identical rows and CSV with blank R and no saved hours. A common gap needs confirmation. Old regular Staff periods cannot establish attendance or rule out a meeting.
-2. Report one absence, reserve a second teacher for a colleague, and assign the third cover. Confirm each period shows unavailable without any reason or private identifier. Withdraw the request and refresh. Check expired results, date changes, different school bells and a reported full day absence.
+2. Report one absence, reserve a second teacher for a colleague and draft cover for a third. Only the actual absence changes the meeting result. Compare the page and CSV before and after withdrawing the request. Release cover through Daily Notify. Check only the released teacher becomes busy. Change the draft and check again. Withhold the release and confirm the duty disappears. Release the changed duty. Check all roles see the same result without private details. Check expired results, date changes, different school bells and a reported full day absence.
 3. Open a date applied before independent snapshots. Only the visible suspended publication can supply its lessons. Apply a separate date and repeat. Remove a modern grid and its links in a disposable backup. Verify readers and recovery reject the missing grid.
 4. On duty, choose **Check relief eligibility** for allocation checks. Test procedures below that start in relief mode refer to this explicit choice.
 

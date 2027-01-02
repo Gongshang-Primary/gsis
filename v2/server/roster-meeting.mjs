@@ -1,10 +1,9 @@
 import { confirmationDay, noticeRoster } from './suite-roster-storage.mjs';
 import { providerAvailability } from './roster-availability.mjs';
-import { withPeerReservations } from './roster-exchange.mjs';
 import { dutyStarts, publishedTimes } from './roster-duty-times.mjs';
 import { preferences } from './wa-settings.mjs';
 import { schoolInterval } from '../public/roster-period-time.js';
-import { periods, schedule } from '../public/suite-roster-policy.js';
+import { periods } from '../public/suite-roster-policy.js';
 import { availabilityPeriods } from '../public/roster-periods.js';
 
 // Snapshot IDs are randomised or local to the visible date. Only the
@@ -45,8 +44,10 @@ export function meetingStatus(sql,view,baselineAliases) {
   const starts=dutyStarts(clocks,liveStarts);
   const periodTimes=Array.from({length:17},(_,p)=>schoolInterval(starts,p));
   const project=providerAvailability(sql,data.absenceCalendar);
-  const current=withPeerReservations(data,liveStarts,Date.now(),project).days[date];
-  const state=schedule(project.absences(current,false,liveStarts));
+  // An unpublished choice must not affect even an anonymous busy signal.
+  // Read actual absences separately so this view never needs to construct
+  // the operational allocator, its draft cover or proposed arrangements.
+  const current=project.absences(working,false,liveStarts);
   const busy=new Map(),taught=new Map();
   const mark=(map,id,list)=>{
     if (!map.has(id)) map.set(id,new Set());
@@ -64,11 +65,12 @@ export function meetingStatus(sql,view,baselineAliases) {
       if (start && start<until && from<end) mark(busy,id,[p]);
     }
   }
-  for (const a of [...state.absences,...state.peerReservations])
-    for(const p of a.periods) block(a.staffId,p,schoolInterval(liveStarts,p));
-  for (const a of state.assignments) block(a.staffId,a.period,schoolInterval(liveStarts,a.period));
-  // A pending replacement does not cancel an issued commitment. Respect
-  // both the recorded period and any overlap after a bell change.
+  for (const a of current.absences)
+    for (const p of periods(a.periods,false)) block(a.staff,p,schoolInterval(liveStarts,p));
+  for (const a of current.reportedAway || [])
+    for (const p of a.periods) block(a.staffId,p,schoolInterval(liveStarts,p));
+  // Until Daily Notify changes the release, only the last visible duty
+  // blocks a meeting. Check frozen bells for an overlap as well.
   if (data.visibility?.[date]) for (const row of data.published?.[date] || []) {
     if (!row.coverStaffId) continue;
     block(row.coverStaffId,row.period,issued?.[row.period]);
