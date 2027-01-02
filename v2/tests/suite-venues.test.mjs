@@ -173,6 +173,30 @@ const request = (values = {}) => ({
 });
 const draft = (stored, actor, options = scope) => structuredClone(view(stored, actor, options));
 
+test('An unrelated admin save preserves a room shown closed because its owner is unavailable', () => {
+  for (const restricted of [true,false]) {
+    const assigned = {...hall, restricted, owners:[power.email]};
+    const stored = {rooms:[assigned,linked], bookings:[]};
+    const missing = {powerUsers:[]};
+    const next = draft(stored, admin, missing);
+    assert.equal(next.rooms[0].enabled,false);
+    next.rooms[1].notes='Use the main entrance';
+    validate(next,stored,admin,missing);
+    assert.deepEqual(next.rooms[0],assigned);
+    assert.equal(next.rooms[1].notes,'Use the main entrance');
+    assert.equal(view(next,admin,missing).rooms[0].enabled,false);
+    const edit=draft(stored,admin,missing);
+    edit.rooms[0].owners=[];
+    edit.rooms[0].restricted=false;
+    validate(edit,stored,admin,missing);
+    assert.equal(edit.rooms[0].enabled,false);
+    const close=draft(stored,admin);
+    close.rooms[0].enabled=false;
+    validate(close,stored,admin,scope);
+    assert.equal(close.rooms[0].enabled,false);
+  }
+});
+
 test('An assigned current Power User can decide pending bookings, not edit or cancel for others', () => {
   const stored = {
     rooms: [special, { ...linked, owners: [other.email] }],

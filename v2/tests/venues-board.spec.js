@@ -128,6 +128,21 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
   };
 }
 
+test('Venues Users explains the last owner rule for role changes and removal',async({page})=>{
+  const {read}=await fixture(page,'admin',[],{studio:{restricted:false}});
+  const original=structuredClone(read());
+  await button(page,'Users').click();
+  const member=page.getByRole('row').filter({hasText:person('power').email});
+  for(const action of ['Change role','Delete']) {
+    await button(member,action).click();
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toContainText('Any room that loses its last owner closes for bookings.');
+    await expect(dialog).not.toContainText('special room');
+    await button(dialog,'Cancel').click();
+  }
+  expect(read()).toEqual(original);
+});
+
 test('Venues keeps private occupancy anonymous and blocks linked room conflicts across a range', async ({
   page,
 }) => {

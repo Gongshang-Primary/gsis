@@ -33,7 +33,7 @@ import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import * as calendar from './suite-calendar.mjs';
-import { cancelTimetableConflicts, venueAudit, detachOwners, register, occupancy, checkRegister, checkOccupancy } from './venue-source.mjs';
+import { cancelTimetableConflicts, venueAudit, updateOwnerAccess, register, occupancy, checkRegister, checkOccupancy } from './venue-source.mjs';
 import * as venues from './suite-venues.mjs';
 import * as roster from './suite-roster.mjs';
 import { equipmentRequest } from './equipment-db.mjs';
@@ -379,7 +379,8 @@ export class Suite {
     }
     if (action === 'members' && body) {
       const changed = directory.apply(email, body);
-      if (app === "venues" && (body.operation === "remove" || body.role !== "power")) detachOwners(this.sql, changed, email);
+      if (app === 'venues') updateOwnerAccess(this.sql, changed, email,
+        body.operation !== 'remove' && body.role === 'power');
       return directory.read();
     }
     const handler = apps[app],
