@@ -52,14 +52,21 @@ export function decisionReview(day, demands, result, picks, policy) {
 
   // A move can supersede a greedy choice. Never present its discarded
   // alternatives as if the replacement had won that comparison.
-  const moved = new Set(result.backfill.flatMap(m => [m.fromDemandId,m.toDemandId]));
+  const moved = new Map();
   for (const move of result.backfill) {
     const {fromDemandId:from,toDemandId:to,movedStaffId,replacementStaffId} = move;
     const text = 'Backfill moved ' + names.get(movedStaffId) + ' from P' + lessons.get(from).period +
       ' to P' + lessons.get(to).period + '. ' + names.get(replacementStaffId) +
-      ' filled the original duty. No alternative ranking recorded for this move.';
-    if (!record(from,text) || !record(to,text)) break;
+      ' filled the original duty.';
+    for (const id of [from,to]) {
+      if (!moved.has(id)) moved.set(id,[]);
+      moved.get(id).push(text);
+    }
   }
+  // An intermediate duty is both a destination and a source. Keep its
+  // complete sequence in one row so later readers cannot lose a step.
+  for (const [id,steps] of moved)
+    if (!record(id,steps.join(' ')+' No alternative ranking recorded for this move.')) break;
   // Report checks against public timetable rules, never private reasons
   // behind individual exclusions. A check can involve an entire block.
   const open = new Map(result.unresolved.slice(0,64-rows.length).map(({demandId}) =>

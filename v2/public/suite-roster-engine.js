@@ -3,7 +3,7 @@ import {countRejection} from './roster-allocation-checks.js';
 
 // V2 SRC 072 gap ranking and the V1 §8 daily capacity alternative.
 /** Pure, versioned relief allocator. Inputs and time are explicit; no storage or credentials. */
-export const ENGINE_VERSION = 'gsis-layered/7';
+export const ENGINE_VERSION = 'gsis-layered/8';
 export const PREFERENCES = Object.freeze([
   'dailyCapacity',
   'alternatives',
@@ -582,6 +582,33 @@ function unitsFor(demands, layer, assignments) {
     return chunks;
   });
 }
+function keepsContinuity(s,p,expected,excluded,assignments) {
+  // Replay layer boundaries independently. Earlier anchors survive later,
+  // weaker block settings. A deliberate No relief cell is not a vacancy.
+  const anchors = anchorDetails(expected, s, p);
+  const closed = new Set([...excluded, ...expected.map((a) => a.demandId)]);
+  for (const layer of p.layers) {
+    const proposed = new Map(assignments.filter((a) => a.layer === layer.id)
+      .map((a) => [a.demandId, a]));
+    if (!proposed.size) continue;
+    const pending = s.demands.filter((d) => !closed.has(d.id));
+    for (const unit of unitsFor(pending, layer, anchors)) {
+      if (unit.length === 1 && !unit.anchors.length) continue;
+      const rows = unit.demands.map((d) => proposed.get(d.id)).filter(Boolean);
+      if (rows.length && (rows.length !== unit.demands.length ||
+          unit.anchors.some((a) => a.blockLength > 1 && a.blockLength !== unit.length) ||
+          new Set([...rows, ...unit.anchors].map((a) => a.staffId)).size > 1))
+        return false;
+    }
+    for (const a of proposed.values()) {
+      closed.add(a.demandId);
+      anchors.push(a);
+    }
+  }
+  return true;
+}
+
+const demandOrder=(a,b)=>a.period-b.period || (a.id===b.id ? 0 : a.id<b.id ? -1 : 1);
 /** Result includes all bounded comparisons and honest unresolved/search status. */
 export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   const s = validateSnapshot(input),
@@ -608,6 +635,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   const remaining = new Map(
     s.demands
       .filter((d) => !retainedIds.has(d.id) && !excludedDemands.some((x) => x.id === d.id))
+      .sort(demandOrder)
       .map((d) => [d.id, d]),
   );
   const staff = s.staff.map((p) => ({
@@ -825,7 +853,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     const rank = (p, state) => gapFirst ? priority(p, state) : layer.spiral ? -state.rel.length : 0;
     const ranks = new Map(members.map((p) => [p.staffId, rank(p, stateFor(p, assigned, policy))]));
     const units = unitsFor([...remaining.values()], layer, assigned).sort(
-      (a, b) => a.demands[0].period - b.demands[0].period || (a.demands[0].id > b.demands[0].id ? 1 : -1),
+      (a, b) => demandOrder(a.demands[0],b.demands[0]),
     );
     capacityCache.clear();
     const open = new Set(units);
@@ -890,67 +918,106 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
       });
     }
   }
-  // Bounded conservative one-move backfill. Fixed commitments are never candidates.
-  if (!exhausted && options.backfill !== false) {
-    for (const gap of [...remaining.values()]) {
-      if (exhausted) break;
-      for (const old of assigned.filter(
-        (a) => a.origin === 'automatic' && !retainedIds.has(a.demandId) && a.blockLength === 1,
-      )) {
-        const p = byStaff.get(old.staffId),
-          layer = policy.layers.find((l) => l.id === old.layer),
-          oldDemand = s.demands.find((d) => d.id === old.demandId);
-        if (!p || !layer || !oldDemand || (layer.continuity[normal(gap.subject)] || 1) > 1 ||
-            assigned.some((a) => a.blockLength > 1 && a.blockKey === blockKey(gap))) continue;
-        const rest = assigned.filter((a) => a.id !== old.id);
-        if (++comparisons > maxComparisons) {
-          exhausted = true;
-          break;
+  // Find a short exchange path from a gap to an available replacement.
+  // Each teacher moves at most once per path. Do not change the schedule
+  // until every displaced duty has cover, including the last one.
+  if (!exhausted && remaining.size && options.backfill !== false) {
+    const demands = new Map(s.demands.map(d=>[d.id,d]));
+    const layers = new Map(policy.layers.map((layer,i)=>[layer.id,i]));
+    const excludedIds=new Set(excludedDemands.map(d=>d.id));
+    // A displaced singleton can become part of an earlier anchored
+    // teaching block in its new layer. Check the whole proposed exchange
+    // before changing the draft, just as we check the final adapter result.
+    function preservesBlocks(steps,last) {
+      const displaced=new Set(steps.map(step=>step.old));
+      const proposed=assigned.filter(a=>!retainedIds.has(a.demandId) && !displaced.has(a));
+      proposed.push(...steps.map(step=>step.moved),last);
+      return keepsContinuity(s,policy,retained,excludedIds,proposed);
+    }
+    const movable = a => a.origin==='automatic' && !retainedIds.has(a.demandId) &&
+      a.blockLength===1;
+    // A chain adds exactly one duty to its final teacher. No rearrangement
+    // can increase the final teacher's R or remove a daily limit.
+    // Use all possible periods, including today's gaps. Each exchange
+    // changes only the teachers it moves and the final replacement.
+    const periods=new Map();
+    for (const a of assigned) if (movable(a)) periods.set(a.period,demands.get(a.demandId));
+    for (const d of remaining.values()) periods.set(d.period,d);
+    function canFinish(p) {
+      const layer=policy.layers[layers.get(p.layer)];
+      if (exhausted || !layer || !p.available.length) return false;
+      const state=stateFor(p,assigned,policy);
+      if (!(quotaRemaining(p,state)>=1) ||
+          (layer.maxRelief!==null && state.rel.length>=layer.maxRelief) ||
+          (layer.maxTotal!==null && state.occupied.size>=layer.maxTotal)) return false;
+      for (const period of p.available) {
+        if (state.occupied.has(period) || !periods.has(period)) continue;
+        if (++comparisons>maxComparisons) {
+          exhausted=true;
+          return false;
         }
-        if (eligibility(p, [gap], rest, s, policy, layer).reasons.length) continue;
-        const moved = assignedDuty(p, gap, layer, stateFor(p, rest, policy).rel.length, blockKey(gap));
-        let replacement = null;
-        for (const lower of policy.layers.filter(
-          (l) => policy.layers.indexOf(l) >= policy.layers.indexOf(layer),
-        )) {
-          if ((lower.continuity[normal(oldDemand.subject)] || 1) > 1) continue;
-          const cs = candidates(
-            {
-              demands: [oldDemand],
-              key: blockKey(oldDemand),
-              anchors: [],
-              length: 1,
-            },
-            lower,
-            [...rest, moved],
-          );
-          if (exhausted) break;
-          const c = cs.find((c) => c.p.staffId !== p.staffId);
-          if (c) {
-            replacement = {
-              ...assignedDuty(c.p, oldDemand, lower, c.round, blockKey(oldDemand)),
-              blockLength: 1,
-            };
-            break;
+        if (!eligibility(p,[periods.get(period)],assigned,s,policy,layer,state).reasons.length) return true;
+      }
+      return false;
+    }
+    function exchange(gap,spare) {
+      if (s.startedPeriods?.includes(gap.period)) return;
+      const queue=[{vacancy:gap,firstLayer:0,path:[]}];
+      const visited=new Set();
+      for (const {vacancy,firstLayer,path} of queue) {
+        for (const old of assigned) {
+          const index=layers.get(old.layer);
+          if (!movable(old) || index<firstLayer || visited.has(old.demandId) ||
+              path.some(step=>step.old.staffId===old.staffId)) continue;
+          const person=byStaff.get(old.staffId), layer=policy.layers[index];
+          if (!person.available.includes(vacancy.period) || layer.continuity[normal(vacancy.subject)]>1) continue;
+          if (++comparisons>maxComparisons) {
+            exhausted=true;
+            return;
           }
+          // Earlier moves affect other teachers only. Check this teacher
+          // against every other assignment, including retained work.
+          const rest=assigned.filter(a=>a!==old);
+          const check=eligibility(person,[vacancy],rest,s,policy,layer);
+          if (check.reasons.length) continue;
+          visited.add(old.demandId);
+          const moved={...assignedDuty(person,vacancy,layer,check.state.rel.length,blockKey(vacancy)),blockLength:1};
+          const steps=[...path,{old,moved}];
+          const source=demands.get(old.demandId);
+          const unit={demands:[source],key:blockKey(source),anchors:[],length:1};
+          for (const lower of policy.layers.slice(index)) {
+            if (lower.continuity[normal(source.subject)]>1) continue;
+            const members=spare.filter(p=>p.layer===lower.id && !steps.some(step=>step.old.staffId===p.staffId));
+            const [choice]=candidates(unit,lower,assigned,members);
+            if (exhausted) return;
+            if (!choice) continue;
+            const last={...assignedDuty(choice.p,source,lower,choice.round,unit.key),blockLength:1};
+            if (preservesBlocks(steps,last)) return {steps,last};
+          }
+          queue.push({vacancy:source,firstLayer:index,path:steps});
         }
-        if (replacement) {
-          assigned.splice(
-            assigned.findIndex((a) => a.id === old.id),
-            1,
-            moved,
-            replacement,
-          );
-          resolveDemand(gap);
-          backfill.push({
-            fromDemandId: old.demandId,
-            toDemandId: gap.id,
-            movedStaffId: p.staffId,
-            replacementStaffId: replacement.staffId,
-            reason: 'preserve-higher-layer-use',
-          });
-          break;
-        }
+      }
+    }
+    const spareIds=new Set(assigned.some(movable) ? staff.filter(canFinish).map(p=>p.staffId) : []);
+    for (const gap of remaining.values()) {
+      if (exhausted || !spareIds.size) break;
+      const solution=exchange(gap,staff.filter(p=>spareIds.has(p.staffId)));
+      if (exhausted) break;
+      if (!solution) continue;
+      const {steps,last}=solution;
+      for (const [i,{old,moved}] of steps.entries()) {
+        const replacement=steps[i+1]?.moved || last;
+        assigned.splice(assigned.indexOf(old),1,moved,...(i===steps.length-1?[last]:[]));
+        backfill.push({
+          fromDemandId:old.demandId,toDemandId:moved.demandId,movedStaffId:moved.staffId,
+          replacementStaffId:replacement.staffId,reason:'preserve-higher-layer-use',
+        });
+      }
+      resolveDemand(gap);
+      capacityCache.clear();
+      if (remaining.size) for (const {staffId} of [last,...steps.map(step=>step.moved)]) {
+        if (canFinish(byStaff.get(staffId))) spareIds.add(staffId);
+        else spareIds.delete(staffId);
       }
     }
   }
@@ -1040,28 +1107,8 @@ export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
     used.add(d.id);
     list.push(a);
   }
-  // Replay layer boundaries independently. Earlier anchors survive later,
-  // weaker block settings. A deliberate No relief cell is not a vacancy.
-  const anchors = anchorDetails(expected, s, p);
-  const closed = new Set([...excluded, ...expected.map((a) => a.demandId)]);
-  for (const layer of p.layers) {
-    const proposed = new Map(proposal.assignments.filter((a) => a.layer === layer.id)
-      .map((a) => [a.demandId, a]));
-    if (!proposed.size) continue;
-    const pending = s.demands.filter((d) => !closed.has(d.id));
-    for (const unit of unitsFor(pending, layer, anchors)) {
-      if (unit.length === 1 && !unit.anchors.length) continue;
-      const rows = unit.demands.map((d) => proposed.get(d.id)).filter(Boolean);
-      if (rows.length && (rows.length !== unit.demands.length ||
-          unit.anchors.some((a) => a.blockLength > 1 && a.blockLength !== unit.length) ||
-          new Set([...rows, ...unit.anchors].map((a) => a.staffId)).size > 1))
-        fail('Engine response split a continuous block.');
-    }
-    for (const a of proposed.values()) {
-      closed.add(a.demandId);
-      anchors.push(a);
-    }
-  }
+  if (!keepsContinuity(s,p,expected,excluded,proposal.assignments))
+    fail('Engine response split a continuous block.');
   const missing = s.demands
     .filter((d) => !used.has(d.id) && !excluded.has(d.id))
     .map((d) => d.id)

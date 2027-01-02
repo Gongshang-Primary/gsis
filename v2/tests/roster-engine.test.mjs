@@ -118,6 +118,79 @@ test('AL08 backfill preserves use of higher layer and logs the remaining gap', (
   assert.equal(result.unresolved[0].demandId,'d4');
 });
 
+test('Backfill uses the same period and demand order when source lessons arrive in reverse',()=>{
+  const s=snapshot([person('X',{quota:1,available:[1,2]}),person('Y',{quota:1,available:[1],rotation:1})],[1,2]);
+  s.demands.push({...demand(2),id:'other',lessonId:'other',classId:'1B'});
+  const forward=runEngine(s,defaultPolicy());
+  assert.equal(forward.backfill.length,1);
+  assert.deepEqual(forward.unresolved.map(row=>row.demandId),['other']);
+  s.demands.reverse();
+  const reverse=runEngine(s,defaultPolicy());
+  for(const key of ['assignments','unresolved','backfill'])assert.deepEqual(reverse[key],forward[key]);
+});
+
+test('Backfill can complete an exchange chain without releasing protected duties',()=>{
+  const s=snapshot([person('A',{quota:1,available:[1,2]}),
+    person('B',{quota:1,available:[2,3],rotation:1}),person('C',{quota:1,available:[1],rotation:2})],[1,2,3]);
+  const plan=()=>runEngine(s,defaultPolicy());
+  const result=plan();
+  assert.deepEqual(result.assignments.map(a=>[a.period,a.staffId]).sort(),[[1,'C'],[2,'A'],[3,'B']]);
+  assert.deepEqual(result.backfill.map(m=>[m.movedStaffId,m.replacementStaffId]),[['B','A'],['A','C']]);
+  assert.equal(runEngine(s,defaultPolicy(),{backfill:false}).unresolved.length,1);
+  s.peerReservations=[{staffId:'C',periods:[1],status:'pending'}];
+  assert.equal(plan().unresolved.length,1);
+  s.peerReservations=[];
+  for (const origin of ['manual','peer','automatic']) {
+    s.assignments=[{...fixed(s.demands[0],'A',origin),protected:true}];
+    assert.equal(plan().unresolved.length,1);
+    assert.equal(plan().retained[0].staffId,'A');
+  }
+});
+
+test('An earlier FORM pair stays together while its separate third period can move',()=>{
+  const s=snapshot([person('First',{group:'FAJT',quota:2,available:[1,2]}),
+    person('Flexible',{quota:1,available:[3,4]}),person('Limited',{quota:1,available:[3],rotation:1})],
+    [1,2,3],'FORM');
+  s.demands.push({...demand(4),lessonId:'other',classId:'2A'});
+  const policy=defaultPolicy();
+  policy.layers[2].continuity.FORM=1;
+  for (const ranking of ['gap','capacity']) {
+    const result=runEngine(s,{...policy,ranking});
+    assert.deepEqual(result.assignments.map(a=>[a.period,a.staffId]).sort(),
+      [[1,'First'],[2,'First'],[3,'Limited'],[4,'Flexible']]);
+  }
+});
+
+test('A single guest anchor still protects the adjacent vacancy within its teaching block',()=>{
+  const s=snapshot([person('Fixed',{quota:2,available:[1,2]}),
+    person('Guest',{group:'dailyAdhoc',available:[3]}),
+    person('Flexible',{group:'FAJT',quota:1,available:[4,5]}),
+    person('Other',{group:'FAJT',quota:1,available:[5],rotation:1})],[1,2,3,4],'FORM');
+  s.demands.push({...demand(5),lessonId:'other',classId:'2A'});
+  s.assignments=[fixed(s.demands[0],'Fixed')];
+  const policy=defaultPolicy();
+  policy.layers[0].continuity.FORM=policy.layers[1].continuity.FORM=1;
+  const result=runEngine(s,policy);
+  assert.deepEqual(result.unresolved.map(r=>r.demandId),['d4']);
+  assert.equal(result.retained[0].staffId,'Fixed');
+  assert.equal(result.assignments.find(a=>a.period===3).staffId,'Guest');
+});
+
+test('A displaced FORM singleton cannot be handed to a layer where it would split an anchored block',()=>{
+  const s=snapshot([person('First',{group:'dailyAdhoc',available:[1,2]}),
+    person('Guest',{group:'FAJT',quota:1,available:[3]}),
+    person('Flexible',{group:'FAJT',quota:1,available:[4,5]}),
+    person('Other',{quota:1,available:[4],rotation:1}),
+    person('Extra',{group:'FAJT',quota:1,available:[5,6],rotation:1})],[1,2,3,4],'FORM');
+  for(const period of [5,6])s.demands.push({...demand(period),lessonId:'other',classId:'2A'});
+  const policy=defaultPolicy();
+  policy.layers[1].continuity.FORM=policy.layers[2].continuity.FORM=1;
+  const result=runEngine(s,policy);
+  assert.deepEqual(result.unresolved.map(r=>r.demandId),['d6']);
+  assert.deepEqual(result.assignments.map(a=>a.staffId),['First','First','Guest','Flexible','Extra']);
+  assert.deepEqual(result.backfill,[]);
+});
+
 test('AL09 and AL10 preserve fixed work and independently reject corrupt proposals', ()=>{
   const s=snapshot([person('A',{quota:1}),person('B')],[1,2,3]);
   s.assignments=[fixed(s.demands[0],'A','automatic'),fixed(s.demands[1],'B','automatic')];
@@ -451,6 +524,21 @@ test('Reviewer evidence counts shared cover once and preserves the actual backfi
   assert.match(report.review.summary,/1 backfill/);
   for (const row of report.review.rows.slice(0,2)) assert.match(row.text,/Backfill moved Alpha from P2 to P3.*Beta/);
   assert.match(report.review.rows[2].text,/No valid assignment found/);
+});
+
+test('An intermediate duty keeps both exchanges in one reviewer row and the actual final winner',()=>{
+  const day=emptyDay(date);
+  day.staff=['Away','Alpha','Beta','Charlie'].map((name,i)=>({
+    id:name,name,group:'EO',quota:'1',rotation:i,available:['1-3','1-2','2-3','1'][i],
+  }));
+  day.lessons=[{id:'one',subject:'Math',className:'1T',teachers:['Away'],periods:'1-3'}];
+  day.absences=[{id:'absence',staff:'Away',periods:'1-3'}];
+  const {report}=run(day,'chain','auto','now');
+  assert.equal(report.review.rows.length,3);
+  assert.match(report.review.rows.find(r=>r.id==='one_2:Away').text,
+    /Beta from P2 to P3.*Alpha filled.*Alpha from P1 to P2.*Charlie filled/);
+  assert.equal(report.selections.find(r=>r.demandId==='one_2:Away').staffId,'Alpha');
+  assert.ok(report.selections.every(row=>row.why.includes('Backfill')));
 });
 
 test('Alternative review remains bounded for many periods and long labels',()=>{
