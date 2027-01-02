@@ -23,3 +23,11 @@ On 2 January at 08:44 Singapore, the isolated service run passed all 200 checks 
 Model: Codex. 2 January 2027 at 09:34 Singapore. Continue the same V2 task on codex/v2-stapler-frame-416 from 32f2fcb4f66c96f6d3418e95226265f0eaf701b8. PR 416 serves all V2 traffic as version 179. Its synthetic full Worker test retained 480 cards across 100 teachers and 40 classes. One move, file review, save, confirmation and an independent preview kept the upload unchanged. Recovery JSON preserved recess. Classic 4.3 was offered only for a compatible plan.
 
 Investigate and correct the width and height reserved by the surrounding shell and overlapping baseline captions. A 1920 by 1080 local Worker page gave the editor only 1843 by 865 pixels. A moved lesson showed overlapping lines at P0. No data changes. Keep ordinary dialogs and reports unchanged. Test the production shell and the fixture independently. Revert only these presentation changes if needed. Verification and exact release status follow in the PR.
+
+## SRC 282 · Integrated acceptance testing
+
+Model: Codex. Continuing the same V2 Roster work on codex/v2-roster-uat-417 from 726a7fc1f50d623250f0aeca76c1cbe1c0b37e08. 2 January 2027 at 10:17 Singapore. The owner requested a further 12 hours of UAT and outstanding items. Independent Specifications and UATs reviews are advisory.
+
+The prior release is [PR 417](https://github.com/Gongshang-Primary/gsis/pull/417). [GitHub](https://github.com/Gongshang-Primary/gsis/actions/runs/53230437183) passed 2090 service tests, 825 browser cases and four regression groups. Cloudflare confirmed version 180 at 100 percent. Dot reported an expired session and stalled sign in for 381A. The school account has no active teaching link. Keep populated personal comparisons on synthetic accounts until an authorised staff session is available.
+
+Exercise the built V2 Worker from timetable selection through STAPLER and absence review, then check the saved day, personal timetable and publication separately. Scope includes v2 Roster source, tests and guidance. Keep all writes in an isolated school. Preserve the current timetable, approved manual images, school data and legacy authority. Live operations, actual messages and policy changes are excluded. Record the release revision, regression results and unresolved conditions in the PR and school records.
