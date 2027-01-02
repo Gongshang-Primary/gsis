@@ -183,3 +183,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Duty notice changes
 
 [Recheck dated duty summaries and report material cover changes only](v2-duty-summary-483.md)
+
+### 2 January 2027 · Peer notices
+
+[Keep peer cover changes clear and prevent duplicate duty notices](v2-peer-notices-484.md)

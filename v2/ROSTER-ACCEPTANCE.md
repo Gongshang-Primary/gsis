@@ -713,3 +713,7 @@ Reverse lesson order on two competing P2 lessons. Check the same teacher and cla
 ### Duty summary changes
 
 Use a synthetic Monday with different Sunday and Monday officers and a recording transport. Verify no early dispatch and one Monday officer submission at 16:00. At the next three checks leave duties unchanged, substitute a peer, then make a manual change with equal totals. Expect zero, one and one. Check a return to an earlier plan, receiver substitution, private note changes, ambiguous numbers, withdrawal, clock boundaries, uncertain outcomes and changed queued items before dispatch. Check a single final allocation at 06:29 and the separate outcome at 06:30. Never send school notices for rehearsal.
+
+### Colleague cover and delivery uncertainty
+
+Use [synthetic peer notices](tests/roster-peer-notices.test.mjs) with the recording provider. Request P1 through P3, accept and release. Cancel P2 only. Verify the notice names P2 as cancelled and P1 and P3 as still assigned. Compare queued, silent, accepted and interrupted delivery, including a manual submission. Verify a later release cannot duplicate an accepted notice or bypass an uncertain result. Check a separate date remains unaffected. Confirm no private reason appears in the request and no hidden or unreleased cancellation reaches the provider.

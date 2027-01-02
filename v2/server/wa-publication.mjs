@@ -15,6 +15,28 @@ const stale = () => new Problem('The publication or WhatsApp review changed. Rev
 export const automaticKey = (date,id,staff) =>
   ['roster',date,'publication:' + id,staff].map(encodeURIComponent).join(':');
 
+// A newer publication can replace the origin for a changed duty. It cannot
+// resolve an in flight or uncertain submission to this teacher on this date.
+export function heldDutyNotices(sql,date) {
+  const held=new Map();
+  for (const row of sql.exec(`SELECT id,status FROM wa_jobs
+    WHERE status IN ('sending','uncertain') AND
+      (id GLOB ? OR (id GLOB 'manual:*' AND EXISTS
+        (SELECT 1 FROM roster_visible_prior WHERE day=? AND publication=
+          substr(wa_jobs.id,8,instr(substr(wa_jobs.id,8),':')-1))))
+    ORDER BY rowid`,'roster:'+date+':publication%3A*',date)) {
+    if (row.id.startsWith('manual:')) {
+      held.set(row.id.slice(row.id.indexOf(':',7)+1),row.status);
+    } else {
+      const staff=row.id.split(':')[3];
+      if (!staff) continue;
+      try { held.set(decodeURIComponent(staff),row.status); }
+      catch { held.set(staff,row.status); }
+    }
+  }
+  return held;
+}
+
 export function dutyReceipt(sql,date,id,staff,publication=id,previous) {
   // An assignment and a separate instruction can both have receipts. An
   // accepted message must never cover up a pending or uncertain submission.
@@ -92,6 +114,7 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
     ...directionNotices(options,rules,earlier),
     ...events.flatMap(event=>lessonEventNotices(options,event)),
   ];
+  const held=heldDutyNotices(sql,date);
   for (const job of candidates) {
     const {recipient,fields,templateKey,ruleKey} = job;
     const {name,id:staff} = recipient;
@@ -100,6 +123,7 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
     // cannot lose track of a pending or uncertain provider response.
     let reason;
     if (!prefs.enabled.includes(ruleKey || templateKey)) reason = 'Category off';
+    else if (held.has(staff)) reason = 'Earlier notice · '+held.get(staff)+'. Check delivery before sending again.';
     else if (includeUnchanged.has(staff) || (job.timingUpdate && before.get(staff)===after.get(staff))) {
       const basis = prior.origins.get(staff);
       const origin = basis?.id || prior.id;

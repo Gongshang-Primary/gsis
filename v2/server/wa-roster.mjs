@@ -351,6 +351,8 @@ function publication(c, o) {
     const text = summary([
       ...removed.map((r) => 'Cancelled ' + line(r, date, o.priorStarts || starts)),
       ...added.map((r) => (changed ? 'Added ' : '') + line(r, date, starts)),
+      ...(peer ? after.filter(r=>!added.includes(r) && !updates.some(change=>change.period===r.period))
+        .map(r=>'Still assigned '+line(r,date,starts)) : []),
       ...updates.map(change => line(after.find(row=>row.period===change.period),date,starts,false) +
         ' · Earlier ' + (change.before || 'time unverified') + ' · Now ' + change.after),
     ]);
