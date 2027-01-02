@@ -147,9 +147,10 @@ export function reportReceipts(sql, user, {pending}) {
 }
 
 function prepareReports(sql,user,input,previous,reviewedHours) {
-  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], reliefRequired=true, instructionsNA, ...base}=input;
+  const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], generalTeachers=[],
+    reliefRequired=true, instructionsNA, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
-  if(editing && ['aliases','plan','generalNote','generalNotes','instructionsNA'].some(k=>Object.hasOwn(input,k)))
+  if(editing && ['aliases','plan','generalNote','generalNotes','generalTeachers','instructionsNA'].some(k=>Object.hasOwn(input,k)))
     throw new Problem('Review this report separately before editing.');
   if (editing && Object.hasOwn(input,'reliefRequired')) base.reliefRequired=input.reliefRequired;
   if(!Array.isArray(aliases) || !aliases.length || aliases.length>366 ||
@@ -158,7 +159,7 @@ function prepareReports(sql,user,input,previous,reviewedHours) {
     throw new Problem('Check the report details.');
   // An omission is explicit. Never keep excluded draft text in the receipt,
   // even when a colleague is proposed for the same lesson.
-  const proposalFields=['period','date','email','lessonId','staffId','combine','lessonDetails','combineDetails'];
+  const proposalFields=['review','colleagueReview','period','date','email','lessonId','staffId','combine','lessonDetails','combineDetails'];
   if ((instructionsNA!==undefined && typeof instructionsNA!=='boolean') || (instructionsNA &&
       (generalNote!=='' || generalNotes?.length || plan.some(item=>!item ||
         Object.keys(item).some(key=>!proposalFields.includes(key))))))
@@ -177,13 +178,22 @@ function prepareReports(sql,user,input,previous,reviewedHours) {
   }
   if(editing) return data;
   const rows=data.absenceCalendar.slice(offset);
+  const teachers=new Map();
+  if (!Array.isArray(generalTeachers) || generalTeachers.length>rows.length || (generalTeachers.length && !generalNote.trim()))
+    throw new Problem('Check the teachers for the general note.');
+  for (const person of generalTeachers) {
+    const row=rows.find(r=>r.email===person?.email && r.date===person?.date);
+    if (!row || teachers.has(row) || typeof person.staffId!=='string' || !person.staffId)
+      throw new Problem('Check the teachers for the general note.');
+    teachers.set(row,person.staffId);
+  }
   const notes=new Map();
   if(!Array.isArray(generalNotes) || generalNotes.length>rows.length) throw new Problem('Check the general notes.');
   for(const note of generalNotes){
     const row=rows.find(r=>r.email===note?.email && r.date===note?.date);
     if(!row || notes.has(row) || !validReportNote(note.text) || !note.text.trim())
       throw new Problem('Check the teachers and dates in the general notes.');
-    notes.set(row,note.text.trim());
+    notes.set(row,note);
   }
   const requests=new Set(), sharedRequests=new Set();
   const batch=[...new Set(rows.map(row=>row.email))];
@@ -191,17 +201,22 @@ function prepareReports(sql,user,input,previous,reviewedHours) {
   // Process one date at a time. Do not retain 366 full timetable projections
   // or alter the committed order of the calendar rows.
   for(const row of [...rows].sort((a,b)=>a.date.localeCompare(b.date))){
-    const text=notes.get(row) || generalNote.trim();
+    const note=notes.get(row);
+    const text=note?.text.trim() || generalNote.trim();
     if(text) row.generalNote=text;
     if(instructionsNA) row.instructionsNA=true;
     if(!reliefRequired) row.reliefRequired=false;
     const items=plan.filter(i=>i?.email===row.email && i.date===row.date);
-    if(!items.length) continue;
+    const reviewedStaff=note?.reviewedStaff || teachers.get(row);
+    if(!items.length && !reviewedStaff) continue;
     if(date!==row.date) {
       date=row.date;
       projected=arrangementBatch(sql,user,{date,email:row.email,periods:row.periods,batch});
     }
     const view=projected.review(row.email);
+    if (reviewedStaff && reviewedStaff !== view.staffId)
+      throw new Problem('The teacher for a note changed. Review that teacher and date again.',409);
+    if(!items.length) continue;
     if(new Set(items.map(i=>i.period)).size!==items.length) throw new Problem('Choose one request per period.');
     row.plan=items.map(({period,lessonId,text='',staffId,combine=false})=>{
       if(!row.periods?.includes(period) || typeof lessonId!=='string' || !validReportNote(text) ||
@@ -223,6 +238,13 @@ function prepareReports(sql,user,input,previous,reviewedHours) {
     });
     // Keep both server verified lessons for the duty officer's later decision.
     const verified=checkPlan(view,items);
+    for (const item of items) {
+      const lesson=view.lessons.find(l=>l.period===item.period);
+      const colleague=item.staffId && view.colleagues.find(c=>c.id===item.staffId);
+      if (!item.review || item.review!==lesson?.review ||
+          (item.staffId && (!item.colleagueReview || item.colleagueReview!==colleague?.review)))
+        throw new Problem('The teacher, lesson or colleague changed or the review expired. Review the affected periods again.',409);
+    }
     retainReview(row,view);
     for(const item of row.plan) {
       item.lessonDetails=verified.get(item.period);

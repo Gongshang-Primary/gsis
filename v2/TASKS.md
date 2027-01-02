@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 275 to 282 · Report Absence · 2 January 2027 SGT
+
+Model: Codex. The [draft recovery task](../docs/coordination/tasks/v2-report-review-420.md) checks the selected teacher, lesson sources and proposed colleague before a first save. A receipt still takes precedence on retry. A simulated restart exposed hidden draft text. Check the read only recovery option under the original teacher and date. The public guide also distinguishes Staff availability from Apply R. Dot 417B found no eligible providers. Synthetic checks do not identify the cause for a particular school day. Leave real availability and allowances unchanged.
+
 ## SRC 283 to 286 · Room owners and live messaging · 2 January 2027 SGT
 
 Model: Codex. The [owner task](../docs/coordination/tasks/v2-venue-owners-419.md) follows [PR 419](https://github.com/Gongshang-Primary/gsis/pull/419). No owner confirms all available dates. Confirm and notify owners confirms the first and holds later repeats. Require owner approval holds each date. An existing pending request keeps its status when the policy changes. Only a current assigned owner or Admin can decide it.

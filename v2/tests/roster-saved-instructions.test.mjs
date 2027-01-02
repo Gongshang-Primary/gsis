@@ -1,3 +1,4 @@
+import {reviewItems} from './reviewed-plan.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,6 +32,7 @@ function fixture(t,withPlan=true,indexed=false,create=()=>({})) {
   writeRoster(sql,{days:{[date]:day},onDuty:{[date]:[duty.email]},absenceCalendar});
   const call=(user,action,body)=>suite.run('roster',action,user,body && {expectedActor:user.email,expectedRole:user.role,...body});
   const plan=withPlan ? lessons.map(item=>({...item,date,email:teacher.email,staffId:'peer',combine:item.period===2,text:'Old '+item.period})) : [];
+  reviewItems(sql,teacher,plan);
   const initial=call(teacher,'report',{revision:0,requestId:crypto.randomUUID(),
     absenceEntry:{date,alias:teacher.email,periods:[2,3],plan,otherReason:'Private reason',generalNote:'Old note',...create(plan)}});
   const [row]=initial.rows;
@@ -364,6 +366,7 @@ test('a new 8001 character teaching field fails before receipt, even in the last
   assert.equal(call(teacher,'report-receipts',{pending:another.requestId}).matched,null);
   assert.deepEqual(readRoster(sql).absenceCalendar,[]);
   another.absenceEntry.plan[1].text=longText;
+  reviewItems(sql,teacher,another.absenceEntry.plan);
   const saved=call(teacher,'report',another);
   assert.equal(saved.applied,3);
   assert.deepEqual(saved.rows[0].plan.map(l=>l.text),[longText,longText]);
@@ -375,6 +378,7 @@ test('a large receipt cannot strand one report that will exceed the later single
   mutate(day=>Object.assign(day.lessons[0],{periods:'1-12',subject:'Math'.padEnd(100,'M')}));
   const periods=Array.from({length:12},(_,i)=>i+1);
   const plan=periods.map(period=>({date,email:teacher.email,period,lessonId:'math',text:''}));
+  reviewItems(sql,teacher,plan);
   const absenceEntry={date,alias:teacher.email,periods,plan};
   const request={requestId:crypto.randomUUID(),revision:2,absenceEntry};
   // An older client has no lessonDetails. The service adds the original

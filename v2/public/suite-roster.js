@@ -1247,7 +1247,7 @@ export function mount(root, ctx) {
     if (!continuing) forgetReport();
     if (continuing && value !== date) {
       const manages=power || canPublish(value);
-      draft.review=retainedReview(draft.review,value,draft.to>=value ? draft.to : value,
+      draft.review=retainedReview(draft.review,
         (day,address)=>address===ctx.user.email || (manages && (power || canPublish(day))));
       delete draft.otherReason;
       delete draft.reasonTargets;

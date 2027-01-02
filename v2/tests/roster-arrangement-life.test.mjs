@@ -1,3 +1,4 @@
+import {reviewItems} from './reviewed-plan.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -39,7 +40,7 @@ function school(t) {
   const save=(data,id='admin')=>call(id,'save',{data});
   const act=(actor,action,id,extra={})=>save({lessonAction:{action,id,date,...extra}},actor);
   const post=(absenceEntry,before)=>call('source','report',{requestId:crypto.randomUUID(),absenceEntry,before});
-  const report=(periods=[3],plan=[])=>post({date,alias:'source',periods,plan}).rows.find(r=>r.email===user('source').email);
+  const report=(periods=[3],plan=[])=>post({date,alias:'source',periods,plan:reviewItems(sql,user('source'),plan)}).rows.find(r=>r.email===user('source').email);
   const cancel=row=>post({id:row.id,cancel:true},row);
   const confirm=(row,periods=row.periods,staffId='source')=>save({confirmRelief:{id:row.id,date,staffId,periods,confirmed:true}});
   const release=(periods=[3],id=read().days[date].absences[0].id,who='admin')=>
