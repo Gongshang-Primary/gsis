@@ -1,3 +1,4 @@
+import {subjectSettings} from './roster-subject-settings.js';
 import { defaultPeerCutoff } from './roster-peer-clock.js';
 import { reliefPeriods,settingsPeriods } from './roster-periods.js';
 import { button, el, modal } from './ui.js';
@@ -100,7 +101,7 @@ export function editSetting(day, save, defaultsOnly = false,ctx={}) {
   function lockFields() {
     if (!readonly) return;
     for (const control of body.querySelectorAll('button,input,select')) {
-      if (control.getAttribute('aria-label') === 'Choose layer') continue;
+      if (control.getAttribute('aria-label') === 'Choose layer' || control.closest('.roster-subject-settings') && ['search','checkbox'].includes(control.type)) continue;
       control.disabled = true;
     }
     for (const node of body.querySelectorAll('[draggable]')) node.draggable = false;
@@ -495,6 +496,7 @@ export function editSetting(day, save, defaultsOnly = false,ctx={}) {
         el('p','Select the periods that need cover on '+day.date+'. Other lessons stay on the timetable. Existing decisions stay visible for review.'),
         required,kept(reliefPeriods(policy))),
       group('Subjects excluded from automatic relief', excluded),
+      group('Subject families and teaching groups',subjectSettings(policy,ctx.quotaInputs?.teachingGroupSource,readonly)),
       group('Shared lesson cover', shared),
       group(
         'Employment period restrictions',
@@ -532,6 +534,7 @@ export function editSetting(day, save, defaultsOnly = false,ctx={}) {
   if (!readonly)
     dialog.submit('Save changes', async () => {
       periods(day.started);
+      validatePolicy(policy);
       await save(day, useAsDefault);
     });
   dialog.show();
