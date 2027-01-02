@@ -219,3 +219,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Saved timetable performance
 
 [Read the saved dates needed by each staff timetable](v2-dated-lessons-492.md)
+
+### 2 January 2027 · STAPLER choice evidence
+
+[Check STAPLER contacts independently from lock timestamps](v2-stapler-contact-evidence-493.md)
