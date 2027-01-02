@@ -150,6 +150,35 @@ test('Several parked periods move before one save without merging their source i
   }
 });
 
+test('A reopened team can split again without reassigning a card to the period it moves into',()=>{
+  for (const remainder of [false,true])
+  for (const who of ['T0','T1']) for(const from of [8,9]) for(const destination of [12,from===8 ? 2 : 1,'Studio']) {
+    const initial=remainder?card:{...card,periods:'1,2'};
+    let read={...data,startLessons:[initial],lessons:[{...initial,pit:true}]};
+    let plan=to(read);
+    for(const tile of plan.tiles)if(tile.source.period<3)plan=move(plan,tile,tile.source.period+7);
+    const count=plan.tiles.length;
+    read={...read,...save(plan,read),version:4};
+    plan=to(read);
+    const target=plan.tiles.find(t=>t.teacherId===who && t.period===from);
+    const edited=destination==='Studio'
+      ? apply(plan,{type:'edit',tileId:target.id,patch:{venue:destination}})
+      : move(plan,target,destination);
+    const {lessons}=save(edited,read);
+    const next={...read,version:5,lessons:copy(lessons).reverse()};
+    const reopened=to(next);
+    const msg=JSON.stringify({who,from,destination,lessons});
+    assert.equal(reopened.v2ComparisonTiles.length,count);
+    assert.equal(reopened.baseline.tiles.length,count-Number(destination==='Studio'),msg);
+    for(const tile of reopened.tiles) {
+      if(tile.venue==='Studio') {assert.equal(tile.baselineId,null);continue;}
+      const prior=edited.tiles.find(t=>t.teacherId===tile.teacherId && t.period===tile.period);
+      assert.deepEqual(tile.source,prior.source,msg);
+    }
+    assert.deepEqual(save(reopened,next),{lessons:next.lessons});
+  }
+});
+
 test('A parked split needs its exact original anchor, unchanged content and a unique destination',()=>{
   const read={...data,lessons:[{...card,pit:true}]};
   const plan=to(read);
