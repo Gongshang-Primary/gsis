@@ -486,7 +486,7 @@ export function notifySummary(ui, rows, published) {
   ui.tools.after(summary);
 }
 
-export function classView(ui, rows, open) {
+export function classView(ui, rows, open, refresh=false) {
   const classes = new Map();
   const slots = new Set();
   for (const row of rows) {
@@ -505,6 +505,7 @@ export function classView(ui, rows, open) {
       const box = el('div', null, 'roster-class-slot');
       for (const row of entry.cells.get(period) || []) {
         const cell = button(content(row), () => open(row));
+        cell.dataset.dutyCell=row.id;
         cell.setAttribute('aria-label', row.className + ' P' + period + ' · ' + content(row));
         if (row.origin === 'Unfilled') cell.className = 'needs-cover';
         box.append(cell);
@@ -512,7 +513,7 @@ export function classView(ui, rows, open) {
       return box;
     }, entry => (entry.cells.get(period) || []).map(content).join('\n'),
   ]);
-  ui.tools.append(el('span', 'Choose a class period to review cover.'));
+  if (!refresh) ui.tools.append(el('span', 'Choose a class period to review cover.'));
   ui.render('Class relief', [...classes.values()].sort((a,b) =>
     a.name.localeCompare(b.name, 'en', { numeric: true })), [['name','Class / TG'], ...columns]);
 }

@@ -149,6 +149,7 @@ export function dutyCells(ctx,api,wire,refresh) {
     return close;
   }
   return {watch,receive,acquire,choose,cancel,complete,
+    editing:demandId=>edit?.demandId===demandId && !edit.resolve,
     busy:()=>!!edit || !!sending,uncertain:()=>!!pending && !sending,
     retry:()=>sending || (pending ? commit(pending) : Promise.resolve(null)),
     connected:()=>{if(view) send('watch');},

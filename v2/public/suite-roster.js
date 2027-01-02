@@ -23,6 +23,8 @@ import { lessonCover, instructionNote, myReliefDuties, proposalPanel,
   dutyTime, dutyAuthor, publicationText, receiptText, personalTimetable, changedHours } from './roster-exchange.js';
 import { timetable } from './roster-timetable.js';
 import { pages, home, breadcrumb, initialPage } from './roster-home.js';
+import { observeDuties } from './roster-cell-editor.js';
+import { applyCell } from './roster-manual.js';
 import { planner } from './roster-planner.js';
 import { absenceCalendar } from './suite-absence-calendar.js';
 import { downloadStapler } from './suite-stapler.js';
@@ -1886,11 +1888,37 @@ export function mount(root, ctx) {
         }));
       }
     }
-    if (tab === 'Class view') return classView(dayUi, assignable, row => {
-      const demand = s.demands.find(d => d.id === row.id);
-      Object.assign(plannerState, { date, id: demand.absentStaffIds[0] ?? 'recess:' + demand.classId, period: row.period });
-      go('Relief');
-    });
+    const live=!offline && canPublish() && ctx.dutyCells && {
+      cells:ctx.dutyCells,root,
+      started:new Set(periods(freezeStarted(day,lockStarts(date,ctx.periodStarts,ctx.issuedClock)).started)),
+      counts:d=>ctx.quotaInputs?.weeklyGivenByDate?.[d],
+      update(change) {
+        Object.assign(day,applyCell(day,change));
+        Object.assign(planning,day);
+        Object.assign(s,{manualBlank:[]},schedule(planning));
+        const current=new Map(display(day,s).map(r=>[r.id,r]));
+        for (const row of rows) {
+          delete row.charge;
+          Object.assign(row,current.get(row.id));
+        }
+      },
+    };
+    function owner(row) {
+      const demand=s.demands.find(d=>d.id===row.id);
+      return demand.absentStaffIds[0] ?? 'recess:'+demand.classId;
+    }
+    if (tab === 'Class view') {
+      const open=row=>{
+        Object.assign(plannerState,{date,id:owner(row),period:row.period,demandId:row.id});
+        go('Relief');
+      };
+      classView(dayUi,assignable,open);
+      if (live) stopPlanning=observeDuties(live.cells,date,root,change=>{
+        live.update(change);
+        classView(dayUi,assignable,open,true);
+      }).close;
+      return;
+    }
     reportColumns.splice(4, 0, ['absent', 'Absent teacher']);
     reportColumns.push(
       [
@@ -1910,8 +1938,13 @@ export function mount(root, ctx) {
       [
         'actions',
         'Assignment',
-        (r) =>
-          r.origin === 'peer' ? 'Peer cover' : r.origin === 'No relief' ?
+        (r) => {
+          if (live) {
+            const control=button(r.origin==='peer'?'Peer cover':'Assign',()=>live.open(owner(r),r));
+            control.dataset.dutyCell=r.id;
+            return control;
+          }
+          return r.origin === 'peer' ? 'Peer cover' : r.origin === 'No relief' ?
           (offline ? button('Resume cover', async () => {
             const next = dayAt();
             updateChoice(next, r.id, null, '', 'resume');
@@ -1968,7 +2001,8 @@ export function mount(root, ctx) {
             inputs.decision.onchange = () => {
               inputs.staffId.disabled = inputs.origin.disabled = inputs.decision.value === 'skip';
             };
-          }),
+          });
+        },
       ],
     );
     if (tab === 'Notify') {
@@ -1982,14 +2016,15 @@ export function mount(root, ctx) {
     } else {
       if (offline) dayUi.render('Relief', assignable, reportColumns);
       else
-        planner({
+        stopPlanning=planner({
           ui:dayUi,
-          day,
+          live,
+          day:planning,
           rows: assignable,
           reportColumns,
           schedule: s,
           state: plannerState,
-          allocationTrail: canPublish() ? ctx.allocationTrail?.[date] : undefined,
+          allocationTrail: canPublish() ? ((ctx.allocationTrail ??= {})[date] ??= []) : undefined,
           assign: async (row, staffId, reason, operation) => {
             const next = dayAt();
             const clear = updateChoice(next, row.id, staffId, reason, operation);

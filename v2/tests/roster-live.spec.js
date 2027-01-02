@@ -113,3 +113,114 @@ test('A lost response can be checked after reload without saving report details 
   expect(await receipt()).toBeNull();
   expect(requests).toBe(2);
 });
+test('Duty edits share a lock across teacher and class views and save only the final choice',async({browser,baseURL})=>{
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'),'Local Worker only');
+  const {emptyDay,schedule}=await import('../public/suite-roster-policy.js');
+  const contexts=await Promise.all([browser.newContext({baseURL,viewport:{width:390,height:850}}),
+    browser.newContext({baseURL})]);
+  const date='2099-01-05',url='/v2/roster/?date='+date;
+  const api='/v2/roster/api/',headers={origin:baseURL};
+  const writes=[],errors=[];
+  try {
+    const request=contexts[0].request;
+    const state=async()=>await (await request.get(api+'state',{headers})).json();
+    const initial=await state();
+    const {user}=initial;
+    async function save(data,revision) {
+      const res=await request.post(api+'save',{headers,
+        data:{expectedActor:user.email,expectedRole:user.role,data,revision}});
+      expect(res.status(),(await res.text()).slice(0,150)).toBe(200);
+      return (await res.json()).revision;
+    }
+    const day={...emptyDay(date),
+      staff:['A','B','C','D'].map(id=>({id,name:'Teacher '+id,group:'EO',available:'0-12',quota:id==='B'?'0':'2'})),
+      lessons:[{id:'one',subject:'EL',teachers:['A'],periods:'1-2',className:'2A'},
+        {id:'two',subject:'Art',teachers:['D'],periods:'1',className:'3B'}],
+      absences:[{id:'report',staff:'A',periods:'1-2',note:'Private absence details'}]};
+    const [one]=schedule(day).demands.map(d=>d.id);
+    const revision=await save({published:{},runs:[],...initial.data,days:{...initial.data.days,[date]:day}},initial.revision);
+    const start=await save({onDuty:{...initial.data.onDuty,[date]:['kp@gsps.edu.sg']}},revision);
+    await contexts[1].addCookies([{url:baseURL,name:'gsis_local_role',value:'kp'}]);
+    const [a,b]=await Promise.all(contexts.map(async (c,i)=>{
+      await c.route('https://**/*',route=>route.abort());
+      const page=await c.newPage();
+      page.on('pageerror',e=>errors.push(e.message));
+      page.on('request',r=>{if (r.url().endsWith(api+'save')) writes.push(r.postDataJSON());});
+      await page.goto(url+(i?'#classView':'#assignRelief'));
+      return page;
+    }));
+    const card=b.locator('.roster-class-slot button').first();
+    const pick=id=>a.getByRole('button',{name:'Assign Teacher '+id+' for P1'});
+    await expect(card).toContainText('EL');
+    await expect(a.locator('.ops-top-candidates button').first()).toContainText('Teacher C');
+    await expect(a.locator('.ops-top-candidates')).toContainText('R -1 below zero');
+    await expect(card).not.toHaveAttribute('data-editor');
+    await pick('C').click();
+    await expect(card).toHaveAttribute('data-editor','admin');
+    await pick('B').click();
+    await expect(a.locator('.roster-cell-status')).toContainText('R -1 below zero');
+    expect(writes).toEqual([]);
+    await a.locator('.ops-day-period').filter({hasText:'P2'}).click();
+    await expect(card).toContainText('Teacher B');
+    await expect(card).not.toHaveAttribute('data-editor');
+    await expect(a.locator('.roster-cell-status')).toContainText('Duty saved');
+    expect(writes).toHaveLength(1);
+    expect(writes[0].data.manualCell).toMatchObject({date,demandId:one,staffId:'B',action:'assign'});
+    expect((await state()).revision).toBe(start+1);
+    await a.locator('.ops-day-period').filter({hasText:'P1'}).click();
+    await pick('C').click();
+    await expect(card).toHaveAttribute('data-editor','admin');
+    await pick('B').click();
+    await a.locator('.ops-day-period').filter({hasText:'P2'}).click();
+    await expect(card).not.toHaveAttribute('data-editor');
+    expect(writes).toHaveLength(1);
+    await a.locator('.ops-day-period').filter({hasText:'P1'}).click();
+    await expect(a.locator('.ops-selected-relief')).toContainText('R -1 below zero');
+    await expect(a.locator('.ops-absence-fraction')).toHaveText('1');
+    await pick('C').click();
+    await expect(card).toHaveAttribute('data-editor','admin');
+    await a.keyboard.press('Escape');
+    await expect(card).not.toHaveAttribute('data-editor');
+    expect(writes).toHaveLength(1);
+    const action=label=>a.getByRole('button',{name:label,exact:true});
+    const leave=()=>a.locator('.ops-relief-anchor h3').click();
+    await action('Clear assignment').click();
+    await leave();
+    await expect(card).toContainText('Manual blank');
+    await expect(a.locator('.ops-absence-fraction')).toHaveText('2');
+    await action('No relief needed').click();
+    await leave();
+    await expect(card).toContainText('No relief');
+    await expect(a.locator('.ops-absence-fraction')).toHaveText('1');
+    await action('Return to auto').click();
+    await leave();
+    await expect(a.locator('.ops-absence-fraction')).toHaveText('2');
+    await a.getByRole('button',{name:'Combine Teacher D for P1'}).click();
+    await leave();
+    await expect(card).toContainText('Teacher D');
+    await expect(a.locator('.ops-selected-relief')).toContainText('Combined');
+    expect(writes.map(r=>r.data.manualCell.action)).toEqual(['assign','clear','skip','resume','combine']);
+    expect((await state()).revision).toBe(start+5);
+    await card.click();
+    await expect(b.locator('.ops-selected-relief')).toContainText('Teacher D');
+    await pick('C').click();
+    const other=b.getByRole('button',{name:'Assign Teacher B for P1'});
+    await expect(other).toBeDisabled();
+    const search=b.getByRole('searchbox',{name:'Find a teacher'});
+    await search.fill('Teacher B');
+    await expect(b.locator('.ops-top-candidates button')).toBeDisabled();
+    await b.locator('.ops-day-period').filter({hasText:'P2'}).click();
+    await b.getByRole('button',{name:'Assign Teacher C for P2'}).click();
+    await expect(a.locator('.ops-day-period[data-editor=kp]')).toContainText('P2');
+    await b.keyboard.press('Enter');
+    await expect(a.locator('.ops-day-period').filter({hasText:'P2'})).toContainText('Teacher C');
+    await expect(pick('C')).toHaveAttribute('aria-pressed','true');
+    await leave();
+    await expect(b.locator('.ops-day-period').filter({hasText:'P1'})).toContainText('Teacher C');
+    await expect(a.locator('.ops-absence-fraction')).toHaveText('0');
+    expect((await state()).revision).toBe(start+7);
+    expect(writes).toHaveLength(7);
+    expect(await a.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+    expect(errors).toEqual([]);
+  } finally { await Promise.all(contexts.map(c=>c.close())); }
+});
