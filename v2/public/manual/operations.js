@@ -506,7 +506,9 @@ const roster = {
       'Review settings before the first duty run of a term. Check which dates and staff each change affects.', [
         'Open System config. Review staff groups, layer order, exclusions and limits for total, relief and consecutive periods. Check any date specific settings before saving.',
         'Use Absence types to check each type, its timing, permitted periods and required details. Deactivate a type to keep it out of new reports while preserving previous entries. Leave School Early can queue a notice for duty SMC on the first report when enabled.',
+        'Save absence types after editing or reordering the list. If Unsaved changes appears, cancel the discard prompt to keep working. A failed save keeps your changes on this page.',
         'In Recess Regression choose fixed periods for a level or select Follow timetable. Check every affected date, class and period. An applied STAPLER break takes precedence over a recorded level default. A blank time needs review. None means no break. Fixed periods stay unchanged. Check the classes and confirm the classroom separately if it is blank. Review existing decisions in Assign Relief before removing a plan.',
+        'Save name changes the group name for all plans. It keeps the current plan open without saving its dates or periods. Choose Activate for a new plan or Save changes for an existing plan. Clear resets the plan and keeps the group name.',
         'In Custom Notifications choose Add directions. Check the draft and published matches. A selected class, level and teaching group must occur together in the same lesson. Existing rules keep their original matching behaviour. Use Pause when the instruction no longer applies.'
       ], ['Check one affected date and one unaffected date. Older publications retain their recorded instructions.']),
     chapter('roster-health', 'Recover from a missed draft or failed save', admin, 'Roster › System Health',

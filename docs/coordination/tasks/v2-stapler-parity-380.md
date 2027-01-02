@@ -47,3 +47,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 12:00 Singapore. [Scroll order](v2-stapler-scroll-424.md) follows PR 424. The original STAPLER divider and rapid pane scroll now resolve to the new position. Keep the failure from 53242507178 as regression evidence.
 
 2 January 2027 at 12:11 Singapore. [Learn about auto allocation](v2-roster-learn-425.md) follows PR 425. Restore the personal calculation in the explanation page. Preserve account, date and publication boundaries and test the current rules separately from historical decisions.
+
+2 January 2027 at 12:26 Singapore. [Rule editor drafts](v2-roster-rules-426.md) follows PR 426. Keep the plan and its group name separate. Guard changes to absence types, timing restrictions and indoor recess before leaving the page.

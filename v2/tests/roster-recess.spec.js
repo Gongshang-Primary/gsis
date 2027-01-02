@@ -50,9 +50,53 @@ test('recess preview follows the full date range, periods, classes and group nam
   await untimed.click();
   await expect(preview).toContainText('P8 needs a start time');
   await untimed.click();
-  await page.getByRole('button',{name:'Activate'}).click();
+  await page.getByRole('button',{name:'Save name'}).click();
   await expect.poll(()=>writes.length).toBe(1);
-  expect(writes[0].recess.activations[0]).toMatchObject({from:date,to:'2099-01-06',periodsByLevel:{4:[6]}});
+  expect(writes[0].recess).toEqual({baseName:'Indoor',activations:[]});
+  await expect(preview).toContainText('4Alpha · Indoor Alpha · Room A');
+  await page.getByRole('button',{name:'Activate'}).click();
+  await expect.poll(()=>writes.length).toBe(2);
+  expect(writes[1].recess.activations[0]).toMatchObject({from:date,to:'2099-01-06',periodsByLevel:{4:[6]}});
+});
+
+test('recess edits survive a cancelled switch, clear and deactivation',async({page})=>{
+  const writes=await open(page,[plan]);
+  const action=name=>page.getByRole('button',{name,exact:true});
+  const changes=page.getByText('Unsaved changes',{exact:true});
+  await action('Edit').click();
+  await expect(changes).toBeHidden();
+  const period=action('P6 10:00');
+  await period.click();
+  await expect(changes).toBeVisible();
+  await period.click();
+  await expect(changes).toBeHidden();
+  await page.getByLabel('Follow timetable for P4').check();
+  await expect(changes).toBeVisible();
+  await page.getByLabel('Follow timetable for P4').uncheck();
+  await expect(changes).toBeHidden();
+  await period.click();
+  const prompts=[];
+  for (const name of ['Edit','Clear','Deactivate']) {
+    page.once('dialog',async d=>{prompts.push(d.message());await d.dismiss();});
+    await action(name).click();
+    await expect(period).toHaveAttribute('aria-pressed','false');
+    await expect(changes).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+  expect(prompts).toEqual(Array(3).fill('Discard unsaved changes to this recess plan?'));
+  expect(writes).toEqual([]);
+  await page.getByLabel('Group name').fill('Rain');
+  page.once('dialog',d=>d.accept());
+  await action('Clear').click();
+  await expect(period).toBeHidden();
+  await expect(changes).toBeVisible();
+  await action('Deactivate').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('Save name');
+  expect(writes).toEqual([]);
+  await action('Save name').click();
+  await expect(changes).toBeHidden();
+  expect(writes).toEqual([{recess:{baseName:'Rain',activations:[plan]}}]);
 });
 
 test('deactivation reviews affected assignments, overlapping plans and publication without silently clearing',async({page})=>{

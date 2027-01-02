@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 275 and 282 · Rule editor drafts · 2 January 2027 SGT
+
+Model: Codex. [Check unsaved rule changes](../docs/coordination/tasks/v2-roster-rules-426.md). Keep unsaved absence type and recess edits visible after cancelling navigation or a failed save. Distinguish the group name from an unfinished recess plan. No change to existing reports or scheduling rules.
+
 ## SRC 262, 275 and 282 · How relief works · 2 January 2027 SGT
 
 Model: Codex. The [allocation guide](../docs/coordination/tasks/v2-roster-learn-425.md) keeps personal calculations, effective rules and the explanation prompt together. Approval of historical figures, school policy and live release remain separate.
