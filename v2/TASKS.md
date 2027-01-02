@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 275 and 282 · Statistics and opening evidence · 2 January 2027 SGT
+
+Model: Codex. [Check identities across dates](../docs/coordination/tasks/v2-roster-evidence-430.md) when a Classic matrix names more than one teacher. Review the cutoff and origin before staging opening balances. Direct archive verification remains open.
+
 ## SRC 275, 280 and 282 · Review recess changes · 2 January 2027 SGT
 
 Model: Codex. [Check the complete date range and moved breaks](../docs/coordination/tasks/v2-recess-review-429.md). The confirmation should distinguish added supervision from a duty already required by another plan.

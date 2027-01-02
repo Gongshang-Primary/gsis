@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import ExcelJS from 'exceljs';
-import { classic, date, workbook } from './classic-history-fixture.mjs';
+import { classic, date, workbook, twoDates } from './classic-history-fixture.mjs';
 import { historyJson, compareHistory } from '../public/roster-history.js';
 import { readHistorySheet } from '../public/roster-history-workbook.js';
 import { summariseRange } from '../public/roster-stats.js';
@@ -41,6 +41,34 @@ test('Archive proposals need explicit matching cutoff, year, identity and comple
     ...[{year:'2025'},{staffId:''},{asOfDate:date},{cumulativeQuota:null},{cumulativeDone:0.5}].map(patch=>
       ({rows:[{...proposalRow,...patch}]}))]) assert.throws(()=>parse({ok:true,data:{...source,...bad}}));
   assert.throws(()=>parse(classic().payload));
+  const jan={...source,archive:{...source.archive,throughDate:'2026-12-31'},
+    rows:[{...proposalRow,asOfDate:'2026-12-31'}]};
+  assert.throws(()=>openingProposal(JSON.stringify({ok:true,data:jan}),'2027-01-01'),/same year/);
+  assert.throws(()=>openingProposal(JSON.stringify(proposal),'2026-10-31'),/2026-10-30/);
+  assert.match(openingProposal(JSON.stringify(proposal),date).caption,/Archive origin unverified/);
+});
+
+test('Matrix review checks the same teacher name across the full shared date range',async()=>{
+  const from='2026-10-29', book=new ExcelJS.Workbook();
+  await book.xlsx.load(await workbook('matrix',false,twoDates()));
+  const source=readHistorySheet(book);
+  const data={days:{},published:{}};
+  function add(d,id,name='Sam Lee',cover=name) {
+    data.days[d]={date:d,staff:[{id,name}],absences:[]};
+    data.published[d]=[{period:1,coverStaffId:id,cover}];
+  }
+  add(from,'T1');
+  add(date,'T2','SAM  LEE');
+  const compare=()=>compareHistory(source,summariseRange(data,from,date,{role:'admin'}));
+  for (const row of compare()) {
+    assert.equal(row.result,'Check identities');
+    assert.equal(row.classic,row.v2);
+    assert.match(row.discrepancies[0].v2,/2 possible staff IDs across dates/);
+  }
+  add(date,'T2','Second teacher','Sam Lee');
+  assert.equal(compare()[0].result,'Check identities');
+  add(date,'T1');
+  assert.deepEqual(compare().map(r=>r.result),['Same counts','Same counts']);
 });
 
 async function sheet(type,filtered) {
