@@ -93,7 +93,7 @@ export function manualCommit(sql,user,body,revision,now=Date.now(),checkLock) {
     throw new Problem(error.message,409);
   }
   const receipt={id,revision:revision+1,date,at:now,actor:user.email.split('@')[0],...change};
-  const exchange=retireCovered(data.exchange,data.days,{[date]:next},now);
+  const exchange=retireCovered(data.exchange,data.days,{[date]:next},now,project);
   if (scoped) scoped.saveAssignments(next,exchange);
   else {
     const previous={...data,exchange,days:{...data.days,[date]:next}};

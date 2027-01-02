@@ -766,3 +766,46 @@ test('A stale offer for only one period cannot be submitted once the whole lesso
   writeRoster(sql,data);
   assert.throws(()=>act('a','ask',{id:part.id,recipientId:'b'}));
 });
+for (const [next,cap] of [['3-4'],['4-5'],['4-5',13],['4-5',14]])
+test('Post cutoff competing requests for P'+next+' with weekly cap '+(cap ?? 'none'),t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse(date+'T06:01:00+08:00')});
+  const {sql,state,save,act}=setup(t);
+  const data=readRoster(sql);
+  data.days[date].lessons.push({id:'other',teachers:['c'],subject:'EL',periods:next,className:'1C'});
+  data.days[date].absences.push({id:'two',staff:'c',periods:next});
+  save('admin',data);
+  if (cap) cappedPeer(sql,cap);
+  const ask=who=>act(who,'ask',{id:state(who).exchange[date].blocks[0].id,recipientId:'b'});
+  ask('a');
+  ask('c');
+  const saved=()=>readRoster(sql).exchange.requests;
+  const [first,second]=saved();
+  assert.deepEqual(saved().map(r=>r.status),['pending','pending']);
+  act('b','accept',{id:first.id});
+  const conflicting=next==='3-4' || cap===13;
+  assert.equal(saved()[1].status,conflicting?'expired':'pending');
+  save('admin',{releaseAbsence:{date,id:'one',periods:[2,3],confirmed:true}});
+  const accept=()=>act('b','accept',{id:second.id});
+  if (conflicting) {
+    assert.throws(accept,/expired/);
+    assert.equal(saved()[1].status,'expired');
+    assert.equal(readRoster(sql).days[date].assignments.length,0);
+  } else {
+    accept();
+    assert.equal(saved()[1].status,'accepted');
+  }
+});
+for (const p of [3,4]) test('The volunteer returns after an absence at P'+p,t=>{
+  const {sql,state,save,act}=setup(t);
+  act('a','ask',{recipientId:'b'});
+  const [request]=readRoster(sql).exchange.requests;
+  const data=state('admin').data;
+  data.days[date].absences.push({id:'volunteer',staff:'b',periods:String(p)});
+  save('admin',data);
+  save('admin',{releaseAbsence:{date,id:'volunteer',periods:[p],confirmed:true}});
+  const status=readRoster(sql).exchange.requests[0].status;
+  assert.equal(status,p===3?'expired':'pending');
+  const accept=()=>act('b','accept',{id:request.id});
+  if (p===3) assert.throws(accept,/expired/);
+  else accept();
+});

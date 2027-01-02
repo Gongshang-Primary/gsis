@@ -71,7 +71,7 @@ export function showSimulation(ui,ctx,date){
   ui.showContent(page);
 
   let previous,events=[],busy=false,selected='',captured,comparison;
-  async function load(next,reset=false){
+  async function load(next,reset=false,actor=previous?.peer.actor){
     if (busy) return;
     if (!virtual.value) { message.textContent='Choose a simulated date.'; return; }
     if (reset && events.length && !confirm('Discard this rehearsal and load a new copy?')) return;
@@ -81,7 +81,7 @@ export function showSimulation(ui,ctx,date){
     for (const node of [source,virtual,start]) node.disabled=true;
     try {
       const request=reset ? {source:source.value,virtual:virtual.value} :
-        {source:previous.source,virtual:previous.virtual,snapshot:previous.snapshot};
+        {source:previous.source,virtual:previous.virtual,snapshot:previous.snapshot,actor};
       const result=await ctx.simulate({...request,date,events:next});
       if (!page.isConnected) return;
       if (!result.simulation) throw Error('The simulation was unavailable.');
@@ -109,8 +109,9 @@ export function showSimulation(ui,ctx,date){
     }
   }
   function draw(result){
-    const name=key=>result.staff.find(p=>p.key===key)?.name || 'Unfilled';
-    const send=event=>load([...events,event]);
+    const names=new Map(result.staff.map(p=>[p.key,p.name]));
+    const name=key=>names.get(key) || 'Unfilled';
+    const send=(event,actor)=>load([...events,event],false,actor);
     const info=el('div',null,'sim-evidence');
     const label=result.source==='baseline'?'Uploaded baseline':'Applied STAPLER revision '+result.appliedVersion;
     info.append(el('strong',label+' · '+date+(result.week?' · '+result.week+' week':'')),
@@ -127,7 +128,11 @@ export function showSimulation(ui,ctx,date){
     enhanceStaffSelect(who);
     const picker=el('div',null,'sim-periods');
     const actions=el('div',null,'sim-fields');
-    const save=button('Add absence',()=>send({type:'absence',teacher:selected,periods:[...chosen].sort((a,b)=>a-b)}),'primary');
+    const individual=entry('checkbox','');
+    const split=el('label',null,'sim-check');
+    split.append(individual,'Offer each period separately for peer cover');
+    const save=button('Add absence',()=>send({type:'absence',teacher:selected,individual:individual.checked,
+      periods:[...chosen].sort((a,b)=>a-b)},result.linked.includes(selected)?selected:undefined),'primary');
     const cancel=button('Cancel absence',()=>send({type:'absence',teacher:selected,periods:[]}));
     const chosen=new Set();
     const all=button('All periods',()=>{
@@ -144,6 +149,7 @@ export function showSimulation(ui,ctx,date){
     function teacher(){
       selected=who.value;
       const person=result.staff.find(p=>p.key===selected);
+      individual.checked=person.individual;
       chosen.clear();
       person.absent.forEach(p=>chosen.add(p));
       cancel.disabled=!person.absent.length;
@@ -162,7 +168,7 @@ export function showSimulation(ui,ctx,date){
     who.onchange=teacher;
     teacher();
     actions.append(all,clear,save,cancel);
-    report.append(field('Teacher',who),picker,selectedSummary,actions);
+    report.append(field('Teacher',who),picker,selectedSummary,split,actions);
     const clock=section('Singapore clock');
     const time=entry('datetime-local',result.at);
     time.min=result.at;
@@ -176,7 +182,7 @@ export function showSimulation(ui,ctx,date){
     const undo=button('Undo last step',()=>load(events.slice(0,-1)));
     const reset=button('Reset rehearsal',()=>load([]));
     undo.disabled=reset.disabled=!events.length;
-    clockActions.append(undo,reset);
+    clockActions.append(button('Move clock only',()=>send({type:'advance',time:time.value})),undo,reset);
     clock.append(el('strong',format(result.at)+' SGT'),field('Check at',time),clockActions,
       el('p','Drafts run from 16:00 the day before until 06:29. Each check runs only the current slot.'));
     const absences=result.staff.filter(p=>p.absent.length);
@@ -186,11 +192,18 @@ export function showSimulation(ui,ctx,date){
     }));
     controls.append(report,clock);
 
+    const previousPanels=new Set([...body.querySelectorAll('details[open][data-sim-panel]')].map(p=>p.dataset.simPanel));
+    const panels=simulationPeople(result,name,send,actor=>load(events,false,actor));
+    for (const panel of panels) panel.open=previousPanels.has(panel.dataset.simPanel);
     const covered=result.demands.filter(d=>d.cover).length;
     const review=section('Cover · '+covered+' of '+result.demands.length+' '+(result.demands.length===1?'period':'periods'));
-    const rows=r=>r.demands.map(d=>[d.away.map(k=>r.staff.find(p=>p.key===k)?.name).join(', ') || 'Recess',
+    if (result.held) review.append(el('strong',result.held+' tentative peer '+(result.held===1?'period':'periods')+' · The hold adds no R charge'));
+    function rows(r){
+      const labels=new Map(r.staff.map(p=>[p.key,p.name]));
+      return r.demands.map(d=>[d.away.map(k=>labels.get(k)).join(', ') || 'Recess',
       'P'+d.period,[d.className,d.subject,d.venue].filter(Boolean).join(' · '),
-      r.staff.find(p=>p.key===d.cover)?.name || 'Unfilled',d.why || 'Waiting for a check']);
+      labels.get(d.cover) || (d.hold?'Held':'Unfilled'),d.hold?'Held until '+format(d.hold)+' SGT':d.why || 'Waiting for a check']);
+    }
     const titles=['Away','Period','Lesson','Cover','Decision'];
     if (result.demands.length) review.append(table('Simulation decisions',titles,rows(result)));
     else review.append(el('p','No lessons need cover. Select a teacher and periods to rehearse an absence.'));
@@ -206,6 +219,8 @@ export function showSimulation(ui,ctx,date){
       const line=el('p');
       line.append(el('strong',format(row.at)+' SGT · '),row.outcome);
       if (row.teacher) line.append(' · '+name(row.teacher)+' · '+periodList(row.periods)+(row.removed?' · '+row.removed+' released':''));
+      if (row.officers) line.append(' · '+(row.officers.map(name).join(', ') || 'No officers'));
+      if (row.request) line.append(' · '+row.label+' · '+name(row.from)+' to '+name(row.to)+' · Acted by '+name(row.actor));
       if (row.slot) line.append(' · '+row.assigned+' new · '+row.total+' total');
       log.append(line);
     }
@@ -216,6 +231,73 @@ export function showSimulation(ui,ctx,date){
     const capacity=details('Remaining choices by period',el('p','Each period is separate. Choices share R and daily limits.'),
       table('Simulation capacity',['Period','Choices','Exclusions'],result.capacity.map(row=>['P'+row.period,
         row.eligible.map(name).join(', ') || 'None',Object.entries(row.exclusions).map(([k,n])=>k+' '+n).join(', ') || 'None'])));
-    body.replaceChildren(info,controls,review,people,capacity,log);
+    body.replaceChildren(info,controls,...panels,review,people,capacity,log);
   }
+}
+function simulationPeople(result,name,send,chooseActor) {
+  const {peer,officers,linked}=result;
+  const team=details('Simulated Duty SMC · '+officers.length,
+    el('p','These choices affect this rehearsal only. They do not change who can open the source date.'));
+  team.dataset.simPanel='team';
+  const lessons=details('Peer cover · '+result.held+' held',
+    el('p','Act as a simulated teacher. Only names with unique linked accounts appear here.'));
+  lessons.dataset.simPanel='peer';
+  if (!linked.length) {
+    for (const panel of [team,lessons]) panel.append(el('p','No verified linked accounts for this day.'));
+    return [team,lessons];
+  }
+  function select(items){
+    const node=el('select');
+    for (const key of items) node.add(new Option(name(key),key));
+    enhanceStaffSelect(node);
+    return node;
+  }
+  const add=select(linked.filter(k=>!officers.includes(k)));
+  const fields=el('div',null,'sim-fields');
+  const change=officers=>send({type:'lineup',officers});
+  if (add.length) fields.append(field('Simulated officer',add),button('Add to simulation',()=>change([...officers,add.value])));
+  for (const key of officers) fields.append(button('Remove '+name(key),()=>change(officers.filter(v=>v!==key))));
+  team.append(fields);
+
+  const actor=select(linked);
+  actor.value=peer.actor;
+  actor.onchange=()=>chooseActor(actor.value);
+  const teacher=result.staff.find(p=>p.key===peer.actor);
+  const balance=teacher.remaining;
+  const badge=el('strong',teacher.adHoc?'Daily ad hoc':balance==null?'R unverified':
+    'Remaining R '+balance+(balance<0?' · Below zero':''),balance<0?'ops-warning':'');
+  const header=el('div',null,'sim-fields');
+  header.append(field('Simulated teacher',actor),badge);
+  lessons.append(header);
+  const act=(action,fields)=>send({type:'peer',actor:peer.actor,action,...fields});
+  if (!peer.blocks.length && !peer.requests.length)
+    lessons.append(el('p','No pending requests or available lessons. Select a teacher who is away to offer their lessons.'));
+  for (const block of peer.blocks) {
+    const area=section(block.label);
+    const controls=el('div',null,'sim-fields');
+    const recipient=select(block.choices);
+    controls.append(field('Colleague for '+block.label,recipient),button('Simulate request',
+      ()=>act('ask',{block:block.key,recipient:recipient.value})));
+    area.append(controls,el('p',block.deadline>result.at?'Hold until '+format(block.deadline)+' SGT.':'The hold deadline has passed. Auto can still fill this gap.'));
+    lessons.append(area);
+  }
+  for (const row of peer.requests) {
+    const area=section(row.label);
+    area.append(el('strong',name(row.from)+' to '+name(row.to)+' · '+row.status));
+    if (row.retainedPeriods?.length) area.append(el('p','Peer cover retained for '+periodList(row.retainedPeriods)+'.'));
+    if (row.status==='pending') {
+      area.append(el('p',(row.holding?'Held until '+format(row.deadline)+' SGT.':'No hold. Auto may fill this gap.')+
+        ' Reply before '+format(row.expires)+' SGT while the lesson is still available.'));
+      const reply=action=>act(action,{request:row.key});
+      const actions=el('div',null,'sim-fields');
+      if (row.mine) actions.append(button('Simulate withdrawal',()=>reply('withdraw')),button('View as '+name(row.to),()=>chooseActor(row.to)));
+      if (row.incoming) {
+        area.append(el('p','Accepting charges R once per duty and can take the balance below zero.'));
+        actions.append(button('Simulate acceptance',()=>reply('accept'),'primary'),button('Simulate decline',()=>reply('decline')));
+      }
+      area.append(actions);
+    } else if (row.reason) area.append(el('p',row.reason));
+    lessons.append(area);
+  }
+  return [team,lessons];
 }

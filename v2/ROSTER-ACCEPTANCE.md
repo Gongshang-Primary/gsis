@@ -853,3 +853,8 @@ With synthetic records only, create an inactive teacher for an existing guest wi
 3. Repeat an evening slot, cross midnight, run the final 06:29 draft and check 06:30 separately. Compare outcomes and R with the real scheduler in an isolated synthetic database. Verify only reads on the simulator route, including failures and resets.
 4. Exercise desktop and phone layouts. Keep a comparison, cancel the absence and undo. No local or session storage, provider request, change to a saved day or new receipt.
 5. Open Add teacher with a long list. Search results must not block Add new teacher. Review a Classic guest with an identical name explicitly. Confirm custom classes, suspension, Pit and saved reopen.
+## Peer rehearsal and expired offers
+
+Use synthetic linked requester, recipient and duty identities. Exercise an adjacent block and single requests. Validate holds before the configured cutoff, at the cutoff, after an earlier issued bell and after Auto fills the gap. Accept at zero R, repeat the action, run Auto and remove only the middle absence. Check signed R and retained periods separately. Check hidden weekly evidence with both operator roles. Change the simulated lineup, undo, reset and verify the saved lineup is unchanged.
+
+After the cutoff, submit requests for two lessons to one colleague. Accept either first. A shared period, a confirmed absence or a verified weekly cap can close the other request. Check the stored decision immediately and after cancelling the first duty. Repeat with a separate period and enough weekly capacity. The other offer must stay available. Use the real scheduler with a later published duty to ensure an opening is projected only once.

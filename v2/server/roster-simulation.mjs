@@ -9,6 +9,7 @@ import {issuedClock} from './roster-duty-times.mjs';
 import {preferences} from './wa-settings.mjs';
 import {capReader} from './roster-caps.mjs';
 import {providerAvailability} from './roster-availability.mjs';
+import {verifiedContacts} from './roster-duty-accounts.mjs';
 import {contactsVersion} from './contacts-source.mjs';
 import {replay} from './roster-simulation-replay.mjs';
 
@@ -67,12 +68,17 @@ export function captureSimulation(storage,user,body,revision,now) {
   // A duty officer may not see the other six days of this week. As in
   // peer selection, withhold guarded openings instead of exposing loads.
   const caps=capReader(sql,user.role!=='admin')(projected);
+  // A teacher offer has the teacher's weekly visibility even when the
+  // operator running a rehearsal can also review restricted publications.
+  const peerStaff=user.role==='admin' ? capReader(sql,true)(projected).day.staff : caps.day.staff;
   const deploy=tables.has('publications') ? [...sql.exec('SELECT MAX(rowid) AS edition FROM publications')][0].edition : null;
   const directory=tables.has('contacts_source') ? contactsVersion(sql) : null;
   const evidence={date,virtual,revision,source,deploy,contacts:directory?.revision ?? null,
     appliedVersion:grid?.version || null,week:baseline?.dates.find(d=>d.date===date)?.week || null,
     settings:configuration.revision,withheld:caps.withheld,times};
-  const input={day:{...caps.day,date:virtual,...(source==='applied' && {staplerDate:virtual})},
+  const verified=new Set(verifiedContacts(sql).values());
+  const accounts=day.staff.filter(p=>verified.has(p.id)).map(p=>p.id);
+  const input={accounts,peerStaff,day:{...caps.day,date:virtual,...(source==='applied' && {staplerDate:virtual})},
     issued:issued && {...issued,date:virtual},starts,evidence};
   return async()=>{
     // No application state persists between requests. Refuse to replay a
@@ -81,6 +87,6 @@ export function captureSimulation(storage,user,body,revision,now) {
     const digest=await crypto.subtle.digest('SHA-256',bytes);
     const key=btoa(String.fromCharCode(...new Uint8Array(digest)));
     if (snapshot!==undefined && snapshot!==key) throw stale();
-    return {simulation:true,...evidence,snapshot:key,capturedAt:now,...replay(input,events)};
+    return {simulation:true,...evidence,snapshot:key,capturedAt:now,...replay(input,events,body.actor)};
   };
 }

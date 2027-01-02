@@ -85,3 +85,7 @@
   }
   .sim-page .sim-table td::before {content:attr(data-heading);font-weight:600;color:#235e88}
 }
+.sim-page .sim-check {display:flex;align-items:center;gap:6px;font-weight:400}
+.sim-page .sim-check input {width:18px;height:18px;min-height:18px;flex:none}
+.sim-page [data-sim-panel] .sim-fields {align-items:center}
+.sim-page [data-sim-panel] section {background:#f6f9fc}
