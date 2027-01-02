@@ -875,3 +875,8 @@ After the cutoff, submit requests for two lessons to one colleague. Accept eithe
 2. Reject a mismatched preview, a removed officer, an unrelated teacher and an older release. Record read before a delayed sent receipt and check read remains. Verify that the teacher must still acknowledge. Replace one of two periods and compare the retained period, revised duty and fresh acknowledgment.
 3. Retry a first rejection once. Refuse after expiry, after 15 minutes, after a replacement and on uncertainty. Keep a current cancellation through a quiet release. Exclude accounts without a verified link.
 4. Compare a moved applied lesson against the starting timetable. Verify aligned periods on phone and desktop. Check Undo, reset, browser storage, school state, provider jobs and network destinations. The only posted action is a read of the isolated copy.
+## Morning review and issued timetable
+
+1. Preview Daily Notify with a suspended plan. Change a lesson outside relief and Apply again. Refuse the earlier preview. Repeat with a changed linked account and then a change to absence periods. Verify that a planning draft alone leaves the review intact.
+2. Publish the P3 lesson and P4 cover together. Move the lesson to P9 and Apply again. Open the dated review from the teacher’s message and in the acknowledgment dialog. The release keeps P3 and P4 while the operational view shows P9.
+3. Refuse the exact release view after hiding, a change of account, an unrelated login or a stale publication. An earlier message must identify a more recent release before the teacher acknowledges it.

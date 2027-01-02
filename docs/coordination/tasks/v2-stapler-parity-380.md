@@ -431,3 +431,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Isolated release and acknowledgment rehearsal
 
 [Rehearse releases and message receipts in isolated Roster copies](v2-roster-simulate-notices-545.md)
+
+### 3 January 2027 · Issued timetable review
+
+[Keep the issued timetable with each teacher release review](v2-roster-bind-publication-546.md)

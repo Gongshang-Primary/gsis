@@ -148,14 +148,20 @@ function checkOwn(user,name) {
     throw new Problem('Open your own timetable without a teacher selection.',403);
 }
 
-function linkedDay(sql,user,date,staff,comparison=false) {
+function linkedDay(sql,user,date,staff,comparison=false,expected) {
   const empty = {day:null};
   if (!staff) return empty;
   const data = noticeRoster(sql,date,date,true);
-  const appliedGrid=appliedDay(sql,date,comparison,data);
+  // Following a receipt reviews only the current visible release. A later
+  // Apply can change the operational day without publishing new duties.
+  const receipt=expected!==undefined;
+  if (receipt && (!expected || data.visibility?.[date]!==true ||
+      data.archive?.findLast(row=>row.date===date)?.id!==expected)) return empty;
+  const appliedGrid=receipt ? null : appliedDay(sql,date,comparison,data);
   if (appliedGrid && !appliedGrid.day) return empty;
   const {day,baselineSource:planSource,appliedVersion,periodTimes}=appliedGrid || releasedDay(sql,date,data,comparison);
   if (!day) {
+    if (receipt) return empty;
     const baseline=staffBaseline(sql,date);
     if (!baseline || !baseline.day.staff.some(p=>p.id===staff)) return empty;
     const lessons=baseline.day.lessons.filter(l=>l.teachers.includes(staff))
@@ -209,12 +215,14 @@ function personalTimetable(sql,user,date,name) {
 
 // This is a projection of an existing release, never a reconciliation or
 // an implicit publication. Withheld dates and missing links look identical.
-export function dailyTimetable(sql,user,date,name,revision) {
+export function dailyTimetable(sql,user,date,name,revision,expected) {
   checkDate(date);
   checkOwn(user,name);
   const staff=verifiedContacts(sql).get(user.email);
   const displayName=staff && contacts(sql).find(row=>row.id===staff)?.name;
-  const {publication,day,lastPeriod,suspendedTimetable,appliedVersion,periodTimes:appliedTimes,source}=linkedDay(sql,user,date,staff,true);
+  const {publication,day,lastPeriod,suspendedTimetable,appliedVersion,periodTimes:appliedTimes,source}=linkedDay(sql,user,date,staff,true,expected);
+  if (expected!==undefined && (!publication || publication!==expected))
+    throw new Problem('Refresh and review your current published duties.',409);
   const duties=publication ? publicationSnapshot(sql,date,publication).rows
     .filter(row=>row.coverStaffId===staff) : [];
   const periodTimes=appliedTimes || (publication && publishedTimes(sql,publication));

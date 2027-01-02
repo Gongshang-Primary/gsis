@@ -1,4 +1,4 @@
-import { dutyAudience } from './roster-duty-accounts.mjs';
+import { dutyAudience, uniqueAccounts } from './roster-duty-accounts.mjs';
 import { exchangeEvents } from './roster-exchange.mjs';
 // A release review is private to this Durable Object. The server chooses all
 // destinations and content. A restart, stale preview or intervening edit requires
@@ -90,6 +90,17 @@ export function lessonEventNotices(options,event) {
   return jobs;
 }
 
+// Duties alone cannot identify a suspended timetable. Even a change
+// affecting only a teacher without cover must invalidate the review.
+function appliedReview(sql,day,contacts) {
+  if (!day?.staplerDate || day.staplerDate!==day.date) return;
+  const [table]=sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_applied'");
+  const [saved]=table ? sql.exec('SELECT MAX(version) AS version FROM stapler_applied WHERE day=?',day.date) : [];
+  const staff=new Set(day.staff.map(p=>p.id));
+  const links=[...uniqueAccounts(contacts)].filter(([,id])=>staff.has(id)).sort(([a],[b])=>a.localeCompare(b));
+  return [day.date,saved?.version,links,day.absences.map(a=>[a.staff,a.periods])];
+}
+
 function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const {id,date,rows,noticeMode} = record;
   const prior = lastVisible(sql,previous,date);
@@ -169,7 +180,7 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const [connection] = sql.exec('SELECT generation FROM wa_connection WHERE id=1');
   const identity = JSON.stringify([
     actor,date,noticeMode,connection?.generation,prior.id,previous.visibility?.[date],rows,rules,prefs.revision,templates,skipped,
-    priorTimes,nextTimes,
+    priorTimes,nextTimes,appliedReview(sql,previous.days[date],contacts),
     jobs.map(job=>[job.key,job.recipient,job.templateKey,job.fields,job.ruleKey,job.expiresAt]),
   ]);
   return {jobs,identity,messages,skipped};

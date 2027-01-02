@@ -83,7 +83,8 @@ export function renderPersonalGrid(body,daily,appliedVersion,publication,source)
   installTableScroll(wrap,table);
 }
 
-export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,date),suspensionOnly=false) {
+export function personalTimetable(content,ctx,date,publication,suspensionOnly=false) {
+  const expected=publication ?? currentRelease(ctx,date);
   const host=el('section'), body=el('div');
   const revision=ctx.revision, owner=ctx.user?.email, role=ctx.user?.role;
   host.append(el('h3','Your timetable · '+dateLabel(date)),body);
@@ -91,7 +92,8 @@ export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,d
   async function load() {
     body.replaceChildren(el('p','Loading your timetable…','hint'));
     try {
-      const reply=await ctx.teacherPattern(date,undefined,'mine');
+      const reply=publication ? await ctx.teacherPattern(date,undefined,'mine',publication)
+        : await ctx.teacherPattern(date,undefined,'mine');
       if (!host.isConnected) return;
       if (ctx.revision!==revision || ctx.user?.email!==owner || ctx.user?.role!==role ||
           (reply.revision!==undefined && reply.revision!==revision) ||
@@ -107,6 +109,8 @@ export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,d
       const daily=reply.daily || personalDay({date,day:reply.day,duties:duty?.periods,
         periodTimes:duty?.periodTimes,starts:ctx.periodStarts});
       renderPersonalGrid(body,daily,applied,reply.publication,reply.source);
+      if (publication && reply.suspendedTimetable)
+        body.append(el('p','This shows the timetable at release. Check Timetable for later changes.','hint'));
     } catch {
       if (host.isConnected) body.replaceChildren(el('p','The timetable could not load.','hint'),
         button('Retry timetable',load));

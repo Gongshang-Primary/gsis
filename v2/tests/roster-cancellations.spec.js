@@ -35,9 +35,9 @@ async function open(page,{partial=false,hidden=false,oldLink=false,overview=fals
         [date]:{publication:latest,removed:[{period:2,publishedAt:Date.parse('2027-01-02T00:10Z'),
           earlierAcknowledgedAt:Date.parse('2027-01-01T23:00Z')}]},
         [old]:{publication:'older',removed:[{period:4}]}},
-      async teacherPattern(day,teacher,type) {
-        window.calls.push({day,teacher,type});
-        return {publication:changed?'unexpected':day===today?'today':latest,day:{date:day,absent:[],
+      async teacherPattern(day,teacher,type,publication) {
+        window.calls.push({day,teacher,type,publication});
+        return {suspendedTimetable:true,publication:changed?'unexpected':day===today?'today':latest,day:{date:day,absent:[],
           lessons:[{subject:changed?'Unavailable lesson':day===today?'Today only':'Released timetable',periods:'2'}]}};
       },
       async whatsapp(action,body) {window.calls.push({action,body});return {acknowledged:true,publication:body.publication};},
@@ -58,7 +58,7 @@ test('The exact published cancellation opens its own timetable without granting 
   await expect(page.getByText(/Today only|earlier roster/)).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Acknowledge my duties'})).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(360);
-  expect(await page.evaluate(()=>window.calls)).toEqual([{day:date,teacher:undefined,type:'mine'}]);
+  expect(await page.evaluate(()=>window.calls)).toEqual([{day:date,teacher:undefined,type:'mine',publication:latest}]);
 });
 
 test('An older link warns before opening the current partial duty and only acknowledges that duty',async({page})=>{
@@ -71,6 +71,10 @@ test('An older link warns before opening the current partial duty and only ackno
   const modal=page.getByRole('dialog');
   await expect(modal).toContainText('P3');
   await expect(modal).not.toContainText('P2');
+  await click(modal,'View timetable');
+  await expect(modal).toContainText('Released timetable');
+  await expect(modal).toContainText('This shows the timetable at release');
+  expect(await page.evaluate(()=>window.calls.map(item=>item.publication))).toEqual([latest,latest]);
   await click(modal,'Acknowledge');
   await expect(modal).toHaveCount(0);
   expect(await page.evaluate(()=>window.calls.filter(item=>item.action))).toEqual([

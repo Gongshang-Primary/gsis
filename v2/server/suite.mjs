@@ -422,7 +422,7 @@ export class Suite {
     if (app === 'roster' && action === 'start' && !body)
       return rosterStart(this.sql,user,revision);
     if (app === 'roster' && action === 'timetable' && body?.daily===true && body.type==='mine')
-      return dailyTimetable(this.sql,user,body.date,body.teacher,revision);
+      return dailyTimetable(this.sql,user,body.date,body.teacher,revision,body.publication);
     if (app === 'roster' && action === 'timetable' && body)
       return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) :
         operationalTimetable(this.sql,body.date,body.meeting===true);

@@ -469,3 +469,8 @@ In Simulate allocation, add a simulated duty officer. Choose the period under Co
 4. Open a teacher view. Read the released duties and compare the two timetable rows, including the original captured by Apply where available. Acknowledge for that teacher. A provider receipt never acknowledges duties. Undo a step to see what changed.
 
 These exercises use linked teaching identities only. They do not test phone routing, send messages, write daily files or change the staff timetable. An exercise cannot prove a real release was delivered.
+## Review the timetable behind a dated notice
+
+The timetable in My Relief Duties for a notice comes from the current visible release. It includes the duties and absence periods recorded with that release. A later Apply can change the school timetable. Open Timetable to see the latest applied plan. The earlier notice keeps its own saved comparison until a new release replaces it.
+
+If Apply, attendance or a linked teacher account changes before you publish a suspended day, review the recipients again. A later planning draft alone does not change this review. Hiding or replacing a release ends access through its original reference. An older link directs the teacher to review the latest visible publication.
