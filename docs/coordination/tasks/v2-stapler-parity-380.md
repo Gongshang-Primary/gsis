@@ -275,3 +275,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Plan specific sponsorship
 
 [Restrict sponsorship to one dated STAPLER plan and its own revisions](v2-stapler-plan-grants-506.md)
+
+### 3 January 2027 · Sponsored activation and recovery
+
+[Verify the approved planner and preserve the activation evidence](v2-stapler-approved-apply-507.md)

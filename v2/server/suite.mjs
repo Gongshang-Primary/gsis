@@ -528,7 +528,10 @@ export class Suite {
           if (Object.keys(data).length !== 1) throw new Problem('Apply one confirmed plan at a time.');
           const effective = applyStapler(this.sql,previous,user,data.applyStapler,revision);
           data = {runs:[],published:{},...effective};
-          roster.validate(data,previous,user,preferences(this.sql).timing.periodStarts,project);
+          // Only the server rebuild above can authorise this date. No
+          // browser supplied roster, editor role or publishing right.
+          roster.validate(data,previous,user,preferences(this.sql).timing.periodStarts,project,undefined,
+            data.days[body.data.applyStapler.date].date);
         } else if (app === 'roster' && Object.hasOwn(data, 'importBaseline')) {
           data = importBaseline(this.sql, previous, user, data);
           rememberBaseline(this.sql, user, body.data.importBaseline, data.days);

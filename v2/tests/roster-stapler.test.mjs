@@ -2289,3 +2289,111 @@ test('A sponsor who remains on dated duty retains just that authority after losi
   assert.equal(f.call(author,'renew',command(session)).planGrant,id);
   assert.equal(f.call(author,'read',{date:other}).canEdit,false);
 });
+function sponsoredSuite(t,{conflict=false}={}) {
+  const f=fixture(t);
+  const suite=new Suite(f.sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  f.sql.exec('CREATE TABLE publications(data TEXT)');
+  f.sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+  const run=(actor,operation,body)=>f.transaction(()=>suite.run('roster',operation,actor,{expectedActor:actor.email,...body}));
+  const plan=(actor,action,extra={})=>run(actor,'stapler',{date,action,...extra});
+  const {id}=plan(author,'request',{sponsor:officer.email}).requests[0];
+  plan(officer,'decide',{id,decision:'approve',allowApply:true});
+  const start=plan(author,'acquire',{version:0,revision:0,copyLessons:true});
+  const room=crypto.randomUUID();
+  const booking={id:crypto.randomUUID(),kind:'Booking',room,date,from:'08:00',to:'09:00',
+    owner:another.email,status:'Confirmed',size:1,purpose:'Private meeting'};
+  f.sql.exec("INSERT INTO suite_documents VALUES ('venues',1,?)",JSON.stringify({
+    rooms:[{id:room,unit:'A1',name:'Art room',buffer:0,enabled:true}],bookings:[booking]}));
+  const status=()=>suite.run('venues','state',admin).data.bookings[0].status;
+  const lessons=[{...start.lessons[0],teachers:[start.staff[conflict ? 0 : 1].id],className:'5B',venue:'A1'}];
+  const saved=plan(author,'save',{...command(start),lessons});
+  const ready=plan(author,'confirm',command(saved,start.token));
+  const apply={...command(ready,start.token),planGrant:id,venueReview:ready.venueImpact};
+  const send=(patch={},person=author)=>run(person,'save',{revision:0,data:{applyStapler:{...apply,...patch}}});
+  return {...f,id,plan,run,start,saved,ready,apply,send,status};
+}
+
+test('Approved planner applies the confirmed plan with a reviewed count and no general roster rights',t=>{
+  const f=sponsoredSuite(t);
+  assert.equal(f.ready.canApply,false);
+  assert.equal(f.ready.canApplyPlan,true);
+  assert.equal(f.ready.venueImpact.count,1);
+  for (const key of ['staffChoices','operational','operationalStaff','currentAbsences','weeklyLoad','copies'])
+    assert.equal(f.ready[key],undefined);
+  assert.doesNotMatch(JSON.stringify(f.ready),/Private meeting|private_|medical|80000000/);
+  assert.throws(()=>f.plan(author,'absences',{version:2}),denied);
+  assert.throws(()=>f.plan(author,'configure',{...f.apply,...intervals(17)}),denied);
+  assert.throws(()=>f.send({date:other}),denied);
+  assert.throws(()=>f.send({planGrant:'other'}),denied);
+  assert.throws(()=>f.send({},person('unrelated')),denied);
+  assert.throws(()=>f.send({version:1}),conflict);
+  assert.throws(()=>f.send({token:'expired'}),conflict);
+  assert.throws(()=>f.send({actor:admin.email}));
+  assert.throws(()=>f.send({venueReview:undefined}),conflict);
+  assert.throws(()=>f.send({venueReview:{...f.apply.venueReview,revision:0}}),conflict);
+  assert.throws(()=>f.run(author,'save',{revision:0,data:{applyStapler:f.apply,onDuty:{}}}));
+  assert.throws(()=>f.run(author,'save',{revision:0,data:{...f.data}}));
+  assert.equal(f.status(),'Confirmed');
+  const actions=()=>f.sql.exec('SELECT * FROM stapler_sponsored_actions ORDER BY rowid').toArray();
+  assert.deepEqual(actions().map(row=>row.kind),['confirm']);
+  const result=f.send();
+  assert.equal(result.revision,1);
+  assert.equal(f.status(),'Cancelled');
+  assert.doesNotMatch(JSON.stringify(result),/Private reason|Private meeting|80000000|medical/);
+  assert.equal(result.data.days,undefined);
+  const data=readRoster(f.sql);
+  assert.equal(data.days[date].lessons[0].className,'5B');
+  assert.deepEqual(data.days[date].absences,f.data.days[date].absences);
+  assert.deepEqual(data.days[other],f.data.days[other]);
+  assert.deepEqual(data.onDuty,f.data.onDuty);
+  assert.deepEqual(data.published,{});
+  assert.throws(()=>f.send(),conflict);
+  assert.deepEqual(actions().map(r=>[r.request,r.actor,r.kind,r.day,r.version]),
+    ['confirm','apply'].map(kind=>[f.id,author.email,kind,date,2]));
+  assert.equal(f.sql.exec("SELECT count(*) n FROM module_members WHERE email=?",author.email)[0].n,0);
+});
+
+test('Revocation and placement conflicts block a sponsored activation without disclosing the absence',t=>{
+  const f=sponsoredSuite(t,{conflict:true});
+  assert.match(f.ready.blocked,/duty officer/);
+  assert.doesNotMatch(f.ready.blocked,/First|P1|absen/i);
+  assert.throws(()=>f.send({venueReview:{date,version:2,count:0}}),
+    e=>e.status===409 && /duty officer/.test(e.message) && !/First|P1|absen/i.test(e.message));
+  f.plan(officer,'decide',{id:f.id,decision:'revoke'});
+  assert.throws(()=>f.send(),denied);
+  assert.equal(f.status(),'Confirmed');
+  assert.equal(f.plan(officer,'read').appliedVersion,null);
+});
+
+test('Manager applying an approved teacher confirmation retains the actual decision provenance',t=>{
+  const f=sponsoredSuite(t);
+  f.plan(author,'release',{token:f.start.token});
+  const manager=f.plan(officer,'acquire',{version:2,revision:0});
+  f.run(officer,'save',{revision:0,data:{applyStapler:{...command(manager),venueReview:manager.venueImpact}}});
+  const rows=f.sql.exec('SELECT kind,request,actor FROM stapler_sponsored_actions ORDER BY rowid');
+  assert.deepEqual(rows.map(r=>[r.kind,r.request,r.actor]),[
+    ['confirm',f.id,author.email],['apply',f.id,officer.email]]);
+});
+
+test('Sponsored Apply rolls back the timetable, booking, audit and lease together on a failed receipt',t=>{
+  const f=sponsoredSuite(t);
+  f.sql.exec("CREATE TRIGGER stop_receipt BEFORE INSERT ON suite_history WHEN NEW.module='roster' BEGIN SELECT RAISE(ABORT,'receipt failed'); END");
+  assert.throws(()=>f.send(),/receipt failed/);
+  assert.equal(f.status(),'Confirmed');
+  assert.equal(readRoster(f.sql).days[date].lessons[0].className,'4A');
+  assert.equal(f.plan(author,'read').lock.owner,author.email);
+  assert.equal(f.plan(officer,'read').appliedVersion,null);
+  assert.equal(f.sql.exec("SELECT COUNT(*) n FROM stapler_sponsored_actions WHERE kind='apply'")[0].n,0);
+  f.sql.exec('DROP TRIGGER stop_receipt');
+  assert.equal(f.send().revision,1);
+  assert.equal(f.status(),'Cancelled');
+});
+
+test('A scoped approval without explicit Apply authority never acquires it from browser input',t=>{
+  const f=fixture(t), id=planGrant(f);
+  const confirmed=confirm(f,author);
+  assert.equal(f.call(author).canApplyPlan,undefined);
+  assert.throws(()=>f.activate(author,{...confirmed,planGrant:id,canApplyPlan:true,
+    venueReview:{date,version:2,count:0}}),denied);
+  assert.equal(f.call(author).appliedVersion,null);
+});

@@ -508,15 +508,17 @@ function access(host,state,user,call,dialog) {
       const actions = row.status === 'pending' ? ['Approve','Reject'] : row.status === 'approved' ? ['Revoke'] : [];
       for (const label of actions) item.append(button(label,()=>{
         const detail = label === 'Approve' ? (state.initialised ?
-          'Allow editing and confirmation of this plan only. Replacing, moving or resetting it ends access.' :
-          'Allow this teacher to start and confirm a plan for this date. If someone else starts it, a new request is needed.') :
+          'Allow this teacher to edit, confirm and apply this plan to Roster. Replacing, moving or resetting it ends access.' :
+          'Allow this teacher to start, confirm and apply a plan to Roster for this date. If someone else starts it, a new request is needed.') :
           'This changes planning access for this date only.';
         const d=dialog(label+' access');
         d.add(el('p',row.email+' · '+state.date+'. '+detail));
+        if (label==='Approve') d.add(el('p','Apply changes the timetable for the whole school and can cancel conflicting venue bookings. It gives no other duty officer access.'));
         const comment=d.field('Comment, optional');
         comment.maxLength=500;
         d.add(el('p','Visible to the requester, sponsor and administrators. Do not include private information.','hint'));
-        d.submit(label+' access',()=>call('decide',{id:row.id,decision:label.toLowerCase(),comment:comment.value.trim()}));
+        d.submit(label+' access',()=>call('decide',{id:row.id,decision:label.toLowerCase(),comment:comment.value.trim(),
+          ...(label==='Approve' && {allowApply:true})}));
         d.show();
       }));
     }
@@ -1223,7 +1225,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         }
       }
       if (action === 'apply') {
-        await ctx.save({applyStapler:{date,...guarded(),venueReview:extra.venueReview}});
+        await ctx.save({applyStapler:{date,...guarded(),venueReview:extra.venueReview,
+          ...(state.canApplyPlan && {planGrant:state.planGrant})}});
         if (!live()) return;
         clearDraft();
         stopLock();
@@ -1245,7 +1248,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           return;
         }
         if (!mine() || result.lock?.owner!==actor || !(result.lock.expiresAt>Date.now())) return lostLock();
-        if (result.planGrant!==state.planGrant || result.canApply!==state.canApply || !!clockChanged(result)!==!!clockChanged(state)) {
+        if (result.planGrant!==state.planGrant || result.canApplyPlan!==state.canApplyPlan ||
+            result.canApply!==state.canApply || !!clockChanged(result)!==!!clockChanged(state)) {
           closeClassic();
           accept(result,action);
           draw();
@@ -1495,15 +1499,22 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       ' confirmed venue booking'+(impact.count===1?'':'s')+' on '+date+'. Review these bookings in Venues.' :
       'No confirmed venue bookings would be cancelled for version '+impact.version+'.';
   }
+  const mayApply=()=>state?.canApply || state?.canApplyPlan;
   function applyPlan(names) {
     const d=dialog('Apply to Roster');
     const changes=el('div');
     const labels=new Map([...names,...(state.operationalStaff || []).map(row=>[row.id,row.name])]);
     const placed=state.lessons.filter(l=>!l.pit && !l.mat && !l.recess);
     reviewOverlaps(changes,placed,[...(state.customClasses || []),...(state.emptyClasses || [])]);
-    rosterComparison(changes,state.operational,placed,labels);
-    supervision(changes,state.recessReview);
+    if (state.canApply) {
+      rosterComparison(changes,state.operational,placed,labels);
+      supervision(changes,state.recessReview);
+    } else {
+      changes.append(el('p','Your approval covers only this plan on '+date+'. Review '+placed.length+
+        ' scheduled cards. Cards in the Pit stay out of the timetable.'));
+    }
     const reviewed=state.version;
+    const grant=state.planGrant;
     d.add(el('p','Replace the working timetable for '+date+' with confirmed version '+reviewed+
       '? All Roster users will see it immediately.'+
       (state.appliedVersion ? ' This replaces applied version '+state.appliedVersion+'.' : '')+
@@ -1521,7 +1532,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       d.add(label);
     }
     d.submit('Apply to Roster',()=>{
-      if (busy || !mine() || !state.canApply || state.version!==reviewed ||
+      if (busy || !mine() || !mayApply() || grant!==state.planGrant || state.version!==reviewed ||
           state.confirmedVersion!==reviewed || state.date!==date || changed())
         throw Error('Refresh the plan and check this date again.');
       if (impact.count && !acknowledge.checked) throw Error('Review and approve the cancellations first.');
@@ -1603,13 +1614,15 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         stages.append(el('summary','Plan stages · '+(appliedVersion ? 'Visible v'+appliedVersion : 'Not applied')));
         host.append(stages);
       }
-      stages.append(steps,el('p','Confirm records agreement. Only an admin or the duty officer can apply the current confirmed version. '+
+      stages.append(steps,el('p','Confirm records agreement. '+(state.canApplyPlan ?
+        'Your approval lets you apply this plan on '+date+' only. ' :
+        'A duty officer, administrator or planner with approval to apply can activate this version. ')+
         'Apply changes the timetable immediately for all Roster users. Edits and restores stay private until applied.'+
-        (state.canApply ? ' Daily Notify releases relief assignments separately.' : ''),'hint'));
+        (mayApply() ? ' Daily Notify releases relief assignments separately.' : ''),'hint'));
     }
     const fixedIssue=state.placementBlocked ? '' : state.blocked;
-    if (fixedIssue && state.canApply) host.append(el('p',fixedIssue,'ops-warning'));
-    if (state.canApply && version && appliedVersion!==version && !changed()) {
+    if (fixedIssue && mayApply()) host.append(el('p',fixedIssue,'ops-warning'));
+    if ((state.canApply || state.canApplyPlan && state.venueImpact) && version && appliedVersion!==version && !changed()) {
       const clear=state.venueImpact?.count===0;
       // Keep cancellation warnings above the grid. Zero impact can sit
       // with the plan stages on a phone and is repeated in Apply.
@@ -1912,9 +1925,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         actions.append(button('Confirm plan',()=>ask('Confirm plan',
           'Confirm saved version '+version+' for '+date+' as version '+(version+1)+
           '? This records agreement only. '+(appliedVersion ? 'Applied version '+appliedVersion+' stays visible.' :
-          'The working timetable stays unchanged.')+' An admin or duty officer applies it separately.',
+          'The working timetable stays unchanged.')+' Apply is a separate step.',
           ()=>call('confirm',guarded())),'primary'));
-      } else if (state.canApply && standard && !fixedIssue && confirmedVersion === version && appliedVersion !== version) {
+      } else if (mayApply() && standard && !fixedIssue && confirmedVersion === version && appliedVersion !== version) {
         if (!state.venueImpact || revision !== ctx.revision)
           actions.append(el('span','Refresh Roster before applying this version.'));
         else {

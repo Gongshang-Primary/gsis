@@ -357,3 +357,8 @@ The date, teacher and period identify unavailable time. A partial clock interval
 2. Saving, confirming and renaming keep the same plan. Move, delete, restore, reset and recovery end earlier approvals and pending requests. A new approval reveals only the new plan history. Older work stays available to authorised managers.
 3. If the sponsor ceases to be both a Roster administrator and a duty officer for that day, the request expires. Returning to the role does not restore access. A teacher with independent management rights retains them.
 4. An older request with no recorded plan scope appears expired. Request fresh approval. No manager access or editing token transfers with approval.
+### Sponsored Apply
+
+1. The approval dialog names the teacher and date. Read the scope. Approval allows that teacher to edit, confirm and apply that plan. Apply may cancel overlapping confirmed room bookings. An earlier approval limited to editing and confirmation grants no activation rights.
+2. Save and confirm the plan. In Classic, choose **Plan management**. Review the version and impact before **Apply to Roster**. An authorised planner needs no second approval. If staff availability needs review, contact the duty officer. Only authorised managers see the attendance details.
+3. Check the dated timetable after Apply. No relief assignment is released by this action. The teacher does not gain permission to change the duty team, view absence markers, configure staff or publish relief. If the response is interrupted, verify the applied version before taking any further action.

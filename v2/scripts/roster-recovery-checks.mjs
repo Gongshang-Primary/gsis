@@ -270,7 +270,7 @@ function plans(table,data,sql) {
     revisions.set(row.id,row.revision);
   }
 
-  const requests=new Set(table('stapler_requests').map(row=>row.id));
+  const requests=new Map(table('stapler_requests').map(row=>[row.id,row]));
   for (const row of table('stapler_comments')) {
     check(requests.has(row.request) && ['approved','rejected','revoked'].includes(row.status) &&
       text(row.comment) && row.comment.length<=500 && !/[\x00-\x1F]/.test(row.comment));
@@ -281,6 +281,30 @@ function plans(table,data,sql) {
   check(records.size===versions.length);
   const savedDays=new Set(versions.map(r=>r.day));
   const entries=new Map(versions.map(row=>[byDay(row.day,row.version),row]));
+  const starts=new Map(), scopeAt=new Map();
+  for(const row of versions) {
+    if (!starts.has(row.day) || ['Deleted','Moved','Restored','Reset','Recovered'].includes(row.kind))
+      starts.set(row.day,row.version);
+    scopeAt.set(byDay(row.day,row.version),starts.get(row.day));
+  }
+  const grants=new Map();
+  for(const grant of table('stapler_grants')) {
+    const {request,firstVersion,approvedBy,approvedAt}=grant;
+    const r=requests.get(request);
+    check(r && uuid(request) && date(r.day) && text(r.email) && text(r.sponsor) && r.email!==r.sponsor);
+    check(firstVersion===-1 || scopeAt.get(byDay(r.day,firstVersion))===firstVersion);
+    if (['approved','pending'].includes(r.status)) check(firstVersion===(starts.get(r.day) ?? -1));
+    if (approvedBy!==null || approvedAt!==null)
+      check(text(approvedBy) && Number.isSafeInteger(approvedAt) && approvedAt>=r.created &&
+        ['approved','revoked','expired'].includes(r.status));
+    if (r.status==='approved') check(approvedBy===r.decidedBy && approvedAt===r.decidedAt && text(approvedBy));
+    grants.set(request,grant);
+  }
+  const activations=new Set();
+  for(const {request} of table('stapler_activation_grants')) {
+    check(grants.get(request)?.approvedBy);
+    activations.add(request);
+  }
   for(const row of table('stapler_names')) {
     check(savedDays.has(row.day) && text(row.name) && row.name.length<=100 &&
       text(row.actor) && Number.isSafeInteger(row.at));
@@ -344,12 +368,28 @@ function plans(table,data,sql) {
   const appliedVersions = new Map();
   const appliedKeys=new Set();
   const active = new Map();
-  for (const {day,version} of table('stapler_applied','day,version')) {
+  const appliedEvents=new Map();
+  for (const {day,version,actor,at} of table('stapler_applied','day,version')) {
+    appliedEvents.set(byDay(day,version),{actor,at});
     appliedKeys.add(byDay(day,version));
     check(confirmed.has(byDay(day,version)));
     check(!applicationSetupIssue(records.get(byDay(day,version))));
     appliedVersions.set(day,version);
     active.set(day,confirmed.get(byDay(day,version)));
+  }
+  const sponsored=new Map();
+  for(const event of table('stapler_sponsored_actions','day,version,kind DESC')) {
+    const {day,version,kind,request,actor,at}=event, key=byDay(day,version);
+    const r=requests.get(request), grant=grants.get(request);
+    check(grant?.approvedBy && r.day===day && scopeAt.get(key)===grant.firstVersion &&
+      confirmed.has(key) && grant.approvedAt<=at);
+    const original=kind==='confirm' ? entries.get(key) : appliedEvents.get(key);
+    check(original && actor===original.actor && at===original.at);
+    if (kind==='confirm') {
+      check(r.email===actor);
+      sponsored.set(key,request);
+    } else check(kind==='apply' && (sponsored.get(key)===request ||
+      (activations.has(request) && actor===r.email)));
   }
   const snapshots=new Map();
   for(const [key,{snapshot,periodTimes}] of chunks(table('stapler_grid','day,version,seq'),r=>byDay(r.day,r.version))) {

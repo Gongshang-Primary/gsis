@@ -588,9 +588,9 @@ function visibility(next, previous, user) {
     );
   }
 }
-export function validate(next, previous = {}, user, periodStarts, project = day => day, issued) {
+export function validate(next, previous = {}, user, periodStarts, project = day => day, issued, appliedDate) {
   requireThat(
-    user.role === 'admin' ||
+    appliedDate!==undefined || user.role === 'admin' ||
       user.role === 'power' ||
       Object.keys(previous.onDuty || {}).some((d) => canPublish(user, previous, d)),
     'Only roster editors can save.',
@@ -669,7 +669,7 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
   for (const [date, day] of Object.entries(days)) {
     if (same(prior[date], day)) continue;
     requireThat(
-      canPublish(user, previous, date) && day.date === date && Array.isArray(day.assignments),
+      (appliedDate===date || canPublish(user, previous, date)) && day.date === date && Array.isArray(day.assignments),
       'Editing this date requires the on duty SMC or an administrator.',
     );
     // Date-specific activations close at midnight in Singapore. Keep

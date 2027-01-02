@@ -24,7 +24,7 @@ const admin={role:'admin',email:'example.admin@gsps.edu.sg'};
 const tool=fileURLToPath(new URL('../scripts/roster-recovery.mjs',import.meta.url));
 const marker='NEVER_PRINT_THIS_RECORD';
 
-function fixture(t, count=2, modify=()=>{}, cards=()=>[], parkForm=false,prepare=()=>{}) {
+function fixture(t, count=2, modify=()=>{}, cards=()=>[], parkForm=false,prepare=()=>{},sponsored=false) {
   const dir=mkdtempSync(join(tmpdir(),'roster-recovery-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const original=join(dir,'source.sqlite'), copy=join(dir,'backup.sqlite'), witness=join(dir,'manifest.json');
@@ -52,14 +52,21 @@ function fixture(t, count=2, modify=()=>{}, cards=()=>[], parkForm=false,prepare
       visibility:{},absenceCalendar:reports,onDuty:{[date]:[admin.email]}};
     rememberBaseline(sql,admin,{date,week:'odd',staffIds:['t0','t1']},data.days);
     writeRoster(sql,data);
-    const action=(action,params)=>stapler(sql,admin,{date,action,revision:0,...params},0,now);
+    const editor=sponsored ? {role:'user',email:'planner@gsps.edu.sg'} : admin;
+    const action=(action,params,user=editor)=>stapler(sql,user,{date,action,revision:0,...params},0,now);
+    if (sponsored) {
+      const {id}=action('request',{sponsor:admin.email}).requests[0];
+      action('decide',{id,decision:'approve',allowApply:true},admin);
+    }
     const afterApply=prepare(sql);
     const opened=action('acquire',{version:0,copyLessons:true});
     const {token}=opened;
     if (parkForm) opened.lessons[1].pit=true;
     action('save',{version:0,token,lessons:[...opened.lessons,...cards(opened.lessons[0],opened.staff)]});
-    const {schoolPeriodStarts:reviewedStarts}=action('confirm',{version:1,token});
-    data=applyStapler(sql,data,admin,{date,version:2,revision:0,token,reviewedStarts},0,now);
+    const {schoolPeriodStarts:reviewedStarts,planGrant,venueImpact}=action('confirm',{version:1,token});
+    data=applyStapler(sql,data,editor,{date,version:2,revision:0,token,reviewedStarts,
+      ...(sponsored && {planGrant,venueReview:venueImpact})},0,now);
+    if (sponsored) action('decide',{id:planGrant,decision:'revoke'},admin);
     afterApply?.();
     const applied=data.days[date];
     if (parkForm) assert.deepEqual(applied.appliedRecess.forms.map(row=>row.name),['4A','4B']);
@@ -115,6 +122,18 @@ function stopped(result) {
   assert.equal(result.stdout,'');
   assert.match(result.stderr,/Roster recovery stopped/);
 }
+
+test('A later revocation retains the original sponsored confirmation and application in recovery',async t=>{
+  for (const change of ['', 'UPDATE stapler_grants SET firstVersion=1',
+    "UPDATE stapler_sponsored_actions SET actor='other@gsps.edu.sg' WHERE kind='apply'",
+    "UPDATE stapler_requests SET day='2099-01-06'"]) {
+    const f=fixture(t,2,db=>{if (change) db.exec(change);},()=>[],false,()=>{},true);
+    writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+    const rehearsal=runRecovery(['rehearse',f.copy,f.witness]);
+    if (change) await assert.rejects(rehearsal,/Roster recovery stopped at baseline and STAPLER/);
+    else assert.equal((await rehearsal).restore.appliedDays,1);
+  }
+});
 
 const planningCards=lesson=>[
   {...lesson,id:'parked',pit:true,periods:''},
@@ -320,6 +339,9 @@ for (const [name,query,step] of [
   ['absent reuse target',"INSERT INTO roster_baseline_reuse SELECT '2099-01-12',id,start,'one' FROM roster_baselines",'baseline and STAPLER'],
   ['bad baseline sequence',"UPDATE roster_baseline_parts SET seq=1",'baseline and STAPLER'],
   ['orphan STAPLER comment',"INSERT INTO stapler_comments VALUES('absent','approved','Trial')",'baseline and STAPLER'],
+  ['orphan STAPLER grant',"INSERT INTO stapler_grants VALUES('absent',0,NULL,NULL)",'baseline and STAPLER'],
+  ['unapproved STAPLER activation',"INSERT INTO stapler_activation_grants VALUES('absent')",'baseline and STAPLER'],
+  ['unlinked sponsored application',"INSERT INTO stapler_sponsored_actions SELECT day,version,'apply','absent',actor,at FROM stapler_applied",'baseline and STAPLER'],
   ['unlinked STAPLER name',"INSERT INTO stapler_names VALUES('2080-12-25','Trial','admin',1)",'baseline and STAPLER'],
   ['unconfirmed application',"UPDATE stapler_applied SET version=1",'baseline and STAPLER'],
   ['missing required grid without account links',"DELETE FROM stapler_grid_accounts; DELETE FROM stapler_grid",'baseline and STAPLER'],

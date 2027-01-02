@@ -150,7 +150,7 @@ async function open(page,model,user,day=date,fromHome=false) {
   return {click,accept,edit};
 }
 
-test('A sponsored planner confirms a draft. Only the duty officer applies it, with no publication',async ({page,context})=>{
+for(const applicant of ['teacher','officer']) test('A sponsored planner confirms a draft. Apply without publication by '+applicant,async ({page,context})=>{
   const model = school();
   try {
     const teacher = await open(page,model,staff);
@@ -161,6 +161,8 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     const other = await context.newPage();
     const officer = await open(other,model,duty);
     await officer.click('Approve');
+    await expect(other.getByRole('dialog')).toContainText('apply a plan to Roster');
+    await expect(other.getByRole('dialog')).toContainText('cancel conflicting venue bookings');
     await other.getByLabel('Comment, optional').fill('Check hall use');
     await officer.accept('Approve access');
     await expect(other.locator('main')).toContainText('approved');
@@ -179,19 +181,25 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     await expect(page.getByRole('dialog')).toContainText('records agreement only');
     await teacher.accept('Confirm plan');
     await expect(page.locator('main')).toContainText('Confirmed v2');
-    await expect(page.getByRole('button',{name:'Apply to Roster'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Apply to Roster'})).toBeEnabled();
+    await expect(page.getByRole('button',{name:'Rename',exact:true})).toHaveCount(0);
     expect(model.read().days[date].lessons[0].subject).toBe('Math');
-    await teacher.click('Finish editing');
-    await expect(page.locator('main')).toContainText('Editing finished.');
-    await officer.click('Refresh plan');
-    await expect(other.locator('main')).toContainText('Confirmed v2');
-    await officer.click('Start editing');
-    await officer.click('Apply to Roster');
-    await expect(other.getByRole('dialog')).toContainText('All Roster users will see it immediately');
-    await expect(other.locator('dialog[open]')).toContainText('No confirmed venue bookings would be cancelled for version 2');
-    await officer.accept('Apply to Roster');
-    await expect(other.locator('main')).toContainText('Applied v2');
-    await expect(other.getByRole('list',{name:'Plan stages for '+date})).toContainText('Visible v2');
+    if (applicant==='officer') {
+      await teacher.click('Finish editing');
+      await expect(page.locator('main')).toContainText('Editing finished.');
+      await officer.click('Refresh plan');
+      await expect(other.locator('main')).toContainText('Confirmed v2');
+      await officer.click('Start editing');
+    }
+    const caller=applicant==='teacher' ? teacher : officer;
+    const active=applicant==='teacher' ? page : other;
+    await caller.click('Apply to Roster');
+    if (applicant==='teacher') await expect(active.getByRole('dialog')).toContainText('only this plan');
+    await expect(active.getByRole('dialog')).toContainText('All Roster users will see it immediately');
+    await expect(active.locator('dialog[open]')).toContainText('No confirmed venue bookings would be cancelled for version 2');
+    await caller.accept('Apply to Roster');
+    await expect(active.locator('main')).toContainText('Applied v2');
+    await expect(active.getByRole('list',{name:'Plan stages for '+date})).toContainText('Visible v2');
     const reader=model.request({email:'reader@gsps.edu.sg',role:'user'},'timetable',{date});
     expect(reader.appliedVersion).toBe(2);
     expect(reader.day.lessons[0].subject).toBe('Art');
