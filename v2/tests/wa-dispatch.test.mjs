@@ -851,3 +851,77 @@ test('Dispatch history distinguishes officer duty dates from delivery times and 
     assert.ok(history.every(r=>!r.retryable && r.at===at && r.due===at && !r.id));
   }
 });
+for (const mode of ['updated','removed','reassigned account','ambiguous account','shared phone','manual','disabled','hidden','retry']) {
+  test('Queued duty uses the current mobile only for the same authorised staff account: '+mode,async t=>{
+    const {sql,call,school}=fixture(t);
+    school.env.WHATSAPP_ACCESS_TOKEN='fixture';
+    await call(admin,'configure',{enabled:true});
+    const {data,date}=publication();
+    writeRoster(sql,data);
+    changeNotices(sql,'roster',data,{},admin.email,1);
+    if(mode==='manual') {
+      const [row]=sql.exec("SELECT payload FROM wa_jobs WHERE status='queued'");
+      const job=JSON.parse(row.payload);
+      job.key='manual:'+job.publication+':staff';
+      sql.exec("UPDATE wa_jobs SET id=?,payload=? WHERE status='queued'",job.key,JSON.stringify(job));
+    }
+    const profile={directoryName:'Sample',email:viewer.email,mobile:mode==='removed'?'':'91234567'};
+    sql.exec("UPDATE contact_profiles SET data=? WHERE staff='staff'",JSON.stringify(profile));
+    if(mode==='reassigned account') sql.exec("UPDATE contact_profiles SET staff='someone else'");
+    if(mode==='ambiguous account'||mode==='shared phone')
+      sql.exec('INSERT INTO contact_profiles VALUES(?,?)','second',JSON.stringify({...profile,
+        ...(mode==='shared phone'?{email:power.email}:{mobile:'81234567'})}));
+    if(mode==='disabled') await call(admin,'configure',{enabled:false});
+    if(mode==='hidden') {data.visibility[date]=false;writeRoster(sql,data);}
+    const sent=[];
+    const provider=async(_,opts)=>{
+      sent.push(JSON.parse(opts.body).to);
+      if(mode==='retry' && sent.length===1) return Response.json({error:{code:100}},{status:400});
+      return ok();
+    };
+    await dispatch(school,provider);
+    if(!['updated','retry'].includes(mode)) return assert.deepEqual(sent,[]);
+    assert.deepEqual(sent,['6591234567']);
+    if(mode==='retry') {
+      const rejected=(await call(admin,'state')).history.find(r=>r.status==='rejected');
+      assert.equal(rejected.recipient,'•••• 4567');
+      await call(admin,'retry',{id:rejected.id,requestId:crypto.randomUUID()});
+      await dispatch(school,provider);
+    }
+    const [accepted]=sql.exec("SELECT recipient,receipt FROM wa_jobs WHERE status='accepted'");
+    assert.equal(accepted.recipient,'•••• 4567');
+    assert.equal(accepted.receipt,'receipt');
+    sql.exec("UPDATE contact_profiles SET data=?",JSON.stringify({...profile,mobile:'81230001'}));
+    await dispatch(school,provider);
+    assert.deepEqual(sent,mode==='retry'?['6591234567','6591234567']:['6591234567']);
+    assert.equal(sql.exec("SELECT recipient FROM wa_jobs WHERE status='accepted'")[0].recipient,'•••• 4567');
+  });
+}
+
+test('A booking confirmation follows an active staff ID to a newly saved mobile exactly once',async t=>{
+  const {sql,call,school}=fixture(t);
+  const {venueTemplate}=await import('../server/wa-catalog.mjs');
+  school.env.WHATSAPP_ACCESS_TOKEN='fixture';
+  await call(admin,'configure',{enabled:true});
+  sql.exec('UPDATE wa_settings SET catalog=? WHERE id=1',JSON.stringify([{...venueTemplate,status:'APPROVED'}]));
+  sql.exec('CREATE TABLE module_members(module TEXT,email TEXT,role TEXT)');
+  sql.exec('CREATE TABLE suite_documents(module TEXT,data TEXT)');
+  const data={rooms:[{id:'lab',unit:'Science'}],bookings:[]};
+  const sends=[];
+  for(const id of ['first','second','third']) {
+    const prev=structuredClone(data);
+    data.bookings.push({id,room:'lab',kind:'Booking',status:'Confirmed',date:publication().date,
+      owner:viewer.email,from:'16:30',to:'17:30'});
+    sql.exec("DELETE FROM suite_documents WHERE module='venues'");
+    sql.exec("INSERT INTO suite_documents VALUES('venues',?)",JSON.stringify(data));
+    changeNotices(sql,'venues',data,prev,viewer.email,data.bookings.length);
+    if(id==='second') sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.mobile','91234567')");
+    await dispatch(school,async(_,options)=>{
+      sends.push(JSON.parse(options.body).to);
+      return Response.json({messages:[{id:'proof'+sends.length}]});
+    });
+  }
+  assert.deepEqual(sends,['6580000000','6591234567','6591234567']);
+  assert.deepEqual(sql.exec("SELECT recipient,receipt FROM wa_jobs WHERE status='accepted' ORDER BY rowid")
+    .map(r=>[r.recipient,r.receipt]),[['•••• 0000','proof1'],['•••• 4567','proof2'],['•••• 4567','proof3']]);
+});
