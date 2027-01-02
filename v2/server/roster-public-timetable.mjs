@@ -338,13 +338,15 @@ function hasGrid(sql) {
 
 // A training copy must use the same lessons as the frozen Apply receipt.
 // A later planning revision or a mutable working day cannot replace it.
-export function verifiedAppliedGrid(sql,day) {
-  const saved=appliedDay(sql,day.date);
+export function verifiedAppliedGrid(sql,day,comparison=false) {
+  const saved=appliedDay(sql,day.date,comparison);
   if (!saved?.appliedVersion || !saved.day) return;
   const current=projection(day);
   if (JSON.stringify(current.staff)!==JSON.stringify(saved.day.staff) ||
       JSON.stringify(current.lessons)!==JSON.stringify(saved.day.lessons)) return;
-  return {version:saved.appliedVersion,times:saved.periodTimes};
+  return {version:saved.appliedVersion,times:saved.periodTimes,
+    ...(comparison && saved.day.baseline?.date===day.date &&
+      {original:saved.day.baseline,baselineSource:saved.baselineSource})};
 }
 
 function appliedDay(sql,date,comparison,headers) {

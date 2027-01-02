@@ -1,3 +1,4 @@
+import {renderPersonalGrid} from './roster-personal-timetable.js';
 import {button,el} from './ui.js';
 import {enhanceStaffSelect} from './staff-picker.js';
 import {loadText,warningText} from './roster-manual-ranks.js';
@@ -72,7 +73,7 @@ export function showSimulation(ui,ctx,date){
   ui.showContent(page);
 
   let previous,events=[],busy=false,selected='',captured,comparison;
-  async function load(next,reset=false,actor=previous?.peer.actor,review){
+  async function load(next,reset=false,actor=previous?.peer.actor,review,releasePreview){
     if (busy) return;
     if (!virtual.value) { message.textContent='Choose a simulated date.'; return; }
     if (reset && events.length && !confirm('Discard this rehearsal and load a new copy?')) return;
@@ -82,7 +83,7 @@ export function showSimulation(ui,ctx,date){
     for (const node of [source,virtual,start]) node.disabled=true;
     try {
       const request=reset ? {source:source.value,virtual:virtual.value} :
-        {source:previous.source,virtual:previous.virtual,snapshot:previous.snapshot,actor,review};
+        {source:previous.source,virtual:previous.virtual,snapshot:previous.snapshot,actor,review,releasePreview};
       const result=await ctx.simulate({...request,date,events:next});
       if (!page.isConnected) return;
       if (!result.simulation) throw Error('The simulation was unavailable.');
@@ -262,7 +263,9 @@ export function showSimulation(ui,ctx,date){
     const capacity=details('Remaining choices by period',el('p','Each period is separate. Choices share R and daily limits.'),
       table('Simulation capacity',['Period','Choices','Exclusions'],result.capacity.map(row=>['P'+row.period,
         row.eligible.map(name).join(', ') || 'None',Object.entries(row.exclusions).map(([k,n])=>k+' '+n).join(', ') || 'None'])));
-    body.replaceChildren(info,controls,...panels,review,people,capacity,log);
+    const release=simulationRelease(result,name,send,(actor,mode)=>load(events,false,actor,undefined,mode));
+    release.open=previousPanels.has(release.dataset.simPanel);
+    body.replaceChildren(info,controls,...panels,review,release,people,capacity,log);
   }
 }
 function simulationPeople(result,name,send,chooseActor) {
@@ -382,6 +385,91 @@ function manualReview(result,name,send) {
     if (origin!=='No relief') actions.append(button('Simulate no relief',()=>commit('skip')));
     if (origin && origin!=='automatic') actions.append(button('Simulate return to Auto',()=>commit('resume')));
     panel.append(actions);
+  }
+  return panel;
+}
+const categories={relief_assignment:'New cover',relief_updated:'Changed cover',
+  mutual_override:'Changed peer cover',relief_urgent:'Urgent cover'};
+
+function simulationRelease(result,name,send,view) {
+  const {linked,officers,peer:{actor},notices:{publication,preview,messages,personal}}=result;
+  const panel=details('Release and messages · '+(publication || 'Draft only'),
+    el('p','Simulated accounts only. No messages leave this copy. A receipt does not confirm a teacher has acknowledged a duty.'));
+  panel.dataset.simPanel='release';
+  if (!linked.length) {
+    panel.append(el('p','No verified linked accounts for this day.'));
+    return panel;
+  }
+  const session=el('div',null,'sim-fields');
+  const person=el('select');
+  for (const key of linked) person.add(new Option(name(key)+(officers.includes(key)?' · Duty SMC':''),key));
+  person.value=actor;
+  person.onchange=()=>view(person.value);
+  session.append(field('View simulation as',person));
+  enhanceStaffSelect(person);
+  const officer=officers.includes(actor);
+  if (!officer && officers.length)
+    session.append(button('Review as '+name(officers[0]),()=>view(officers[0],'changed')));
+  panel.append(session);
+  if (officer) {
+    const controls=el('div',null,'sim-fields'),mode=el('select');
+    mode.add(new Option('Changed duties','changed'));
+    mode.add(new Option('Include missed notices','all'));
+    mode.add(new Option('Release without messages','quiet'));
+    mode.value=preview?.mode || 'changed';
+    controls.append(field('Simulated release',mode),button('Preview release',()=>view(actor,mode.value)));
+    panel.append(controls);
+    if (preview) {
+      const confirmation=section('Review '+preview.publication+' · '+preview.messages.length+' messages');
+      mode.onchange=()=>confirmation.hidden=mode.value!==preview.mode;
+      if (preview.messages.length) confirmation.append(table('Simulated recipients',['Teacher','Notice','Details'],
+        preview.messages.map(m=>[name(m.to),categories[m.kind],m.detail])));
+      for (const item of preview.skipped) confirmation.append(el('p',name(item.to)+' · '+item.reason));
+      if (preview.mode==='quiet') confirmation.append(el('p','Teachers can see this copy. No messages will be queued.'));
+      confirmation.append(button('Simulate release '+preview.publication,()=>{
+        if (mode.value===preview.mode)
+          send({type:'release',actor,mode:preview.mode,identity:preview.identity});
+      },'primary'));
+      panel.append(confirmation);
+    }
+    if (messages.length) {
+      const ledger=details('Simulated receipts · '+messages.length);
+      ledger.open=true;
+      for (const m of messages) {
+        const status=m.status==='queued' && !m.ready?'Suppressed by acknowledgment':m.status;
+        const item=section(m.key+' · '+name(m.to)+' · '+status);
+        item.append(el('small',[m.publication,categories[m.kind],format(m.at)+' SGT',
+          m.parent && 'Retry of '+m.parent,m.retry && 'Retried as '+m.retry].filter(Boolean).join(' · ')),
+          el('p',m.detail));
+        const actions=el('div',null,'sim-fields');
+        const steps=['accepted','sent','failed','delivered','read'];
+        const choices=m.ready?['accepted','rejected','uncertain']:m.retryable?['retry']:
+          steps.includes(m.status)?steps.slice(steps.indexOf(m.status)+1):[];
+        if (choices.length) {
+          const select=el('select');
+          for (const choice of choices) select.add(new Option(choice==='retry'?'Simulate one Admin retry':choice,choice));
+          actions.append(field('Next status for '+m.key,select),button('Simulate receipt for '+m.key,
+            ()=>send({type:'delivery',key:m.key,actor,status:select.value})));
+        } else if (m.status==='uncertain') item.append(el('strong','Submission uncertain. Further notices to this teacher are on hold.'));
+        if (m.to!==actor) actions.append(button('View as '+name(m.to)+' · '+m.key,()=>view(m.to)));
+        item.append(actions);
+        ledger.append(item);
+      }
+      panel.append(ledger);
+    }
+  } else if (!officers.length) panel.append(el('p','Add a simulated duty officer to review a release.'));
+  if (personal?.grid) {
+    const own=section(name(actor)+' · '+publication);
+    const grid=el('div',null,'sim-day');
+    own.append(grid);
+    renderPersonalGrid(grid,personal.grid,result.appliedVersion,publication,'simulation');
+    if (!personal.duties.length) own.append(el('p','No relief duties in this release.'));
+    else {
+      own.append(el('p','Relief duties · '+periodList(personal.duties.map(d=>d.period))));
+      own.append(personal.acknowledged ? el('strong','Acknowledged '+format(personal.acknowledgedAt)+' SGT') :
+        button('Simulate acknowledgment as '+name(actor),()=>send({type:'ack',actor,publication})));
+    }
+    panel.append(own);
   }
   return panel;
 }

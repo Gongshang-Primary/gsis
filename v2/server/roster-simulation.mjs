@@ -31,7 +31,7 @@ export function captureSimulation(storage,user,body,revision,now) {
   const records=tables.has('suite_roster_data') ? noticeRoster(sql,date,date) : {};
   if (user.role!=='admin' && !(['user','power'].includes(user.role) && records.onDuty?.[date]?.includes(user.email)))
     throw new Problem('Choose a date you manage as Duty SMC.',403);
-  if (body.revision!==revision || ((events.length || body.review!==undefined) && !snapshot)) throw stale();
+  if (body.revision!==revision || ((events.length || body.review!==undefined || body.releasePreview!==undefined) && !snapshot)) throw stale();
   const saved=records.days?.[date];
   if (!saved || saved.date!==date || saved.verified===false || saved.schoolDay===false)
     throw new Problem('Choose a verified school day with a saved timetable.',409);
@@ -41,7 +41,7 @@ export function captureSimulation(storage,user,body,revision,now) {
   const issued=issuedClock(sql,records,date);
   if (times.some(t=>!t) || issued && !issued.times?.length)
     throw new Problem('Check the school clock and earlier published times first.',409);
-  const grid=saved.staplerDate===date && verifiedAppliedGrid(sql,saved);
+  const grid=saved.staplerDate===date && verifiedAppliedGrid(sql,saved,source==='applied');
   const baseline=staffBaseline(sql,date);
   // Copy the dated policy, employment and R evidence only. No real reports,
   // agreements, protected cells, recipients or published rows enter replay.
@@ -76,9 +76,26 @@ export function captureSimulation(storage,user,body,revision,now) {
   const evidence={date,virtual,revision,source,deploy,contacts:directory?.revision ?? null,
     appliedVersion:grid?.version || null,week:baseline?.dates.find(d=>d.date===date)?.week || null,
     settings:configuration.revision,withheld:caps.withheld,times};
-  const verified=new Set(verifiedContacts(sql).values());
+  const directoryLinks=verifiedContacts(sql);
+  const verified=new Set(directoryLinks.values());
+  // Only the saved starting grid can support a comparison after Apply.
+  // Resolve its aliases against the original account link here. No real
+  // email address or link crosses into the isolated rehearsal.
+  const original=[];
+  if (grid?.original && tables.has('stapler_grid_accounts')) {
+    for (const {staff:id,email,detail} of sql.exec(
+      'SELECT staff,email,detail FROM stapler_grid_accounts WHERE day=? AND version=?',date,grid.version)) {
+      if (!id || directoryLinks.get(email)!==id) continue;
+      const {baseline:alias,baselineTimes}=JSON.parse(detail);
+      if (!alias || !Array.isArray(baselineTimes)) continue;
+      original.push({id,baselineTimes,baselineSource:grid.baselineSource,
+        baseline:grid.original.lessons.filter(l=>l.teachers.includes(alias))});
+    }
+  }
   const accounts=day.staff.filter(p=>verified.has(p.id)).map(p=>p.id);
-  const input={accounts,peerStaff,day:{...caps.day,date:virtual,...(source==='applied' && {staplerDate:virtual})},
+  const notifications={enabled:configuration.enabled,reminderMinutes:configuration.timing.reminderMinutes,
+    escalationMinutes:configuration.timing.escalationMinutes,summaryTimes:configuration.smcSummaryTimes};
+  const input={accounts,original,peerStaff,notifications,day:{...caps.day,date:virtual,...(source==='applied' && {staplerDate:virtual})},
     issued:issued && {...issued,date:virtual},starts,evidence};
   return async()=>{
     // No application state persists between requests. Refuse to replay a
@@ -87,6 +104,6 @@ export function captureSimulation(storage,user,body,revision,now) {
     const digest=await crypto.subtle.digest('SHA-256',bytes);
     const key=btoa(String.fromCharCode(...new Uint8Array(digest)));
     if (snapshot!==undefined && snapshot!==key) throw stale();
-    return {simulation:true,...evidence,snapshot:key,capturedAt:now,...replay(input,events,body.actor,body.review)};
+    return {simulation:true,...evidence,snapshot:key,capturedAt:now,...replay(input,events,body.actor,body.review,body.releasePreview)};
   };
 }

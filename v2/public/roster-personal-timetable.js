@@ -14,10 +14,11 @@ const currentRelease = (ctx,date) =>
 
 // The two rows share one set of period columns, as in Classic renderDaily.
 // Do not present an unknown baseline as a change to a free period.
-function render(body,daily,appliedVersion,publication,source) {
+export function renderPersonalGrid(body,daily,appliedVersion,publication,source) {
   const {date,periods,baseline,modified,baselineKnown,linked} = daily;
   const regular=source==='baseline';
-  const label = regular ? 'Baseline timetable' :
+  const simulated=source==='simulation';
+  const label = simulated ? 'Simulated release '+publication : regular ? 'Baseline timetable' :
     appliedVersion && !publication ? (date===today() ? 'Today’s applied timetable' : 'Applied timetable')+' · v'+appliedVersion :
     date===today() ? 'Today’s published timetable' : 'Published timetable';
   const wrap = el('div',null,'table-scroll');
@@ -58,7 +59,7 @@ function render(body,daily,appliedVersion,publication,source) {
     }
   }
   wrap.append(table);
-  const message=regular ? 'The saved baseline is shown. Relief duties are released separately.' :
+  const message=simulated ? 'This copy includes simulated absences and cover.' : regular ? 'The saved baseline is shown. Relief duties are released separately.' :
     appliedVersion ? 'Applied timetable v'+appliedVersion+' is visible to Roster users. '+
     (publication ? 'This view also includes released absences and relief.' : 'Relief assignments are released separately.') :
     label+' includes suspended timetable, absence and relief changes.';
@@ -105,7 +106,7 @@ export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,d
       const duty=ctx.waDuties?.[date];
       const daily=reply.daily || personalDay({date,day:reply.day,duties:duty?.periods,
         periodTimes:duty?.periodTimes,starts:ctx.periodStarts});
-      render(body,daily,applied,reply.publication,reply.source);
+      renderPersonalGrid(body,daily,applied,reply.publication,reply.source);
     } catch {
       if (host.isConnected) body.replaceChildren(el('p','The timetable could not load.','hint'),
         button('Retry timetable',load));

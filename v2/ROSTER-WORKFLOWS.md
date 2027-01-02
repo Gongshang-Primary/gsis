@@ -461,3 +461,11 @@ In actual and simulated Roster, when a colleague takes a conflicting duty or rea
 ## Rehearse a manual decision
 
 In Simulate allocation, add a simulated duty officer. Choose the period under Cover and select Review simulated duty. Review the class and the teacher, the original commitment, periods kept, R balances and warnings. Only a free eligible teacher can replace a peer. An ordinary gap also supports Combine with a compatible class, Hold open, No relief and Return to Auto. Check the simulation log, advance to the next allocation check and compare. Undo last step replays the earlier choices. A changed lesson or review requires another selection. No operational assignment, receipt or publication is created.
+## Rehearse a release and read the result as a teacher
+
+1. In Simulate allocation, choose the virtual time, add a simulated duty officer and prepare cover. Open Release and messages. Choose that officer under View simulation as.
+2. Preview changed duties, include missed notices, or release without messages. Check the teachers and reasons for any omissions. Confirm the numbered simulated release. Draft edits stay separate until another release.
+3. Use Simulated receipts to explore acceptance, rejection or uncertainty. An accepted submission can later show a delivery or read receipt. A first rejection permits one retry within 15 minutes if the duty is still current and the message has not expired. Only an Admin can retry an actual submission. An uncertain submission holds further notices to that teacher.
+4. Open a teacher view. Read the released duties and compare the two timetable rows, including the original captured by Apply where available. Acknowledge for that teacher. A provider receipt never acknowledges duties. Undo a step to see what changed.
+
+These exercises use linked teaching identities only. They do not test phone routing, send messages, write daily files or change the staff timetable. An exercise cannot prove a real release was delivered.

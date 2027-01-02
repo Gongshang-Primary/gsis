@@ -427,3 +427,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Officer rehearsal of manual cover
 
 [Rehearse officer decisions with the real manual allocation rules](v2-simulate-manual-544.md)
+
+### 3 January 2027 · Isolated release and acknowledgment rehearsal
+
+[Rehearse releases and message receipts in isolated Roster copies](v2-roster-simulate-notices-545.md)

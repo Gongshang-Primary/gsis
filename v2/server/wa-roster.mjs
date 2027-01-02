@@ -207,7 +207,7 @@ export function reportDeadline({date,templateKey,key,dueAt,scheduledSummary}) {
   if (key?.startsWith('roster:') && key.split(':')[2]==='final-outcome') return dayStart(date)+420*minute;
 }
 
-function context(o) {
+function context(o,resolve) {
   const {
     date,
     now = Date.now(),
@@ -231,7 +231,7 @@ function context(o) {
   const start = dayStart(date),
     day = data.days?.[date];
   const starts = periodStarts?.[date] || periodStarts || day?.periodStarts || {};
-  const resolver = noticeDirectory(contacts),
+  const resolver = resolve ?? noticeDirectory(contacts),
     jobs = [],
     used = new Set();
   const onDuty = [...new Set((data.onDuty?.[date] || []).map(email))];
@@ -862,8 +862,8 @@ function eventNotice(c, o) {
   }
 }
 
-export function rosterNotices(options) {
-  const c = context(options),
+export function rosterNotices(options,resolve) {
+  const c = context(options,resolve),
     mode = options.mode || 'diff';
   if (mode === 'event') eventNotice(c, options);
   else if (['schedule', 'scheduled'].includes(mode)) scheduled(c, options);
