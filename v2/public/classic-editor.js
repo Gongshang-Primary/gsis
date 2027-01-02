@@ -143,6 +143,10 @@ export function editor(options) {
     const container=doc.querySelector('main');
     controls=markerControls(ready,model);
     ui.render({container,files,controls,checkWorkload,checkEdit,draft,leave,status:()=>{},
+      hasPlanningNotes() {
+        const sheet=options.pending()?.worksheet ?? ready().worksheet;
+        return !!(sheet?.notes.length || sheet?.entries.length);
+      },
       planningNotes() {
         const state=ready(), local=options.pending();
         const staff=[...state.staff,...(local?.classImport?.guests || [])];

@@ -1,5 +1,5 @@
 import {el,button} from './ui.js';
-import {describeDuty as describe,instructionStatus,prepareRows,separateChangedDuties} from './stapler-dated-rows.js';
+import {checkWorksheet,describeDuty as describe,instructionStatus,prepareRows,separateChangedDuties} from './stapler-dated-rows.js';
 import {plannerClasses} from './roster-membership.js';
 import {planTime} from './stapler-times.js';
 import {periods} from './suite-roster-policy.js';
@@ -9,22 +9,41 @@ function section(title,lines) {
   const details=el('details');
   details.append(el('summary',title+' ('+lines.length+')'));
   const list=el('ol');
-  for(const line of lines) {
-    const item=el('li',line);
-    item.style.whiteSpace='pre-wrap';
-    item.style.overflowWrap='anywhere';
-    list.append(item);
-  }
+  list.style.whiteSpace='pre-wrap';
+  list.style.overflowWrap='anywhere';
+  for(const line of lines)list.append(el('li',line));
   details.append(list);
   return details;
 }
 
-export function planningNotes(sheet,lessons,names) {
+const words=value=>value.toLowerCase().trim().split(/\s+/);
+const includes=(text,terms)=>terms.every(term=>text.includes(term));
+
+export function planningNotes(sheet,lessons,names,matches) {
   if (!sheet || (!sheet.entries.length && !sheet.notes.length)) return;
-  const matches=instructionStatus(sheet,lessons);
+  matches??=instructionStatus(sheet,lessons);
   const lines=sheet.entries.map((e,i)=>(matches[i]?'':'Original duty changed. Review before use. ')+
     e.ref+' · '+describe(e,names)+'\n'+e.instruction);
-  const panel=section('Planning notes · '+sheet.date,[...sheet.notes,...lines]);
+  const all=[...sheet.notes,...lines];
+  const panel=section('Planning notes · '+sheet.date,all);
+  if(all.length>1) {
+    const search=el('input'),count=el('span',null,'hint');
+    search.type='search';
+    search.placeholder='Teacher, period, venue or text';
+    search.setAttribute('aria-label','Find planning notes');
+    count.setAttribute('role','status');
+    const list=panel.lastChild,items=[...list.children];
+    search.oninput=()=>{
+      const terms=words(search.value);
+      let found=0;
+      items.forEach((item,i)=>{
+        item.hidden=!includes(all[i].toLowerCase(),terms);
+        if(!item.hidden) found++;
+      });
+      count.textContent=search.value ? ' '+found+' of '+items.length+' notes' : '';
+    };
+    list.before(search,count);
+  }
   panel.firstChild.after(el('p','For planners only. These notes are separate from relief instructions, lesson exports and notifications. Keep the source file with your recovery copy.','hint'));
   if(matches.includes(false)) {
     panel.open=true;
@@ -35,10 +54,11 @@ export function planningNotes(sheet,lessons,names) {
 
 export function worksheetControls(files,host,plan) {
   const names=new Map(plan.staff.map(t=>[t.id,t.name]));
-  const notes=planningNotes(plan.worksheet,plan.lessons,names);
+  const matches=plan.worksheet && instructionStatus(plan.worksheet,plan.lessons);
+  const notes=planningNotes(plan.worksheet,plan.lessons,names,matches);
   if(notes)host.append(notes);
   if(!plan.editing)return;
-  if(notes && instructionStatus(plan.worksheet,plan.lessons).includes(false)) {
+  if(notes && matches.includes(false)) {
     notes.append(button('Review changed instructions',()=>{
       const d=plan.dialog('Review changed instructions',true);
       const next=separateChangedDuties(plan.worksheet,plan.staff,plan.lessons);
@@ -53,8 +73,81 @@ export function worksheetControls(files,host,plan) {
       },'primary'));
       d.show();
     }));
-  }
+  } else files.append(button('Write planning notes',()=>writeNotes(plan,names)));
   files.append(button('Import timetable rows',()=>review(plan,names)));
+}
+
+// Imported instructions keep their source and complete team and period scope.
+// New instructions apply to one period for the whole teaching team.
+function writeNotes(plan,names) {
+  const sheet=plan.worksheet ?? {date:plan.date,notes:[],entries:[]};
+  const records=[{title:'New date note',value:''}];
+  const occupied=new Set(), refs=new Set();
+  sheet.notes.forEach((value,n)=>records.push({title:'Date note '+(n+1),value,n}));
+  sheet.entries.forEach((entry,n)=>{
+    refs.add(entry.ref);
+    records.push({title:entry.ref+' · '+describe(entry,names),value:entry.instruction,n,entry});
+    for(const id of entry.teachers) for(const p of periods(entry.periods,false)) occupied.add(id+':'+p);
+  });
+  for(const row of plan.lessons) {
+    if(row.pit || row.mat || row.recess || row.suspended || row.coverFor || row.coverRefs)continue;
+    for(const p of periods(row.periods,false)) {
+      if(row.teachers.some(id=>occupied.has(id+':'+p)))continue;
+      const entry={teachers:row.teachers,subject:row.subject,className:row.className,venue:row.venue || '',
+        ...(row.groupOnly?{groupOnly:true}:{}),periods:String(p)};
+      records.push({title:describe(entry,names),value:'',entry});
+    }
+  }
+  const d=plan.dialog('Write planning notes',true);
+  d.add(el('p',plan.date+' · For planners only. Instructions apply to every teacher and period shown. They stay out of relief messages and exports.'));
+  const search=d.field('Find a note or duty','','search');
+  search.placeholder='Teacher, period, venue or text';
+  search.onkeydown=e=>{if(e.key==='Enter')e.preventDefault();};
+  const select=el('select'),target=el('label','Date note or duty'),scope=el('p'),input=el('textarea');
+  const label=el('label','Planner instruction');
+  input.rows=5;
+  input.required=true;
+  input.style.font='inherit';
+  input.style.minWidth='0';
+  target.append(select);
+  label.append(input);
+  scope.style.overflowWrap='anywhere';
+  scope.setAttribute('role','status');
+  d.add(target,scope,label,el('p','Keep one change at a time. Preview and save the draft separately.','hint'));
+  let current;
+  select.onchange=()=>{
+    current=records[select.value];
+    scope.textContent=current?.title ?? 'No match. Change the search.';
+    input.disabled=!current;
+    input.value=current?.value ?? '';
+    d.error.textContent='';
+  };
+  const searchable=records.map(r=>(r.title+' '+r.value).toLowerCase());
+  search.oninput=()=>{
+    const terms=words(search.value), options=[];
+    records.forEach((r,i)=>{
+      if(includes(searchable[i],terms))options.push(new Option(r.title,String(i)));
+    });
+    select.replaceChildren(...options);
+    select.onchange();
+  };
+  input.oninput=()=>{search.disabled=select.disabled=input.value!==current.value;};
+  search.oninput();
+  d.submit('Keep in local draft',()=>{
+    if(!current || input.value===current.value)throw Error('Select a note or duty and enter a change.');
+    const {entry,n}=current, instruction=input.value;
+    const next={date:sheet.date,notes:sheet.notes.slice(),entries:sheet.entries.slice()};
+    if(!entry)next.notes[n ?? next.notes.length]=instruction;
+    else if(n!==undefined)next.entries[n]={...entry,instruction};
+    else {
+      let serial=1;
+      while(refs.has('Plan '+serial))serial++;
+      next.entries.push({...entry,ref:'Plan '+serial,instruction});
+    }
+    checkWorksheet(next,plan.date,plan.lessons);
+    if(!plan.current() || !plan.accept(plan.lessons,next))throw Error('The draft or editing lock changed. Reopen the date.');
+  });
+  d.show();
 }
 
 // Choices last only for this file review. Do not create staff, rename

@@ -190,6 +190,14 @@ A plan manager can select **Refresh absences** for the open date. If you edit wh
 
 Check **Relief links and recess defaults**. A recess can stay at the same time but reset to a different period later. Check the period on each side of the arrow. When you remove a relief link, restoring the original teacher may leave a displaced lesson in Card Pit. Check the cover and the linked lesson. Cancel if the proposed changes are unintended.
 
+## Write planning instructions
+
+1. Open the date in Plan management and start editing. Choose **Files** then **Write planning notes**. On a phone open **Plan tools** first. You can write notes without importing a file.
+2. Choose **New date note** for general instructions. For a lesson, search by teacher, period, room or subject. Check the full duty shown below the list. A new instruction covers one period for the whole team. An existing instruction keeps its reference and covers all listed periods and teachers. Resolve any changed duties first.
+3. Enter one change and choose **Keep in local draft**. Use Undo to reverse it. Preview, save the draft and check the saved revision separately. Open **Planning notes** in STAPLER to search the saved text. Clear the search to see all notes again.
+
+These notes stay with the dated plan. They do not reach staff or appear in timetable exports, relief messages or recovery JSON. Keep your source privately.
+
 ## Dated changes from a worksheet
 
 ### When Excel governs the day

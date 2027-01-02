@@ -3955,6 +3955,19 @@ test('Dated timetable rows preview, undo and save separate instructions without 
     expect(requests.filter(x=>x==='save')).toHaveLength(1);
     expect(requests).not.toContain('confirm');
     expect(model.read()).toEqual(original);
+    await page.getByText('Files',{exact:true}).click();
+    await click('Write planning notes');
+    const change=page.getByRole('dialog',{name:'Write planning notes'});
+    await change.getByLabel('Find a note or duty').fill('A1 Gate duty');
+    await expect(change.getByLabel('Date note or duty').locator('option')).toHaveCount(1);
+    await expect(change).toContainText('A1 · P0, P1 · Alex · Gate duty · North gate');
+    await change.getByLabel('Planner instruction').fill('Collect visitor badges');
+    await change.getByRole('button',{name:'Keep in local draft'}).click();
+    await expect(main).toContainText('Collect visitor badges');
+    await click('Undo');
+    await expect(main).not.toContainText('Collect visitor badges');
+    await expect(main).toContainText('Collect passes');
+    expect(requests.filter(x=>x==='save')).toHaveLength(1);
     await click('Open STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     await expect(frame.locator('[data-scroll=teacher]')).toContainText('North gate');
@@ -3999,6 +4012,7 @@ test('Dated timetable review keeps names distinct and can detach an instruction 
     await first.locator('[data-period="3"]').click();
     await expect(first.locator('[data-period="3"]')).toContainText('Welcome');
     await frame.locator('[data-manage]').click();
+    await expect(page.getByRole('button',{name:'Write planning notes'})).toHaveCount(0);
     await click('Review changed instructions');
     await expect(dialog).toContainText('A1 · P0 · Alex · Welcome');
     await accept('Keep as notes in local draft');
@@ -4067,6 +4081,69 @@ test('Excel authoritative review parks the whole dated grid and retains the orig
       await expect(grid.locator('[data-tile]')).toHaveCount(2);
     }
     await expect(frame.locator('[data-pit-cards] [data-tile]')).toContainText('Math');
+    expect(model.read()).toEqual(before);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('A planner can write a private day note and one team period without a worksheet file',async({page})=>{
+  const model=school([{id:'t',className:'4A',subject:'Music',periods:'1,2',venue:'Hall',teachers:['private_Alex','private_Beta']}],true);
+  try {
+    const before=model.read(),{click,accept}=await open(page,model,admin);
+    await startInManagement(page);
+    const d=page.getByRole('dialog',{name:'Write planning notes'});
+    const select=d.getByLabel('Date note or duty');
+    const filter=d.getByLabel('Find a note or duty');
+    const input=d.getByLabel('Planner instruction');
+    const write=async()=>{
+      await page.getByText('Files',{exact:true}).click();
+      await click('Write planning notes');
+    };
+    await write();
+    await input.fill('Open west gate');
+    await accept('Keep in local draft');
+    await write();
+    await filter.fill('Beta P2 Music');
+    await expect(select.locator('option')).toHaveCount(1);
+    await expect(d).toContainText('P2 · Alex, Beta · Music · 4A · Hall');
+    await input.fill('Meet in hall\nBring folders');
+    await expect(select).toBeDisabled();
+    await accept('Keep in local draft');
+    await click('Undo');
+    await expect(page.locator('main')).not.toContainText('Bring folders');
+    await click('Redo');
+    await expect(page.locator('main')).toContainText('Bring folders');
+    await click('Preview draft');
+    await click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft · Version 1');
+    const saved=model.request(admin,'stapler',{date,action:'read'});
+    expect(saved.worksheet.notes).toEqual(['Open west gate']);
+    const teachers=['Alex','Beta'].map(name=>saved.staff.find(t=>t.name===name).id);
+    expect(saved.worksheet.entries).toEqual([expect.objectContaining({periods:'2',teachers,
+      subject:'Music',className:'4A',venue:'Hall',instruction:'Meet in hall\nBring folders'})]);
+    await write();
+    await filter.fill('no match');
+    await expect(input).toBeDisabled();
+    await filter.fill('Bring folders');
+    await expect(input).toHaveValue('Meet in hall\nBring folders');
+    await input.fill('Bring red folders');
+    await accept('Keep in local draft');
+    await click('Preview draft');
+    await click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft · Version 2');
+    const updated=model.request(admin,'stapler',{date,action:'read'});
+    expect(updated.worksheet.entries).toEqual([{...saved.worksheet.entries[0],instruction:'Bring red folders'}]);
+    expect(updated.lessons).toEqual(saved.lessons);
+    expect(updated.confirmedVersion).toBeFalsy();
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await frame.getByRole('button',{name:'Planning notes'}).click();
+    const notes=frame.getByRole('dialog');
+    await notes.getByLabel('Find planning notes').fill('BETA hall');
+    await expect(notes.locator('li:visible')).toHaveCount(1);
+    await expect(notes.locator('li:visible')).toContainText('Bring red folders');
+    await notes.getByLabel('Find planning notes').fill('');
+    await expect(notes.locator('li:visible')).toHaveCount(2);
     expect(model.read()).toEqual(before);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}

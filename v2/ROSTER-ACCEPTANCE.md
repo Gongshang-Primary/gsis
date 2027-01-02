@@ -636,6 +636,12 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 3. Change the import action after consent. Verify that a second review is required. Check Undo and Redo, preview and save one unconfirmed draft. Reopen both original grids, the grey comparison and Card Pit. Compare the current roster and upload before and after. Repeat the same source in another order and check that no Pit duplicates appear.
 4. At 1280 by 720 keep the last Undo receipt, status, comparison control and Card Pit on screen. Open Cell differences to see the full explanation. Keep the original height and focus assertions.
 
+## Write and search planning instructions
+
+1. Without importing a file, write one date note and one P2 instruction for a shared P1 and P2 lesson. Check that both teachers are named and only P2 receives the new instruction. Undo, redo, preview, save and reopen.
+2. Revise the instruction by searching for its original text. Check the same reference, periods and teachers after reopening. Search by teacher and venue in the original grids. Clearing the search must restore all notes.
+3. On an imported instruction covering two periods, check that editing shows both periods and preserves the original reference. Undo must recover the old text. If a duty changes, keep the instruction separate before writing new ones. No working day change or confirmation.
+
 ## Placing a parked team member
 
 1. Start with two teachers sharing three periods. Import a complete replacement using Replace all and park prior lessons. Check all six originals in the Card Pit and the dated comparison.
