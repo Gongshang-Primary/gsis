@@ -5,6 +5,7 @@ import { contacts } from './wa.mjs';
 import { preferences } from './wa-settings.mjs';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { datedReports } from './suite-roster-storage.mjs';
+import { capReader } from './roster-caps.mjs';
 
 export function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
   // Only return timetable IDs an editor already sees. Other managers use
@@ -100,6 +101,15 @@ export function providerAvailability(sql, reports, profiles) {
   // STAPLER checks existing teaching commitments independently of
   // who may take a new relief duty. Frozen days need no candidate list.
   project.absences = absences;
+  const peers=new WeakMap();
+  let caps;
+  project.peer=day=>{
+    if (!peers.has(day)) {
+      caps ??= capReader(sql,true);
+      peers.set(day,caps(project(day)).day);
+    }
+    return peers.get(day);
+  };
   project.profiles = () => profiles ??= contacts(sql);
   project.reportFor = (date, id) => rowsFor(date).find(row => row.id === id);
   return project;

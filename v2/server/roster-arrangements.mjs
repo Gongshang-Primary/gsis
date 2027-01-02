@@ -4,6 +4,7 @@ import { preferences } from './wa-settings.mjs';
 import { confirmationDay, readRoster } from './suite-roster-storage.mjs';
 import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
 import { withPeerReservations } from './roster-exchange.mjs';
+import { fitsPeerCover } from './roster-caps.mjs';
 import { reliefSelection, reportedAway } from '../public/roster-confirm.js';
 import { uniqueAccounts } from './roster-duty-accounts.mjs';
 import { recordSharedStaff, sharedStaff } from './roster-shared-sources.mjs';
@@ -140,7 +141,7 @@ export function arrangementBatch(sql,user,{date,email,periods:requested,reportId
   if (!eligible.size) return {absent,review:()=>empty(noLessons)};
   const links=report?.plan?.length ? arrangementLinks(sql,report.id) : new Map();
   if (saved) absences.push(...sharedReviewAbsences(links,report,eligible.get(email),day,data.absenceCalendar,directory,starts));
-  const draft=project({...day,absences});
+  const draft=project.peer({...day,absences});
   let state;
   try {
     state=schedule(draft);
@@ -217,13 +218,14 @@ function candidateTimetables(day,state,requested,reservations,absent,linked) {
   for (const person of state.staff) {
     const id=person.staffId;
     if (!person.eo || absent.has(id)) continue;
+    const canCover=linked.has(id) && fitsPeerCover(person,state.assignments);
     const timetable=(rows.get(id) || []).sort((a,b)=>a.period-b.period);
     const available=[], combine=[];
     for (const period of range) {
       if (!person.available.includes(period) || busy.has(id+':'+period)) continue;
       const base=timetable.find(l=>l.period===period);
       if (!base) {
-        if (linked.has(id)) available.push(period);
+        if (canCover) available.push(period);
       } else if (combinableLesson(base)) combine.push(period);
     }
     if (available.length || combine.length)

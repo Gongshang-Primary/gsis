@@ -71,3 +71,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 13:48 Singapore. [Find a suspension date](v2-stapler-date-review-438.md) follows PR 438. Separate viewing, planning access, editing and earlier revisions.
 
 2 January 2027 at 13:59 Singapore. [Fit the original workspace](v2-stapler-window-440.md) follows PR 440. Keep the date visible, the two grids aligned and custom recess drop targets in reach on laptops.
+
+2 January 2027 at 14:08 Singapore. [Check employment limits before requesting cover](v2-roster-cap-441.md) follows PR 441. Review free period proposals in Report Absence, lesson requests and replacement decisions together.

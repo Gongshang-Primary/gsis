@@ -114,10 +114,17 @@ export function verifyCaps(sql, previous, next, user = null) {
 
 // The alarm reads at most six other publications, never the school's archive.
 // A missing chunk is a storage failure, not an empty day.
-function scheduledWeek(sql,date,publishedDates) {
+function scheduledWeek(sql,date,publishedDates,visible) {
   const published = {};
   for (const key of [...otherDates(date,false),...otherDates(date,true)]) {
     if (!publishedDates.includes(key)) continue;
+    // A peer choice is shared with other teachers. Do not let hidden
+    // publication counts determine which of them appear available.
+    if (visible && visible[key] !== true) {
+      // Unverified for the whole batch. Never fetch the hidden rows.
+      published[key]=null;
+      continue;
+    }
     const chunks = [];
     for (const {seq,content} of sql.exec('SELECT seq,content FROM suite_roster_data WHERE part=? ORDER BY seq','publish/'+key)) {
       if (seq !== chunks.length) throw Error('Incomplete weekly publication.');
@@ -129,12 +136,22 @@ function scheduledWeek(sql,date,publishedDates) {
 }
 
 export function scheduledCaps(sql,day) {
+  return capReader(sql)(day);
+}
+
+// Cache the Deploy calculation only for this synchronous operation.
+export function capReader(sql,peer=false) {
   const {data,publishedDates} = reportIndex(sql);
   const exists = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='publications'")].length;
   const current = exists ? currentStaff(sql,data.quotaSettings) : new Map();
+  const visible=peer ? data.visibility || {} : null;
+  return day=>projectCaps(day,current,()=>scheduledWeek(sql,day.date,publishedDates,visible));
+}
+
+function projectCaps(day,current,week) {
   let counts, withheld = false;
   const given = (id,later) => {
-    counts ??= weekCounts(day.date,scheduledWeek(sql,day.date,publishedDates),new Map());
+    counts ??= weekCounts(day.date,week(),new Map());
     return counts(id,later);
   };
   const staff = day.staff.map(person => {
@@ -143,10 +160,22 @@ export function scheduledCaps(sql,day) {
       return occupied == null ? person : {...person,actualWeeklyOccupied:occupied};
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
-      // Retain existing commitments. Only new automatic cover is withheld.
+      // Retain existing commitments. Only new cover is withheld.
       withheld = true;
       return {...person,employmentCapRequired:true,actualWeeklyCap:null,actualWeeklyOccupied:null};
     }
   });
   return {day:{...day,staff},withheld};
+}
+
+// A peer volunteers regardless of opening R. Only the employment limit
+// applies here. Accepting replaces any automatic cover on the same rows.
+export function fitsPeerCover(person,assignments,rows=[]) {
+  if (!person.employmentCapRequired) return true;
+  const {actualWeeklyOccupied:occupied,actualWeeklyCap:limit}=person;
+  if (!Number.isFinite(occupied) || !Number.isFinite(limit)) return false;
+  const kept=assignments.filter(a=>a.staffId===person.staffId && a.charge!==0 &&
+    !rows.some(d=>d.id===a.demandId));
+  // Report Absence offers individual periods before a demand exists.
+  return occupied+kept.length+(rows.length || 1)<=limit;
 }

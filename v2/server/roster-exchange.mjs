@@ -10,7 +10,9 @@ import { arrangementLinks, confirmationOwner } from './roster-arrangement-links.
 import { newSharedSources } from './roster-shared-sources.mjs';
 import { absenceBindings, sameBlock, retireLessons } from './roster-lesson-lifecycle.mjs';
 import { Problem } from './classes.mjs';
+import { fitsPeerCover } from './roster-caps.mjs';
 const unchanged = day => day;
+const peerSchedule = (day,project) => schedule((project.peer || project)(day));
 const currentDate = (now) => new Date(now + 28800000).toISOString().slice(0, 10);
 function directory(rows) {
   const people = new Map(),
@@ -29,7 +31,7 @@ function blocks(day, staffId, starts, scheduled, project = unchanged) {
   const bindingsFor=absenceBindings(day);
   const separate = new Set(day.absences.filter(a=>a.staff===staffId && a.individualRequests===true)
     .flatMap(a=>periods(a.periods)));
-  const state = scheduled || schedule(project(day)),
+  const state = scheduled || peerSchedule(day,project),
     result = [];
   for (const d of state.demands
     .filter((d) => d.absentStaffIds.includes(staffId))
@@ -90,6 +92,7 @@ function eligible(block, id) {
     p = s.staff.find((p) => p.staffId === id);
   return (
     p?.eo &&
+    fitsPeerCover(p,s.assignments,block.rows) &&
     block.rows.every(
       (d) =>
         p.available.includes(d.period) &&
@@ -152,6 +155,24 @@ export function guardPeerPublication(data,record,contacts) {
   }
 }
 
+// Requests are appended in decision order. If hours, links or limits
+// recover, an earlier offer must not compete with its replacement.
+function overlaps(a,b) {
+  return a.date===b.date && (a.block===b.block || a.rows?.some(id=>b.rows?.includes(id)));
+}
+
+function appendRequest(requests,request) {
+  const prior=requests.map(r=>r.status==='pending' && overlaps(r,request)
+    ? {...r,status:'expired',retiredAt:request.at} : r);
+  return [...prior,request];
+}
+
+function pendingFor(data,date,block,now,starts,project,people) {
+  const scope={date,block:block.id,rows:block.rows.map(d=>d.id)};
+  return data.exchange?.requests?.some(r=>r.status==='pending' && overlaps(r,scope) &&
+    status(data,r,now,starts,null,project,people)==='pending');
+}
+
 function status(data, r, now, starts, available, project, people) {
   const day = data.days?.[r.date];
   if (r.status === 'accepted') {
@@ -164,6 +185,10 @@ function status(data, r, now, starts, available, project, people) {
       : 'replaced';
   }
   if (r.status !== 'pending') return r.status;
+  // Older records can contain multiple pending offers for one demand.
+  const requests=data.exchange.requests;
+  for (let i=requests.length-1; i>=0 && requests[i].id!==r.id; i--)
+    if (overlaps(r,requests[i])) return 'expired';
   if (!r.proposalId && (!r.fromEmail || !r.toEmail)) return 'expired';
   if (people && r.fromEmail && (people.get(r.from)?.email !== r.fromEmail ||
       people.get(r.to)?.email !== r.toEmail)) return 'expired';
@@ -195,7 +220,7 @@ export function withPeerReservations(data, starts, now = Date.now(), project = u
     const day = days[r.date];
     if (!day || r.status !== 'pending' || r.date < today || data.visibility?.[r.date] ||
         (r.expiresAt != null && now >= r.expiresAt)) continue;
-    if (!cache.has(r.date)) cache.set(r.date, { state: schedule(project(day)), blocks: new Map(), claims: new Map() });
+    if (!cache.has(r.date)) cache.set(r.date, { state: peerSchedule(day,project), blocks: new Map(), claims: new Map() });
     const entry = cache.get(r.date);
     if (!entry.blocks.has(r.from)) entry.blocks.set(r.from, blocks(day, r.from, starts, entry.state));
     const available = entry.blocks.get(r.from);
@@ -276,8 +301,7 @@ function proposalState(data, proposal, block, people, now, starts, project) {
   if (!report)
     return result('changed','The original absence changed or was cancelled.');
   if (!open(data,date,block,now)) return result('closed','The period has started or the roster is published.');
-  if (reserved(day,block,to) || data.exchange?.requests?.some(r=>r.date===date && r.block===block.id &&
-      status(data,r,now,starts,null,project,people)==='pending'))
+  if (reserved(day,block,to) || pendingFor(data,date,block,now,starts,project,people))
     return result('reserved','Another cover request is pending.');
   const person = block.state.staff.find(p=>p.staffId===to);
   if (!person?.eo || !person.available.includes(period) ||
@@ -354,8 +378,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
   const { people, emails } = directory(contacts),
     me = emails.get(user.email),
     out = {};
-  const requests = data.exchange?.requests || [],
-    notes = data.exchange?.notes || [];
+  const notes = data.exchange?.notes || [];
   const owns=absenceOwner(sql,data,me,user.email);
   const confirmed=confirmationOwner(sql,data,user.email,project);
   const visibleByDate = requestViews(data,user,me,people,starts,now,project,sql,onlyDate);
@@ -366,10 +389,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
     const visible = visibleByDate.get(date) || [];
     const mine = me && day.absences?.some(a=>a.staff===me) && owns(date)
       ? blocks(day, me, starts, null, project).filter(b => ownsBlock(day,b,me,confirmed)).map((b) => {
-          const pending = requests.some(
-            (r) =>
-              r.date === date && r.block === b.id && status(data, r, now, starts, null, project, people) === 'pending',
-          );
+          const pending = pendingFor(data,date,b,now,starts,project,people);
           const choices =
             open(data, date, b, now) && !pending
               ? day.staff
@@ -390,7 +410,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
     let scheduled;
     for (const item of data.exchange?.proposals || []) {
       if (item.date !== date || (!duty && (item.from !== me || item.reportEmail !== user.email))) continue;
-      scheduled ??= schedule(project(day));
+      scheduled ??= peerSchedule(day,project);
       if (!byTeacher.has(item.from)) byTeacher.set(item.from,blocks(day,item.from,starts,scheduled));
       const block = proposalBlock(byTeacher.get(item.from),item);
       const cell = duty && block && reviewedAccounts(item,people) &&
@@ -429,7 +449,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       from:proposal.from,fromName:proposal.fromName,to:proposal.staffId,toName:proposal.toName,
     };
     return withPeerReservations({...data,exchange:{...data.exchange,
-      requests:[...(data.exchange.requests || []),request]}},starts,now,project);
+      requests:appendRequest(data.exchange.requests || [],request)}},starts,now,project);
   }
   requireThat(
     me && typeof date === 'string' && date >= currentDate(now) && day?.date === date,
@@ -475,9 +495,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       'This colleague or lesson is unavailable.',
     );
     requireThat(
-      !requests.some(
-        (r) => r.date === date && r.block === id && status(data, r, now, starts, null, project, people) === 'pending',
-      ),
+      !pendingFor(data,date,b,now,starts,project,people),
       'Withdraw the existing request first.',
     );
     // My lessons and the proposal review can reach the same period.
@@ -491,18 +509,15 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       exchange: {
         ...data.exchange,
         notes,
-        requests: [
-          ...requests,
-          {
-            ...record,
-            status: 'pending',
-            time: b.time,
-            ...(!record.proposalId ? {fromEmail:user.email, toEmail:people.get(recipientId).email} : {}),
-            to: recipientId,
-            toName: day.staff.find((p) => p.id === recipientId).name,
-            expiresAt: b.at,
-          },
-        ],
+        requests: appendRequest(requests,{
+          ...record,
+          status: 'pending',
+          time: b.time,
+          ...(!record.proposalId ? {fromEmail:user.email, toEmail:people.get(recipientId).email} : {}),
+          to: recipientId,
+          toName: day.staff.find((p) => p.id === recipientId).name,
+          expiresAt: b.at,
+        }),
       },
     }, starts, now, project);
   }
@@ -649,12 +664,12 @@ export function exchangeEvents(data, previous, starts, now, publishedStarts) {
   }
   return out;
 }
-export function exchangeCurrent(data, job, starts, now, contacts = []) {
+export function exchangeCurrent(data, job, starts, now, contacts = [], project=unchanged) {
   const { date, recipient } = job;
   if (job.templateKey === 'mutual_request') {
     const r = data.exchange?.requests?.find((x) => x.id === job.exchangeId && x.date === date);
     return r?.to === recipient.id &&
-      status(data, r, now, starts, null, unchanged, directory(contacts).people) === 'pending';
+      status(data, r, now, starts, null, project, directory(contacts).people) === 'pending';
   }
   return (
     data.visibility?.[date] &&
@@ -679,7 +694,7 @@ export function prepareLessonRequests(data,report,staffId,contacts,starts,projec
   const confirmations=[...(exchange.confirmations || [])];
   const {people,emails}=directory(contacts);
   const at=new Date(now).toISOString();
-  const state=schedule(project(day));
+  const state=peerSchedule(day,project);
   const list=new Map();
   function attach(row,record,item,delayed) {
     const {from,absenceId}=record;
