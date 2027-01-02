@@ -1,6 +1,13 @@
 import { button, el, modal } from './ui.js';
 import { actions } from './suite-calendar-ui.js';
 
+const venueTemplates = [
+  ['venue_approval', 'Approval requests'],
+  ['venue_cancellation', 'Timetable cancellations'],
+  ['venue_owner', 'Owner confirmations'],
+  ['venue_booking', 'Teacher updates'],
+];
+
 export function readiness(state) {
   const panel = el('div', null, 'wa-readiness');
   const available = state.templates.filter((t) => t.status === 'APPROVED' && !t.unsupported).length;
@@ -49,9 +56,27 @@ export function connectionPanel(state, admin, load, stamp) {
   ])
     times.append(el('dt', label), el('dd', stamp(at) || 'Pending'));
   panel.append(times);
+  const venue = state.categories?.find(c => c.key === 'venue_booking');
+  if (venue) {
+    const list = el('dl');
+    for (const [key, label] of venueTemplates) {
+      const matches = state.templates.filter(t => t.key === key);
+      const approved = state.updatedAt && matches.some(t => t.preferred && !t.unsupported && t.status === 'APPROVED');
+      const status = !state.updatedAt ? 'Refresh from Meta' : approved ? 'Approved'
+        : matches.some(t => t.status === 'APPROVED') ? 'Check wording or link' : 'No approved template';
+      list.append(el('dt', label), el('dd', status, approved ? 'wa-ok' : 'wa-warn'));
+    }
+    panel.append(
+      el('strong', 'Venues WhatsApp'),
+      el('p', 'Automatic dispatch ' + (state.enabled ? 'on' : 'off') +
+        ' · Venue bookings ' + (venue.enabled ? 'on' : 'off')),
+      list,
+      el('p', 'Both switches and a working sender are required. Check dispatch history for individual results.'),
+    );
+  }
   const unavailable = (state.categories || []).filter(
     (c) =>
-      c.enabled &&
+      c.enabled && c !== venue &&
       !state.templates.some(
         (t) => t.key === c.templateKey && t.preferred && !t.unsupported && t.status === 'APPROVED',
       ),
@@ -393,7 +418,7 @@ export function dispatchSettings({ state, ui, admin, content, save }) {
       ],
       ['label', 'Notice'],
       ['description', 'When sent'],
-      ['templateKey', 'Template', null, (c) => c.templateKey || c.key],
+      ['templateKey', 'Template', null, (c) => c.key === 'venue_booking' ? 'See Venues WhatsApp' : c.templateKey || c.key],
     ],
   );
 }

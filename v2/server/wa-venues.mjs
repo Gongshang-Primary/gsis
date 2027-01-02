@@ -117,7 +117,8 @@ export function venueNotices({
     }
     // An approval decision is not an immediate booking. Reassigning a
     // room must not replay every confirmed reservation to its new owner.
-    const notified = new Set(event === 'booked' || event === 'amended' ? notifiedOwners(b, room, members) : []);
+    const moved = old && old.room !== b.room;
+    const notified = new Set(event === 'booked' || event === 'amended' || moved ? notifiedOwners(b, room, members) : []);
     for (const address of notified) recipients.add(address);
     for (const address of recipients) {
       const recipient = resolve(address, true);

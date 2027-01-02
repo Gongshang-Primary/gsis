@@ -516,7 +516,7 @@ const venues = {
   summary: 'Find a room, request a booking, review clashes and manage room availability.',
   chapters: [
     chapter('book', 'Book one period or a weekly series', staff, 'Venues › Book a venue',
-      'Sign in with your school account. Ordinary rooms can open without an owner and can confirm immediately. A special room needs an assigned owner before it can open. A pending request holds the time while you wait for a decision.', [
+      'Sign in with your school account. Check Booking policy on Room dashboard. Any room can have owners or open without one. A pending request holds the time while you wait for a decision.', [
         'Choose the date. Use Find a room to search by unit or name. Check capacity and booking conditions.',
         'Select the first and last periods in the same room. Each period lasts 30 minutes. The booking day runs from 07:00 to 18:00 Singapore time.',
         'Timetable entries show their original period number and actual start and end times. A custom P1 can overlap more than one booking period. Check the times before selecting a room.',
@@ -524,8 +524,8 @@ const venues = {
         'Choose Review booking. Check the room, date, periods and group size. Add a purpose or preparation note if needed. Only an Admin can book for another school account.',
         'Select Save or Request approval. Check each date under My bookings before announcing the venue.'
       ], [
-        'For an ordinary room with immediate booking, the first date confirms when free. Later dates in a series need approval. Special rooms and rooms set to Always require approval need a decision for every date.',
-        'If a special room has no current owner, it stays closed. Ask a Venues Admin about access. You can still cancel an existing booking.',
+        'With No owner, every available date confirms immediately. With Confirm and notify owners, the first date confirms when free and later dates require approval. With Require owner approval, each date needs a decision.',
+        'If the last assigned owner loses Venues access, the room closes. Ask a Venues Admin about access. You can still cancel an existing booking.',
         'If one date clashes with a lesson, closure or booking, split the series around that date. Naming a room in Calendar does not reserve it.'
       ]),
     chapter('venue-history', 'Amend or cancel a booking', staff, 'Venues › My bookings',
@@ -533,7 +533,7 @@ const venues = {
         'Use Show to select the status. Set From date and To date. Type all four digits of the year. You can leave either date blank. Choose Clear filters if the entry is missing.',
         'After a change to the baseline or applied suspended timetable, refresh My bookings and check Cancelled bookings. A new clash cancels the affected confirmed booking unless it has already ended. Shared spaces and buffers count. Other dates in a series stay booked if they do not clash.',
         'Look for “Cancelled · Baseline timetable conflict” or “Cancelled · Suspended timetable conflict”. Book another available room. Email and WhatsApp notices explain which timetable changed. Check the website even if no notice arrives.',
-        'A pending date in a series still needs approval after an amendment. Keep the first occurrence before the others. To change the order, review the affected bookings with the room owner first.',
+        'An existing pending request still needs a decision when you amend it in the same room. If you move it, check the new room’s policy. Keep the first occurrence before the others. To change the order, review the affected bookings with the room owner first.',
         'Choose Amend to change one occurrence. Select whole periods for the changed booking. Check the approval message before saving.',
         'To release one date, choose Cancel and confirm with Cancel booking.',
         'To release this and later active bookings in the same series, choose Cancel remaining. Check every listed date, room and period before selecting Cancel series. A later booking may have moved to a different room.',
@@ -548,24 +548,25 @@ const venues = {
         'Select Approve to confirm or Decline to release the slot. Check the date again in the confirmation. A request you made yourself still needs a separate decision.',
         'If the timetable or room changed while you reviewed a request, refresh and check availability again.'
       ], [
-        'To change the policy for an ordinary room you own, open Room dashboard and select Booking policy. Choose whether every booking needs approval.',
+        'For a room you own, open Room dashboard and select Booking policy. Choose Confirm and notify owners or Require owner approval. Check Owner notices for current and upcoming confirmations in rooms using the first option. These notices need no decision.',
+        'In Roster, WhatsApp settings shows Venues WhatsApp. Automatic dispatch and Venue bookings must both be on. Check each message type for its own approved template. Confirm delivery in dispatch history. Always check Approvals and Owner notices in Venues.',
         'Only an Admin can amend a booking for someone else, set room owners, or change a closure or timetable block.'
       ]),
     chapter('venue-setup', 'Open a room and set booking rules', admin, 'Venues › Room settings',
-      'Deploy supplies the published room register. Keep special rooms such as Science Labs, Music Rooms and Art Rooms closed until an Admin assigns a current owner. Ordinary rooms do not require an owner.', [
+      'Deploy supplies the published room register. The same ownership choices apply to every room. Existing bookings keep their status when the policy changes.', [
         'Check the unit and room name. Change published units and names in Deploy. If no register is published, use Add venue to create a local room.',
         'When Deploy reuses a unit, check its existing bookings before reopening it. An earlier reservation can still block the same space. If the previous room is unclear, check capacity, owners and links on the closed room before you open it.',
         'After a rename, update Roster before you reuse an old room label. A current match takes priority. If a label is missing, Venues checks the previous eight Deploy publications and accepts only the same room in the same plan. Check the affected periods on Room dashboard.',
-        'Under Users, give each intended owner the Power User role. Return to Room settings, select Edit and tick the people under Room owners.',
-        'For an ordinary room, set Always require approval to No for immediate booking when free. For a special room, select Yes under Special venue and assign at least one current Power User.',
+        'In Room settings, select Edit. Under Room ownership, choose No owner to confirm every available date, including repeats. To name owners, choose Assigned owners. Tick at least one current Venues Power User under Room owners. Manage Power User access in Users.',
+        'For assigned rooms, choose Booking policy. Confirm and notify owners lists the first confirmation in Owner notices. Later dates require approval. Require owner approval sends every date to Approvals. Rooms previously marked special keep approval until you change the policy.',
         'If approval is pending, changing owners queues a notice for each newly assigned Power User through the enabled channels. An owner who stays assigned and the person who booked do not get repeat notices. Ask the new owner to check Approvals.',
-        'Removing the last owner or revoking that person’s Venues Power User role closes a special room. Assign a current owner and reopen the special room before approving a pending request.',
+        'Choosing No owner removes assignments when you save. An Admin can decide existing pending requests. Removing the last owner’s Power User access closes the room. Review ownership before reopening.',
         'Set Capacity or enter 0 if unknown. Set Buffer from 0 to 180 minutes. Link rooms that cannot be used together under Shared space. Add booking conditions. A closed linked room can still have reservations. Keep that link unless the rooms can now be used together.',
         'To update room settings in Excel, use Export All and keep the hidden room IDs. Leave the Shared space unit unchanged to keep the same link. Clearing that cell removes the link. If several rooms have the same unit, choose the exact room in Edit venue.',
         'If a new link or buffer would make an existing booking clash with the Roster timetable, the change cannot be saved. Check both rooms. You can shorten the buffer or remove a link to reduce an existing clash.',
-        'For a special room, check that at least one current room owner is selected. Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
+        'Check the selected owners and policy. Set Open for bookings to Yes and save. Check this room and any linked rooms on Room dashboard.'
       ], [
-        'For Excel changes, match the unit number and use Yes or No for Open. Check owners and approval rules in Edit. Omitted rooms remain.',
+        'For Excel changes, match the unit number and use Yes or No for Open. Imports keep current owners and approval rules, including when you use an older workbook. Change ownership in Edit. Omitted rooms remain.',
         'If two retired rooms still link to each other, resolve open bookings and blocks on both. Choose Edit, Remove shared space and check both names before removing the link.',
         'Close a published room to stop new bookings. Only local rooms can be deleted. Resolve open bookings and blocks and remove links first. Choose Delete venue, check the room name and select Delete permanently. Cancelled and declined bookings remain in history.'
       ]),

@@ -72,6 +72,11 @@ async function read(file, headers, maxRows, rowIds) {
   const tab = book.worksheets[0];
   // Older templates omit the last switch. Keep row IDs and saved classifications.
   const hasIds = rowIds && tab?.columnCount && tab.getCell(1, tab.columnCount).value === '_PlanRowId';
+  // Previous Room settings exports contain two read only policy columns.
+  // Validate the complete old header before discarding their values.
+  const oldRooms = rowIds && tab?.columnCount === headers.length + 1 + Number(!!hasIds) &&
+    headers.join('|') === 'Unit|Venue|Open|Capacity|Buffer (min)|Shared space|Booking conditions|Source|Booking policy|Room owners';
+  if (oldRooms) headers = [...headers.slice(0,8),'Always require approval','Special venue','Room owners'];
   const missingFlag = ['Staff Devt', 'IMP', 'Teaching group only'].includes(headers.at(-1)) &&
     tab?.columnCount === headers.length - (hasIds ? 0 : 1);
   if (missingFlag) headers = headers.slice(0, -1);
@@ -123,6 +128,7 @@ async function read(file, headers, maxRows, rowIds) {
     }
   }
   if (matrix.shift().some((v, i) => v !== headers[i])) throw Error('Column names must match the template.');
+  if (oldRooms) for (const row of matrix) row.splice(8,2,'');
   const filled = matrix.filter((row) => row.some(Boolean));
   if (!filled.length) throw Error('Fill at least one row below the headers before importing.');
   if (missingFlag)

@@ -77,7 +77,7 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
         }
       : [],
   });
-  if (setup.midnight) await page.clock.install({ time: new Date(today + 'T23:59:30+08:00') });
+  if (setup.midnight || setup.time) await page.clock.install({ time: new Date(today + 'T' + (setup.time || '23:59:30') + '+08:00') });
   else await page.clock.setFixedTime(new Date(today + 'T08:00:00+08:00'));
   await page.route('**/*', async (route) => {
     const req = route.request(),
@@ -775,7 +775,7 @@ test('An older booking keeps exact off grid times until the user explicitly choo
   await expect(dialog).toContainText('09:05 to 09:28');
   await expect(dialog.getByLabel('Start', { exact: true })).toHaveValue('');
   await expect(dialog.getByLabel('End', { exact: true })).toHaveValue('');
-  await button(dialog, 'Request approval').click();
+  await button(dialog, 'Save').click();
   await expect(dialog).toBeVisible();
   await button(dialog, 'Cancel').click();
   await button(page, 'Cancel').click();
@@ -1314,7 +1314,7 @@ test('Weekly review lists the dates, updates busy periods and keeps booking deta
   await review.getByLabel('Date',{exact:true}).fill('');
   await expect(dates).toHaveCount(0);
   await review.getByLabel('Date',{exact:true}).fill('2027-02-08');
-  await expect(dates.first()).toContainText('Needs approval');
+  await expect(dates.first()).toContainText('Confirms if available');
   expect(await review.getByLabel('Number of weekly occurrences').evaluate(el=>el.validity.valid)).toBe(true);
   await expect(dates.last()).toContainText('2027-02-22');
   await review.getByLabel('Number of weekly occurrences').fill('52');
@@ -1693,4 +1693,103 @@ test('Assigned owner can change policy only for the assigned room without changi
   await button(dialog,'Save').click();
   await expect(dialog).toHaveCount(0);
   expect(read().bookings.at(-1)).toMatchObject({room:studio.id,status:'Confirmed'});
+});
+
+test('Owner notices list only current confirmations for assigned notify rooms without making a decision',async({page})=>{
+  await page.setViewportSize({width:320,height:760});
+  const {read,studio,other,as}=await fixture(page,'power',[],{studio:{restricted:false}});
+  const confirmed={...other,id:randomUUID(),room:studio.id,owner:person('user').email,purpose:'Choir practice'};
+  read().bookings.push(confirmed,
+    {...confirmed,id:randomUUID(),date:'2027-01-01',purpose:'Ended'},
+    {...confirmed,id:randomUUID(),date:'2027-02-02',status:'Pending',purpose:'Later request'},
+    {...confirmed,id:randomUUID(),date:'2027-02-03',status:'Cancelled',purpose:'Released'});
+  const saved=structuredClone(read());
+  await page.reload();
+  const notices=button(page,'Owner notices');
+  await expect(notices).toBeInViewport({ratio:1});
+  await notices.click();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody')).toContainText('Choir practice');
+  await expect(page.locator('body')).not.toContainText(other.purpose);
+  await expect(page.locator('tbody')).not.toContainText('Later request');
+  for(const label of ['Approve','Decline','Cancel','Amend']) await expect(button(page,label)).toHaveCount(0);
+  expect(read()).toEqual(saved);
+  await as('user');
+  await expect(notices).toHaveCount(0);
+  read().rooms.find(r=>r.id===studio.id).owners=[];
+  await as('power');
+  await expect(notices).toHaveCount(0);
+});
+
+test('Owner notices expire on the open page at the end of the booking in Singapore',async({page})=>{
+  const {read,studio,other}=await fixture(page,'power',[],{studio:{restricted:false},time:'09:29:00'});
+  Object.assign(other,{room:studio.id});
+  const before=structuredClone(read());
+  await page.reload();
+  const notices=button(page,'Owner notices');
+  await notices.click();
+  await expect(page.locator('tbody')).toContainText(other.purpose);
+  await page.clock.fastForward(75000);
+  await expect(page.getByText('No current or upcoming confirmations for these rooms.')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(other.purpose);
+  await expect(notices.locator('.badge')).toHaveCount(0);
+  expect(read()).toEqual(before);
+});
+
+test('A pending request remains pending after policy changes and reassigned repeats follow the destination rule',async({page})=>{
+  const extra=room('B2','Library',{owners:[person('power').email],restricted:false});
+  const {read,studio,other,hall}=await fixture(page,'user',[extra],{studio:{restricted:false}});
+  const later={...other,id:randomUUID(),room:studio.id,status:'Pending',owner:person('user').email,date:'2027-02-08',purpose:'Original'};
+  read().bookings.push(later);
+  await page.reload();
+  const dialog=page.getByRole('dialog');
+  await button(page,'My bookings').click();
+  await button(page,'Amend').click();
+  await dialog.getByLabel('Purpose').fill('Updated');
+  await button(dialog,'Request approval').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings[1]).toMatchObject({status:'Pending',purpose:'Updated'});
+  const [first,next]=read().bookings;
+  first.series=next.series=randomUUID();
+  await page.reload();
+  await button(page,'My bookings').click();
+  await button(page,'Amend').click();
+  await dialog.getByLabel('Venue',{exact:true}).selectOption(extra.id);
+  await expect(dialog).not.toContainText(first.purpose);
+  await expect(button(dialog,'Request approval')).toBeVisible();
+  await dialog.getByLabel('Venue',{exact:true}).selectOption(hall.id);
+  await expect(button(dialog,'Save')).toBeVisible();
+  await dialog.getByLabel('Venue',{exact:true}).selectOption(extra.id);
+  await button(dialog,'Request approval').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings[1]).toMatchObject({room:extra.id,status:'Pending'});
+});
+
+test('Mobile WhatsApp settings distinguish Venue switch state from each approved template',async({page})=>{
+  const {mergeTemplates,venueApprovalTemplate,venueCancellationTemplate,venueOwnerTemplate}=await import('../server/wa-catalog.mjs');
+  const templates=mergeTemplates([
+    {...venueApprovalTemplate,status:'APPROVED'},
+    {...venueCancellationTemplate,status:'APPROVED'},
+    {...venueOwnerTemplate,status:'PENDING'},
+  ]).filter(t=>t.key?.startsWith('venue_'));
+  await page.setViewportSize({width:320,height:760});
+  await fixture(page,'admin');
+  await page.evaluate(async templates=>{
+    const {connectionPanel}=await import('/v2/venues/suite-whatsapp-settings.js');
+    const css=document.createElement('link');
+    css.rel='stylesheet';
+    css.href='/v2/venues/suite-whatsapp.css';
+    document.head.append(css);
+    await new Promise(resolve=>css.onload=resolve);
+    document.body.replaceChildren(connectionPanel({
+      ready:true,enabled:false,templates,updatedAt:1,connection:{displayNumber:'Example',missing:[]},
+      categories:[{key:'venue_booking',label:'Venue bookings',enabled:true,templateKey:'venue_booking'}],
+    },true,()=>{throw Error('Settings must stay unchanged')},()=>null));
+  },templates);
+  await expect(page.getByText('Automatic dispatch off · Venue bookings on')).toBeVisible();
+  await expect(page.locator('.wa-connection dl').last().locator('dd')).toHaveText([
+    'Approved','Approved','No approved template','No approved template',
+  ]);
+  await expect(page.getByText(/Missing approved templates for Venue bookings/)).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
 });

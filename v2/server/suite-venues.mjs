@@ -45,7 +45,7 @@ export function view(data, user, { powerUsers = [] } = {}) {
   const bookings = data?.bookings || [];
   const first = firstOccurrences(bookings);
   const approvalOnAmend = bookings.filter(b => b.kind === 'Booking' && b.series &&
-    b.owner === user.email && b.status === 'Confirmed' && first.get(b.series).owner !== user.email)
+    b.owner === user.email && active(b) && first.get(b.series).owner !== user.email)
     .map(b => b.id);
   return {
     ...(approvalOnAmend.length && { approvalOnAmend }),
@@ -217,8 +217,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
             'Choose whole periods between 07:00 and 18:00.');
           // Older series can already be out of order. An amendment to a pending
           // occurrence must never substitute for a separate approval.
-          const pending = requiresApproval(room,
-            b.series && (prior?.status === 'Pending' || first.get(b.series)?.id !== b.id));
+          const pending = requiresApproval(room, b.series && first.get(b.series)?.id !== b.id, prior);
           check(b.status === (pending ? 'Pending' : 'Confirmed'),
             pending ? 'This booking requires approval.' : 'This booking is confirmed immediately.');
         }

@@ -93,13 +93,21 @@ test('Each assigned owner receives one fresh claim, without retaining a private 
   assert.equal(await claim(),null);
 });
 
-for(const change of ['assignment','membership','ordinary','approved','expired','superseded']) {
+test('A pending approval still goes to its owner after a switch to notify mode',async t=>{
+  const {save,claim,sql,data}=fixture(t);
+  save();
+  Object.assign(data.rooms[0],{special:false,restricted:false});
+  sql.exec('UPDATE suite_documents SET data=?',JSON.stringify(data));
+  assert.equal((await claim()).to,owner);
+  assert.equal(await claim(),null);
+});
+
+for(const change of ['assignment','membership','approved','expired','superseded']) {
   test('Venue email skips stale approval after change to '+change,async t=>{
     const {save,claim,sql,data}=fixture(t);
     save();
     if(change==='assignment')data.rooms[0].owners=[];
     if(change==='membership')sql.exec('DELETE FROM module_members WHERE email=?',owner);
-    if(change==='ordinary')data.rooms[0].special=false;
     if(change==='approved')data.bookings[0].status='Confirmed';
     if(change==='expired')sql.exec('UPDATE venue_mail SET expires=0');
     if(change==='superseded')data.bookings[0].room='elsewhere';

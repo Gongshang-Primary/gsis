@@ -156,7 +156,7 @@ test('Only a current Power User assigned to the room sees the requester. Approva
   assert.throws(()=>save(owner,approval),/Access changed/);
 });
 
-test('A revoked grant stays removed after role restoration, and closes a special room without owners',t=>{
+for (const policy of ['special','approval','notify']) test('Revoking the last owner closes the room even after role restoration for '+policy,t=>{
   const {suite,state,save} = fixture(t);
   function role(operation) {
     const revision = state().access.revision;
@@ -164,7 +164,7 @@ test('A revoked grant stays removed after role restoration, and closes a special
   }
   role('add');
   const draft = state();
-  Object.assign(draft.data.rooms[0],{enabled:true,special:true,owners:[owner.email],restricted:true});
+  Object.assign(draft.data.rooms[0],{enabled:true,special:policy==='special',owners:[owner.email],restricted:policy!=='notify'});
   save(admin,draft);
   role('remove');
   role('add');

@@ -778,3 +778,51 @@ for (const source of ['baseline','suspended','reinstated','changed booking holde
       ? [['6580000000','the '+reason+' timetable requires the room',retired?'Lab · Science room':'Lab']] : []);
   });
 }
+
+for (const scenario of ['current','revoked','unassigned','cancelled','approval mode','template pending','amended twice']) {
+  test('Immediate venue confirmations recheck the current owner and policy before submission for '+scenario, async t=>{
+    const {school,sql,call}=fixture(t);
+    const {venueOwnerTemplate,venueApprovalTemplate}=await import('../server/wa-catalog.mjs');
+    school.env.WHATSAPP_ACCESS_TOKEN='test-only';
+    await call(admin,'configure',{enabled:true});
+    sql.exec('UPDATE wa_settings SET catalog=? WHERE id=1',JSON.stringify([
+      {...venueOwnerTemplate,status:scenario==='template pending'?'PENDING':'APPROVED'},
+      {...venueApprovalTemplate,status:'APPROVED'},
+    ]));
+    sql.exec('CREATE TABLE module_members(module TEXT, email TEXT, role TEXT)');
+    sql.exec('CREATE TABLE suite_documents(module TEXT, data TEXT)');
+    sql.exec("INSERT INTO module_members VALUES('venues',?,'power')",power.email);
+    sql.exec('INSERT INTO contact_profiles VALUES(?,?)',power.email,
+      JSON.stringify({directoryName:'Example owner',mobile:'80000020',email:power.email}));
+    const room={id:'lab',unit:'B1',name:'Science',restricted:false,owners:[power.email]};
+    const booking={id:'one',room:'lab',kind:'Booking',status:'Confirmed',purpose:'Private rehearsal',
+      date:publication().date,from:'09:00',to:'10:00',owner:viewer.email};
+    const data={rooms:[room],bookings:[booking]};
+    changeNotices(sql,'venues',data,{},viewer.email,1);
+    if (scenario==='amended twice') {
+      for(const [i,from] of ['08:00','09:00'].entries()) {
+        const previous=structuredClone(data);
+        booking.from=from;
+        changeNotices(sql,'venues',data,previous,viewer.email,i+2);
+      }
+    }
+    if (scenario==='revoked') sql.exec('DELETE FROM module_members WHERE email=?',power.email);
+    if (scenario==='unassigned') room.owners=[];
+    if (scenario==='approval mode') room.restricted=true;
+    if (scenario==='cancelled') booking.status='Cancelled';
+    room.unit='B2';
+    sql.exec("INSERT INTO suite_documents VALUES('venues',?)",JSON.stringify(data));
+    const rendered=[];
+    const send=async (_,options)=>{
+      const {to,template}=JSON.parse(options.body);
+      const [body,button]=template.components;
+      assert.doesNotMatch(options.body,/Private rehearsal|@gsps/);
+      rendered.push([to,template.name,body.parameters[1].text,button.parameters[0].text]);
+      return ok();
+    };
+    await dispatch(school,send);
+    await dispatch(school,send);
+    assert.deepEqual(rendered,['current','amended twice'].includes(scenario)
+      ? [['6580000020','gsis_venue_owner_v1','B2 · Science','one']] : []);
+  });
+}

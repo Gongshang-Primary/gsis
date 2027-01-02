@@ -29,7 +29,7 @@ const rules = {
   relief_manual_review: ['Manual review', 'Allocation needs attention.'],
   inbox_alert: ['Inbox alerts', 'Notify duty officers about new messages.'],
   urgent_forward: ['Urgent handoff', 'Forward a verified staff message to duty officers.'],
-  venue_booking: ['Venue bookings', 'Requires an approved booking template.'],
+  venue_booking: ['Venue bookings', 'Approval requests, timetable cancellations, owner confirmations and teacher updates each require a matching approved template.'],
 };
 const defaults = {
   enabled: Object.keys(rules),

@@ -7,7 +7,9 @@ export function roomPolicy(room) {
   if (!room?.owners?.length && !room?.hasOwners) return 'free';
   return room.restricted === false ? 'notify' : 'approval';
 }
-export function requiresApproval(room, later = false) {
+export function requiresApproval(room, later = false, prior) {
+  // A policy edit cannot decide a request already held in this room.
+  if (prior?.status === 'Pending' && prior.room === room?.id) return true;
   const policy = roomPolicy(room);
   return policy === 'approval' || (policy === 'notify' && !!later);
 }

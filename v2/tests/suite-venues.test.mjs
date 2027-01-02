@@ -389,6 +389,10 @@ test('Admin reassignment and batch decisions keep each review scoped without exp
   const reassigned = draft(stored,admin);
   reassigned.bookings[1].owner = other.email;
   validate(reassigned,stored,admin,scope);
+  const pendingHolder = draft(reassigned,other);
+  assert.deepEqual(pendingHolder.approvalOnAmend,[reassigned.bookings[1].id]);
+  assert.equal(pendingHolder.bookings[0].series,undefined);
+  assert.doesNotMatch(JSON.stringify(pendingHolder), /b@gsps/);
   const decisions = draft(reassigned,power);
   decisions.bookings[1].status = 'Confirmed';
   decisions.bookings[2].status = 'Declined';
@@ -512,3 +516,21 @@ test('Only the timetable service can record a conflict and its cancelled history
     }
   }
 });
+
+for (const room of [notifyRoom,hall]) for (const series of ['',id()]) {
+  test('Existing pending requests stay pending on same room edits for '+
+    (room===hall?'no owner':'notify')+(series?' series':' single'),()=>{
+    const stored={rooms:[room,linked],bookings:[request({series})]};
+    const edit=draft(stored,user);
+    Object.assign(edit.bookings[0],{purpose:'Updated',status:'Confirmed'});
+    assert.throws(()=>validate(structuredClone(edit),stored,user,scope),/approval/);
+    edit.bookings[0].status='Pending';
+    validate(edit,stored,user,scope);
+    const move=draft(stored,user);
+    Object.assign(move.bookings[0],{room:linked.id,status:'Confirmed'});
+    validate(move,stored,user,scope);
+    const decide=draft(edit,admin);
+    decide.bookings[0].status='Confirmed';
+    validate(decide,edit,admin,scope);
+  });
+}
