@@ -4,6 +4,14 @@
 
 ## Venues
 
+### 2 January 2027 · Closed register
+
+Dot counted 143 published rooms with bookings disabled and 49 with baseline occupancy. The grid had 3,146 disabled slots. No room or booking changed. Keep Room dashboard available for the chosen date. Only administrators may open Room settings. Staff may choose Show closed rooms to inspect all 22 periods or return to the open rooms without losing a draft.
+
+Local Chromium used 143 synthetic closed rooms with 22 periods, one warm up and seven measurements per viewport. The median from mounting the board through layout fell from 248.1 to 6.3 ms at 1363 pixels and from 300.2 to 5.2 ms at 390 pixels. The initial board had 22 elements instead of 7,021. Changing the date measured 1.5 and 0.6 ms respectively, previously 12.1 ms. Expanding all closed slots still cost 323.6 and 175.9 ms. Filtering the expanded grid measured 29.9 and 25.9 ms. These measurements exclude sign in, network time and the suite shell.
+
+### Earlier open room checks
+
 A 23:55 finish with ten minutes of turnaround now blocks the same room and linked rooms until 00:05. The form, repeats, dashboard and server agree. Older overlaps allow cancellation. Clearing a required date restores its value. A date change retains keyboard focus and filtering, clears the selected room and refreshes availability.
 
 * Of 30 staff accounts, one booked the room and 29 received a stale revision response (409). A second staff account saw occupancy without the owner's details. Retrying the occupied slot at the latest revision returned 400.

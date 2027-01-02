@@ -397,6 +397,8 @@ test('A large register filters by room and catches a clash in a later week befor
   const extra = Array.from({ length: 139 }, (_, i) => room('R' + i, 'Classroom ' + i));
   const { hall, read } = await fixture(page, 'user', extra);
   const search = page.getByLabel('Find a room');
+  await expect(page.locator('.timetable tbody tr')).toHaveCount(142);
+  await button(page,'Show closed rooms (1)').click();
   await expect(page.locator('.timetable tbody tr')).toHaveCount(143);
   await search.fill('hall');
   await expect(page.locator('.timetable tbody tr:visible')).toHaveCount(1);
@@ -447,6 +449,7 @@ test('Published rooms appear automatically, keep Deploy identifiers and accept o
     deployed: true,
     studio: { enabled: false, owners: [] },
   });
+  await button(page,'Show closed rooms (1)').click();
   await expect(page.locator('.timetable tbody tr')).toHaveCount(1);
   await button(page, 'Room settings').click();
   await expect(button(page, 'Add venue')).toHaveCount(0);
@@ -1158,6 +1161,8 @@ test('Stale special room ownership keeps the room closed and stops approval unti
   const { studio,other,as } = await fixture(page,'admin',[],{studio:{special:true,owners:['former@gsps.edu.sg']}});
   Object.assign(other,{room:studio.id,status:'Pending'});
   await page.reload();
+  await expect(cells(page,studio)).toHaveCount(0);
+  await button(page,'Show closed rooms (2)').click();
   await expect(cells(page,studio).first()).toBeDisabled();
   await button(page,'Approvals').click();
   await expect(button(page,'Decline')).toBeVisible();
@@ -1894,4 +1899,54 @@ for (const dialog of [false,true]) test('A pending link expires while '+(dialog?
   await expect(button(page,'Approve')).toHaveCount(0);
   await expect(button(page,'Decline')).toBeVisible();
   expect(read()).toEqual(before);
+});
+test('A fully closed school keeps the date and occupancy without mounting 3146 disabled booking slots',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const extra=Array.from({length:139},(_,i)=>room('Z'+i,'Space '+i,{enabled:false}));
+  const {read,studio}=await fixture(page,'admin',extra,{roster:true,source:'Baseline timetable'});
+  for(const r of read().rooms) r.enabled=false;
+  const original=structuredClone(read());
+  await page.reload();
+  await expect(page.getByText(/All rooms are closed/)).toBeVisible();
+  await expect(page.locator('button.grid-cell')).toHaveCount(0);
+  await expect(button(page,'Review booking')).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const picker=page.getByLabel('Booking date',{exact:true});
+  await picker.fill('2027-02-02');
+  await button(page,'Show closed rooms (143)').click();
+  await expect(picker).toHaveValue('2027-02-02');
+  await expect(page.locator('button.grid-cell:disabled')).toHaveCount(3146);
+  await expect(page.locator('button.grid-cell:enabled')).toHaveCount(0);
+  await page.getByLabel('Find a room').fill('Z53');
+  await expect(page.locator('.timetable tbody tr:visible')).toHaveCount(1);
+  await button(page,'Hide closed rooms (143)').click();
+  await expect(page.locator('.grid-cell')).toHaveCount(0);
+  await expect(picker).toHaveValue('2027-02-02');
+  await button(page,'Today').click();
+  await button(page,'View room schedules').click();
+  await expect(page.getByRole('row').filter({hasText:studio.name})).toContainText(/Timetable|09:00/i);
+  await button(page,'Book a venue').click();
+  await button(page,'Manage rooms').click();
+  await expect(button(page,'Room settings')).toHaveAttribute('aria-current','page');
+  expect(read()).toEqual(original);
+});
+
+test('Ordinary staff can inspect closed rooms without losing an open selection or gaining settings',async({page})=>{
+  const {hall,closed,read}=await fixture(page);
+  const original=structuredClone(read());
+  await expect(cells(page,closed)).toHaveCount(0);
+  await cells(page,hall).nth(7).click();
+  await page.getByLabel('Purpose or preparation').fill('Planning');
+  await button(page,'Show closed rooms (1)').click();
+  await expect(cells(page,closed).and(page.locator(':disabled'))).toHaveCount(22);
+  await expect(cells(page,hall).nth(7)).toHaveAttribute('aria-pressed','true');
+  await button(page,'Hide closed rooms (1)').click();
+  await expect(page.getByLabel('Purpose or preparation')).toHaveValue('Planning');
+  await expect(button(page,'Review booking')).toBeEnabled();
+  expect(read()).toEqual(original);
+  for(const r of read().rooms) r.enabled=false;
+  await page.reload();
+  await expect(button(page,'Show closed rooms (4)')).toBeVisible();
+  await expect(button(page,'Manage rooms')).toHaveCount(0);
+  await expect(button(page,'Room settings')).toHaveCount(0);
 });

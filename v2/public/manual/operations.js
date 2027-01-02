@@ -557,7 +557,8 @@ const venues = {
   chapters: [
     chapter('book', 'Book one period or a weekly series', staff, 'Venues › Book a venue',
       'Sign in with your school account. Check Booking policy on Room dashboard. Any room can have owners or open without one. A pending request holds the time while you wait for a decision.', [
-        'Choose the date. Use Find a room to search by unit or name. Check capacity and booking conditions.',
+        'Choose the date. Open rooms appear first. Choose Show closed rooms to include rooms that cannot be booked. If all rooms are closed, choose View room schedules to check timetable use and reservations. Administrators can choose Manage rooms to review booking settings.',
+        'Use Find a room to search by unit or name. Check capacity and booking conditions.',
         'Select the first and last periods in the same room. Each period lasts 30 minutes. The booking day runs from 07:00 to 18:00 Singapore time.',
         'Timetable entries show their original period number and actual start and end times. A custom P1 can overlap more than one booking period. Check the times before selecting a room.',
         'For a weekly booking, choose Repeating and set Weeks. Include the first date in the count. For example, 3 means this date and the next two weeks.',

@@ -158,6 +158,7 @@ export function mount(root, ctx) {
     published = () => Array.isArray(ctx.deployedIds),
     canApprove = (r) => admin || (ctx.user.role === 'power' && r?.owners?.includes(ctx.user.email));
   let cleanup = () => {},
+    showClosed = false,
     chosen = '',
     anchor = null,
     purpose = '',
@@ -663,13 +664,20 @@ export function mount(root, ctx) {
     if (series) dialog.actions.lastElementChild.className = 'danger';
     dialog.show();
   }
-  function bookPage(visible, dates) {
+  function bookPage(listed, dates) {
+    const open=listed.filter(r=>r.enabled);
+    const closed=listed.length-open.length;
+    const visible=showClosed ? listed : open;
+    if (chosen && !visible.some(r=>r.id===chosen)) {
+      chosen='';
+      anchor=null;
+    }
     const card = el('section', null, 'card');
     const heading = el('div', null, 'section-heading'),
       intro = el('div');
     intro.append(
       el('h2', 'Book a venue'),
-      el('p', setupHint(visible) || 'Select the first and last slots in one row.'),
+      el('p', setupHint(listed) || 'Select the first and last slots in one row.'),
     );
     // Preserve focus, filter and scroll position. Only replace the state of
     // affected slots when changing day, not thousands of controls.
@@ -677,10 +685,11 @@ export function mount(root, ctx) {
       followToday = follow;
       date = picker.value = value;
       warnIfPast(dayNotice, date);
+      if (!visible.length) return;
       anchor = null;
       chosen = venue.value = '';
       setDay();
-      for (const r of visible) {
+      for (const r of open) {
         const row = rows.get(r.id);
         for (const i of slots.keys()) updateCell(row.cells[i + 1].firstChild, r, i);
       }
@@ -690,7 +699,7 @@ export function mount(root, ctx) {
     intro.append(dayNotice);
     heading.append(intro);
     card.append(heading);
-    if (!visible.length) {
+    if (!listed.length) {
       if (admin) card.append(actions(...setupButtons()));
       return card;
     }
@@ -698,7 +707,25 @@ export function mount(root, ctx) {
     refreshGrid = changeDate;
     heading.append(button('Today', () => changeDate(today(), true)));
     const tools = el('div', null, 'toolbar');
-    const venue = pick('Venue', [['', 'All rooms'], ...roomOptions()], chosen, (id) => {
+    tools.append(field('Booking date', picker));
+    if (closed) {
+      const toggle=button((showClosed?'Hide':'Show')+' closed rooms ('+closed+')',()=>{
+        showClosed=!showClosed;
+        draw();
+        root.querySelector('[data-closed-rooms]')?.focus({preventScroll:true});
+      });
+      toggle.dataset.closedRooms='';
+      toggle.setAttribute('aria-expanded',String(showClosed));
+      tools.append(toggle);
+    }
+    if (!open.length) {
+      tools.append(button('View room schedules',()=>switchTab('Room dashboard')));
+      if (admin) tools.append(button('Manage rooms',()=>switchTab('Room settings'),'primary'));
+      card.append(tools,el('p','The Room dashboard shows timetable use and existing reservations for this date.','helper'));
+      if (!visible.length) return card;
+    }
+    const optionsForDay=visible.map(r=>[r.id,roomLabel(r)]);
+    const venue = pick('Venue', [['', closed && !showClosed ? 'Open rooms' : 'All rooms'], ...optionsForDay], chosen, (id) => {
       checkDay();
       chosen = venue.value = id;
       anchor = null;
@@ -720,7 +747,7 @@ export function mount(root, ctx) {
       });
       frequency.append(b);
     }
-    tools.append(field('Booking date', picker), field('Venue', venue, 'grow'), frequency);
+    if (open.length) tools.append(field('Venue', venue, 'grow'), frequency);
     const layout = el('div', null, 'book-layout');
     const left = el('div'),
       scroll = el('div', null, 'grid-scroll');
@@ -752,8 +779,9 @@ export function mount(root, ctx) {
     const links = new Map();
     function setDay() {
       grid.setAttribute('aria-label', 'Venue availability for ' + date);
+      if (!open.length) return;
       const day = nearby(dates, date);
-      for (const r of visible)
+      for (const r of open)
         links.set(
           r.id,
           day.filter((b) => linked(r, b)),
@@ -942,8 +970,10 @@ export function mount(root, ctx) {
       }
       previous = chosen;
     }
-    layout.append(left, side);
-    card.append(tools, layout);
+    if (open.length) {
+      layout.append(left, side);
+      card.append(tools, layout);
+    } else card.append(left);
     filter();
     reflect();
     function updateNow() {
@@ -1172,6 +1202,14 @@ export function mount(root, ctx) {
     if (pending) card.append(actions(...approvalButtons(b, conflict)));
     return card;
   }
+  function switchTab(name) {
+    if (tab === name && !reviewing) return;
+    leaveReview();
+    anchor = null;
+    tab = name;
+    draw();
+    nav.querySelector('[aria-current]').focus({ preventScroll: true });
+  }
   function draw() {
     cleanup();
     cleanup = () => {};
@@ -1212,14 +1250,7 @@ export function mount(root, ctx) {
     if (!room(chosen)) chosen = '';
     nav.replaceChildren(
       ...tabs.map((name) => {
-        const item = button(name, () => {
-          if (tab === name && !reviewing) return;
-          leaveReview();
-          anchor = null;
-          tab = name;
-          draw();
-          nav.querySelector('[aria-current]').focus({ preventScroll: true });
-        });
+        const item = button(name,()=>switchTab(name));
         if (name === 'Owner notices' && notices.length) {
           badge = el('span', String(notices.length), 'badge confirmed');
           badge.setAttribute('aria-hidden', 'true');
