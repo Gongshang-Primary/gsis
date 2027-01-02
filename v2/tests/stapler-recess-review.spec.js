@@ -4,6 +4,7 @@ import {reviewRecessDay} from '../public/roster-rules.js';
 import {defaultPeriodStarts} from '../server/wa-roster.mjs';
 
 const date='2099-01-05';
+const venueImpact={date,version:3,count:0,edition:1,revision:0};
 const forms=[{name:'4A',level:4},{name:'4B',level:4}];
 const follow={id:'follow',from:date,to:date,levels:[4],periodsByLevel:{},followLevels:[4]};
 const fixed={id:'fixed',from:date,to:date,levels:[4],periodsByLevel:{4:[8]}};
@@ -27,7 +28,7 @@ async function open(page,role) {
       body:await readFile(new URL('../public'+pathname,import.meta.url))});
   });
   await page.goto('https://roster.test/');
-  await page.evaluate(async({role,date,recessReview})=>{
+  await page.evaluate(async({role,date,recessReview,venueImpact})=>{
     const {sharedStapler}=await import('/roster-stapler.js');
     const user={email:'test@gsps.edu.sg',role:'user'};
     const operational=[{id:'art',subject:'Art',className:'4A',teachers:['a'],periods:'1',venue:''}];
@@ -35,13 +36,13 @@ async function open(page,role) {
       subject:'Recess',recess:true,className,teachers:[],periods:className==='4A'?'8':'6',
       defaultPeriods:'6',venue:''}))];
     const state={date,revision:4,version:3,confirmedVersion:3,initialised:true,canEdit:role!=='guest',
-      canApply:role==='manager',lessons,startLessons:operational,operational,
+      canApply:role==='manager',venueImpact:role==='manager' ? venueImpact : undefined,lessons,startLessons:operational,operational,
       staff:[{id:'a',name:'One'}],history:[],requests:[],recessReview,
       currentAbsences:{date,version:3,revision:4,records:[],checkedAt:new Date().toISOString()}};
     const ctx={user,revision:4,status(){},save:window.saveForTest,stapler:async({action})=>action==='acquire'
       ? {...state,token:'lease',lock:{owner:user.email,expiresAt:Date.now()+120000}} : state};
     sharedStapler({tools:document.querySelector('main div')},ctx,date,()=>{});
-  },{role,date,recessReview});
+  },{role,date,recessReview,venueImpact});
   await expect(page.getByRole('table',{name:'Teachers timetable'})).toBeVisible();
   return writes;
 }
@@ -70,7 +71,7 @@ test('duty officer reviews the same recess changes on the Changes tab and before
   await click(page,'Apply to Roster');
   await click(dialog,'Apply to Roster');
   await expect.poll(()=>writes.length).toBe(1);
-  expect(writes[0]).toEqual({applyStapler:{date,version:3,revision:4,token:'lease'}});
+  expect(writes[0]).toEqual({applyStapler:{date,version:3,revision:4,token:'lease',venueReview:venueImpact}});
 });
 
 for (const role of ['sponsored','guest']) test(role+' cannot see officer recess evidence even in an overbroad response',async({page})=>{

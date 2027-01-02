@@ -1025,6 +1025,9 @@ test('phone planner keeps the grid within reach and secondary controls accessibl
     await expect(teachers).toBeVisible();
     expect(await teachers.evaluate(t=>t.getBoundingClientRect().top+window.scrollY)).toBeLessThan(700);
     const stages=page.getByText('Plan stages · Not applied',{exact:true});
+    const size=await stages.boundingBox();
+    expect(size.height).toBeGreaterThanOrEqual(44);
+    expect(size.height).toBeLessThan(55);
     await stages.click();
     await expect(page.getByRole('list',{name:'Plan stages for '+date})).toBeVisible();
     await stages.click();
