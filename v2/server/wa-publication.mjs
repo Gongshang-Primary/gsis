@@ -1,3 +1,4 @@
+import { morningReview } from './wa-morning.mjs';
 import { dutyAudience, uniqueAccounts } from './roster-duty-accounts.mjs';
 import { exchangeEvents } from './roster-exchange.mjs';
 // A release review is private to this Durable Object. The server chooses all
@@ -126,6 +127,14 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const reviewedTimes = pending.size
     ? changedHours(prior.rows,rows,priorTimes,nextTimes,pending) : timingChanges;
   const names = new Map([...prior.rows,...rows].map(r=>[r.coverStaffId,r.cover]));
+  const morning=morningReview(sql,previous.days[date],record,prior,contacts,nextTimes,rules,acknowledged,
+    (staff,origin)=>dutyReceipt(sql,date,origin.id,staff,prior.id,origin.previous),now,prefs.enabled.includes('stapler_timetable'));
+  for (const p of previous.days[date].staff) names.set(p.id,p.name);
+  for (const staff of morning.notices.keys()) {
+    const old=prior.origins.get(staff)?.morning;
+    if (!old?.active || old.material.signature!==morning.entries.get(staff).material.signature)
+      includeUnchanged.delete(staff);
+  }
   const messages = [], skipped = [], jobs = [], templates = [];
   const options = {
     ...prefs.timing, periodStarts:dutyStarts(nextTimes), now, date, contacts, audience, timingChanges:reviewedTimes, priorStarts:dutyStarts(priorTimes),
@@ -139,9 +148,9 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
   const events=exchangeEvents({...options.data,exchange:{notes}},
     {...options.previous,exchange:{notes},visibility:{[date]:!!prior.id}},options.periodStarts,now);
   const candidates = [
-    ...rosterNotices({...options,mode:'publish',includeUnchanged}),
-    ...directionNotices(options,rules,earlier),
-    ...events.flatMap(event=>lessonEventNotices(options,event)),
+    ...rosterNotices({...options,mode:'publish',includeUnchanged,timetableNotices:morning.notices}),
+    ...[...directionNotices(options,rules,earlier),...events.flatMap(event=>lessonEventNotices(options,event))]
+      .filter(job=>!morning.notices.has(job.recipient.id)),
   ];
   const held=heldDutyNotices(sql,date);
   for (const job of candidates) {
@@ -177,13 +186,16 @@ function plan(sql,previous,record,actor,now,{prefs,contacts,catalog,masked}) {
     messages.push({name,recipient:masked(recipient.mobile),summary,template:ruleKey || templateKey});
     jobs.push(job);
   }
+  // Keep the original relief delivery evidence first when an account
+  // also has a separate reason to withhold its timetable notification.
+  skipped.push(...morning.skipped);
   const [connection] = sql.exec('SELECT generation FROM wa_connection WHERE id=1');
   const identity = JSON.stringify([
     actor,date,noticeMode,connection?.generation,prior.id,previous.visibility?.[date],rows,rules,prefs.revision,templates,skipped,
-    priorTimes,nextTimes,appliedReview(sql,previous.days[date],contacts),
+    priorTimes,nextTimes,[...morning.entries],appliedReview(sql,previous.days[date],contacts),
     jobs.map(job=>[job.key,job.recipient,job.templateKey,job.fields,job.ruleKey,job.expiresAt]),
   ]);
-  return {jobs,identity,messages,skipped};
+  return {jobs,identity,messages,skipped,morning:morning.entries};
 }
 
 export function previewPublication(sql,previous,date,mode,actor,now,settings) {
@@ -212,12 +224,21 @@ export function previewPublication(sql,previous,date,mode,actor,now,settings) {
 // Called synchronously inside the source save transaction, before advancing
 // acknowledgement origins. Never trust a submitted phone, job or recipient list.
 export function reviewedPublication(sql,previous,record,actor,now,settings) {
-  if (record.noticeMode === 'quiet') return [];
+  if (record.noticeMode === 'quiet') {
+    const {date}=record,day=previous.days?.[date];
+    if (!day?.staplerDate) return {jobs:[]};
+    const prior=lastVisible(sql,previous,date);
+    const ack=new Set(prior.id?[...sql.exec('SELECT staff FROM wa_ack WHERE publication=?',prior.id)].map(r=>r.staff):[]);
+    const morning=morningReview(sql,day,record,prior,settings.contacts,publicationTimes(sql,previous,record,now),
+      (previous.customInstructions || []).filter(r=>r.enabled),ack,
+      (staff,origin)=>dutyReceipt(sql,date,origin.id,staff,prior.id,origin.previous),now,settings.prefs.enabled.includes('stapler_timetable'));
+    return {jobs:[],morning:morning.entries};
+  }
   const review = reviews.get(sql)?.get(record.id);
   if (!review || now >= review.until || !settings) throw stale();
-  const {identity,jobs} = plan(sql,previous,record,actor,now,settings);
+  const {identity,jobs,morning} = plan(sql,previous,record,actor,now,settings);
   if (identity !== review.identity) throw stale();
-  return jobs;
+  return {jobs,morning};
 }
 
 // Cancellation has to happen on hide. Dequeue validation alone misses a

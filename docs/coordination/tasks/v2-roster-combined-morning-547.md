@@ -1,0 +1,9 @@
+# One morning notice for suspended timetable and cover
+
+Model: Codex. Claimed 3 January 2027 at 05:22 Singapore on codex/v2-roster-combined-morning-547.
+
+After PR 547. Dot 531, 541 and 542. Connect same day timetable changes to the reviewed Daily Notify release, acknowledgement and staff link. Preserve existing relief only categories and quiet publication. New timetable category requires explicit enablement. No live settings or provider activity.
+
+3 Jan 2027 at 05:42 SGT. After PR 547. The optional morning category combines present periods of a changed timetable and released cover in a single reviewed same day notice. Apply remains silent. A frozen review preserves the original clock, visible predecessor, per teacher material and earlier exposure across partial absence, removal, quiet issues, manual retry and cancellation. Timetable only recipients can open the released comparison, then acknowledge it. Submission, read and acknowledgement remain distinct. The extra category defaults off.
+
+Synthetic tests initially exposed missing timetable only recipients, outdated account links, a stale review, extra reads, omitted instructions rejected on restore and unrelated teacher receipts lost on a partial withdrawal. The corrected path uses the existing personal link index and checks recovered periods and identities against immutable published material. One correction restored the prior ordering of existing delivery receipts. All 2,946 targeted and regression service cases passed. Another focused run passed 129 including witnessed offline recovery. All 29 browser rehearsals passed including nine new phone and desktop cases. These totals overlap. Provider calls disabled. Hosted verification, CI and Dot UAT pending. No activation, real dispatch, school data edit or Classic change. Rollback needs to retain morning basis evidence and block further notices until pending corrections are reconciled.

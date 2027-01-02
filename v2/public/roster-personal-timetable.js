@@ -83,7 +83,7 @@ export function renderPersonalGrid(body,daily,appliedVersion,publication,source)
   installTableScroll(wrap,table);
 }
 
-export function personalTimetable(content,ctx,date,publication,suspensionOnly=false) {
+export function personalTimetable(content,ctx,date,publication,suspensionOnly=false,reviewReady) {
   const expected=publication ?? currentRelease(ctx,date);
   const host=el('section'), body=el('div');
   const revision=ctx.revision, owner=ctx.user?.email, role=ctx.user?.role;
@@ -101,6 +101,8 @@ export function personalTimetable(content,ctx,date,publication,suspensionOnly=fa
           (reply.daily && reply.daily.date!==date) || (reply.day && reply.day.date!==date))
         return body.replaceChildren(el('p','The roster changed. Refresh before comparing your timetable.','hint'));
       const applied=Number.isSafeInteger(reply.appliedVersion) && reply.appliedVersion>0 ? reply.appliedVersion : null;
+      if (reviewReady && (!reply.daily?.linked || !reply.suspendedTimetable))
+        return body.replaceChildren(el('p','Check the released timetable with the duty officer before acknowledging.','ops-warning'));
       if (suspensionOnly && (!reply.suspendedTimetable || !reply.daily?.linked || !(reply.publication || applied)))
         return body.replaceChildren(el('p','No published suspended timetable is linked to your account for this date.','hint'));
       // Older servers return the same authorised personal view without a
@@ -111,6 +113,7 @@ export function personalTimetable(content,ctx,date,publication,suspensionOnly=fa
       renderPersonalGrid(body,daily,applied,reply.publication,reply.source);
       if (publication && reply.suspendedTimetable)
         body.append(el('p','This shows the timetable at release. Check Timetable for later changes.','hint'));
+      reviewReady?.();
     } catch {
       if (host.isConnected) body.replaceChildren(el('p','The timetable could not load.','hint'),
         button('Retry timetable',load));

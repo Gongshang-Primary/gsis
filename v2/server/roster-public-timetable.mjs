@@ -96,7 +96,7 @@ function instructionChoices(data, day, state) {
 
 // Names cannot prove account ownership. Keep the original alias links
 // separate from the school visible timetable, including after a release.
-function personalLinks(sql, publication, day, aliases, baseline, prior, start, choices) {
+function personalLinks(sql, publication, day, aliases, baseline, prior, start, choices, retained) {
   const absent = new Map();
   for (const row of day?.absences || []) {
     if (!absent.has(row.staff)) absent.set(row.staff, new Set());
@@ -109,6 +109,11 @@ function personalLinks(sql, publication, day, aliases, baseline, prior, start, c
     for (const {staff,email,detail} of sql.exec(
       'SELECT staff,email,detail FROM roster_personal_links WHERE publication=?', prior)) {
       const link = JSON.parse(detail);
+      delete link.timetableChanged;
+      if (link.omissions) {
+        link.omissions=link.omissions.filter(id=>retained.get(id)===staff);
+        if (!link.omissions.length) delete link.omissions;
+      }
       link.absent = link.absent.filter(n => absent.get(staff)?.has(n));
       links.push([publication,staff,email,JSON.stringify(link)]);
     }
@@ -256,7 +261,8 @@ export function saveTimetable(sql, previous, data, release = false) {
     if (source) sql.exec(`INSERT INTO roster_public_timetables(publication,date,seq,content)
       SELECT ?,date,seq,content FROM roster_public_timetables WHERE publication=? AND date=?`,
       id,source.id,date);
-    if (source) personalLinks(sql,id,data.days?.[date],null,null,source.id);
+    if (source) personalLinks(sql,id,data.days?.[date],null,null,source.id,null,null,
+      new Map(record.rows.map(row=>[row.id,row.coverStaffId])));
     return;
   }
   const day = data.days?.[date];
@@ -354,7 +360,7 @@ export function verifiedAppliedGrid(sql,day,comparison=false) {
       JSON.stringify(current.lessons)!==JSON.stringify(saved.day.lessons)) return;
   return {version:saved.appliedVersion,times:saved.periodTimes,
     ...(comparison && saved.day.baseline?.date===day.date &&
-      {original:saved.day.baseline,baselineSource:saved.baselineSource})};
+      {original:saved.day.baseline,baselineSource:saved.baselineSource,applied:saved.day})};
 }
 
 function appliedDay(sql,date,comparison,headers) {

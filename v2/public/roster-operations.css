@@ -282,3 +282,10 @@
 }
 [data-name-match="review"] + .asc-link-note { color: #855000; }
 [data-name-match="error"] + .asc-link-note { color: #a21c32; }
+dialog form:has(.duty-release-grid) { min-width:0; grid-template-columns:minmax(0,1fr) }
+dialog form:has(.duty-release-grid)>*,.duty-release-grid,.duty-release-grid section,.duty-release-grid section>div {
+  min-width:0;
+  max-width:100%;
+  overflow-wrap:anywhere;
+}
+.duty-release-grid .table-scroll { max-width:100%; overflow-x:auto }

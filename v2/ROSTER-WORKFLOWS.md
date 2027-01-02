@@ -474,3 +474,11 @@ These exercises use linked teaching identities only. They do not test phone rout
 The timetable in My Relief Duties for a notice comes from the current visible release. It includes the duties and absence periods recorded with that release. A later Apply can change the school timetable. Open Timetable to see the latest applied plan. The earlier notice keeps its own saved comparison until a new release replaces it.
 
 If Apply, attendance or a linked teacher account changes before you publish a suspended day, review the recipients again. A later planning draft alone does not change this review. Hiding or replacing a release ends access through its original reference. An older link directs the teacher to review the latest visible publication.
+## Morning changes on a suspended day
+
+1. Apply the reviewed plan when authorised. Apply alone does not notify teachers. On the Singapore duty date open Daily Notify. The optional Morning timetable changes category starts off. It needs the approved timetable update contract and an authorised operator.
+2. If enabled, preview one combined notice per affected account. Check lessons against the timetable captured at Apply. Include present periods only. Check the exclusions for contacts and unverified comparisons. A future date cannot use a message that says today.
+3. A changed timetable can require acknowledgment even without relief. A teacher with relief only keeps the relief notice. A teacher with both changes reviews them together. Unchanged teachers and teachers away for the full day receive no new timetable notice.
+4. A correction may still be due after a quiet release or a return to the original plan. Check receipts before any further send. A pending or uncertain submission cannot be resolved by republishing.
+5. Open Review timetable update from the dated message. Read the aligned rows and any duties before pressing Acknowledge. A changed release requires fresh review. Read and delivery receipts remain separate.
+6. If an absence ends early, release only the affected periods. The released day keeps the earlier lessons, saved instructions and acknowledgement for each unchanged teacher. Review a changed teacher’s combined schedule again. A later Apply stays private until separately published.

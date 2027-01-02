@@ -435,3 +435,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Issued timetable review
 
 [Keep the issued timetable with each teacher release review](v2-roster-bind-publication-546.md)
+
+### 3 January 2027 · Combined timetable and relief release
+
+[Combine reviewed morning timetable and relief notices](v2-roster-combined-morning-547.md)

@@ -35,8 +35,10 @@ export function ownCancellations(sql, data, email, directory) {
     const links = new Map();
     for (const row of sql.exec(`SELECT v.day,v.publication,v.prior,b.publication AS current,
         CASE WHEN v.publication=b.publication AND json_valid(b.origins) THEN (
-          SELECT json_extract(o.value,'$[1].id') FROM json_each(b.origins) o
-          WHERE o.type='array' AND json_extract(o.value,'$[0]')=p.staff AND json_type(o.value,'$[1].cancelled')='true' LIMIT 1
+          SELECT COALESCE(json_extract(o.value,'$[1].coverCancelledBy'),
+            CASE WHEN json_type(o.value,'$[1].cancelled')='true' THEN json_extract(o.value,'$[1].id') END)
+          FROM json_each(b.origins) o
+          WHERE o.type='array' AND json_extract(o.value,'$[0]')=p.staff LIMIT 1
         ) END AS cancelledBy,
         CASE WHEN json_valid(l.detail) THEN json_extract(l.detail,'$.publishedAt') END AS publishedAt,
         a.at AS acknowledgedAt

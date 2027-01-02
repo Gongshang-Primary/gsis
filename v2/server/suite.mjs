@@ -656,7 +656,8 @@ export class Suite {
       }
       // A changed draft is not a new teacher release. Venue conflicts
       // are handled independently above, in the same transaction.
-      if (!reliefImpact) changeNotices(this.sql, app, data, previous, email, revision + 1, Date.now(), this.env);
+      if (!reliefImpact) changeNotices(this.sql, app, data, previous, email, revision + 1, Date.now(), this.env,
+          app==='roster' && Object.hasOwn(body.data,'releaseAbsence'));
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);
       if (new TextEncoder().encode(raw).length > 1800000)
         throw new Problem('Module data exceeds storage capacity. Contact an administrator.');
