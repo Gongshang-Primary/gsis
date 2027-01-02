@@ -116,6 +116,7 @@ test('Baseline save cancels only newly conflicting confirmed occurrences and fen
   save();
   const [doc]=sql.exec("SELECT * FROM suite_documents WHERE module='venues'");
   assert.equal(doc.revision,8);
+  assert.deepEqual(JSON.parse(doc.data).rooms,[{id:room,unit:'A1',name:'Art room',buffer:0,enabled:true}]);
   assert.deepEqual(JSON.parse(doc.data).bookings,[{...rows[0],status:'Cancelled',timetableConflict:'baseline'},...rows.slice(1)]);
   assert.equal(sql.exec("SELECT * FROM suite_history WHERE module='venues'").length,1);
 });

@@ -1,3 +1,4 @@
+import { reviewedAction } from '../tests/fixtures/deploy.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,7 +16,7 @@ function fixture(t) {
   const store = new Store({ exec: (sql, ...args) => db.prepare(sql).all(...args) });
   let plan;
   function apply(action, data, user = planner, locks = []) {
-    const state = store.apply(
+    const state = reviewedAction(store,
       user,
       action,
       { id: plan?.id, revision: plan?.revision, expectedActor: user.email, ...data },

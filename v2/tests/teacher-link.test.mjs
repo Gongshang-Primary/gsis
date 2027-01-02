@@ -1,3 +1,4 @@
+import { reviewedAction } from '../tests/fixtures/deploy.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +18,7 @@ function fixture(t, status = 'Active') {
   const store = new Store(sql);
   const directory = new Contacts(sql, store, { ADMIN_EMAILS: admin.email + ',second@gsps.edu.sg' });
   const apply = (op, body = {}, user = admin) =>
-    store.apply(user, op, { expectedActor: user.email, ...body });
+    reviewedAction(store, user, op, { expectedActor: user.email, ...body });
   const draft = apply('create', {name: 'A'}).plans[0];
   const read = () => directory.run(admin, 'data').rows;
   directory.run(admin, 'add-contact', {

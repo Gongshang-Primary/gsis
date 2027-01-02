@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { classRows } from '../public/ip-policy.js';
 import { Store } from './store.mjs';
 import { projection, publishedTeachers } from './contacts-projection.mjs';
+import { reviewedAction } from '../tests/fixtures/deploy.mjs';
 
 const id = () => crypto.randomUUID();
 
@@ -14,7 +15,7 @@ function fixture(t) {
   const admin = { email: 'publisher@example.test', role: 'admin' };
   let plan;
   const apply = (action, data = {}) => {
-    const result = store.apply(admin, action, {
+    const result = reviewedAction(store, admin, action, {
       id: plan?.id,
       revision: plan?.revision,
       expectedActor: admin.email,

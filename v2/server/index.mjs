@@ -9,7 +9,7 @@ import { lordRelayRequest } from './lord-relay.mjs';
 import { relay } from './lord-outbox.mjs';
 import { webhook } from './wa-inbox.mjs';
 import { nextDraftAlarm, scheduledWake } from './suite-roster-scheduler.mjs';
-import { nextDispatch, dispatch, inboxAlert, rosterInbox } from './wa.mjs';
+import { nextDispatch, dispatch, inboxAlert, rosterInbox, changeNotices } from './wa.mjs';
 import { reviewVenueTemplates } from './wa-venue-review.mjs';
 import { prepareWorkspace, saveEarlierPlans } from './uat.mjs';
 import { extra } from './recovery.mjs';
@@ -179,7 +179,8 @@ export class School extends DurableObject {
     );
     this.members = ctx.storage.transactionSync(() => new Members(this.sql, 'deploy', env));
     this.suite = ctx.storage.transactionSync(() => new Suite(this.sql, env));
-    this.store = new Store(ctx.storage.sql);
+    this.store = new Store(this.sql, (next,prior,actor,revision,now) =>
+      changeNotices(this.sql,'venues',next,prior,actor,revision,now,this.env));
     this.contacts = ctx.storage.transactionSync(() => new Contacts(this.sql, this.store, env));
     this.v2Workspace = ctx.id.equals(env.SCHOOL.idFromName('school-v2-uat'));
     this.uat = !!(env.GOOGLE_CLIENT_ID || env.UAT_TEST === 'true') && this.v2Workspace;
@@ -419,7 +420,9 @@ export class School extends DurableObject {
       const state = this.ctx.storage.transactionSync(() =>
         this.store.apply(user, action, body, locks),
       );
+      if (action === 'publication-review') return json(state);
       if (!state.publicationReplay) this.send({ type: 'changed' });
+      if (state.publicationReceipt?.cancellations) await this.scheduleExpiry();
       return json(this.state(user, state));
     } catch (error) {
       if (error instanceof Problem) return fail(error.message, error.status);

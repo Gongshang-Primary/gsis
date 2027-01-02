@@ -1,3 +1,4 @@
+import { reviewDraft } from '../tests/fixtures/deploy.mjs';
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
@@ -36,7 +37,8 @@ test('latest published Plan, admin email link, own DIY, local guides and PNG', a
   const post = async (action, body) => {
     const res = await request.post('/deploy/api/' + action, { data: { ...body, expectedActor: owner } });
     expect(res.ok()).toBeTruthy();
-    return (await res.json()).plans.at(-1);
+    const result = await res.json();
+    return action === 'publication-review' ? result : result.plans.at(-1);
   };
   let plan = await post('create', { name: 'Contacts ' + crypto.randomUUID().slice(0, 8) });
   const id = crypto.randomUUID();
@@ -47,7 +49,7 @@ test('latest published Plan, admin email link, own DIY, local guides and PNG', a
   });
   const before = await (await request.get('/contacts/api/bootstrap')).json();
   expect(before.people.some((p) => p.id === id)).toBe(false);
-  await post('publish', { id: plan.id, revision: plan.revision });
+  await post('publish', await reviewDraft(post,plan));
   await page.setViewportSize({ width: 360, height: 760 });
   await page.goto('/contacts/');
   await expect(page.locator('#plan')).toHaveText(plan.name);

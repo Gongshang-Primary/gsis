@@ -128,6 +128,12 @@ Check the chosen calendar, dates and selected events before confirming. The pare
 
 ## Room owners in Venues
 
+In Deploy, **Publish** and **Republish** review the saved inventory against the current edition, future bookings and the operational timetable. A rename on the original row keeps its identity. To split or merge physical rooms, retire the source rows and add new rows. Check assigned classes in the draft and confirm every replacement starts closed.
+
+Review the number of future confirmed and pending bookings affected. A retired room or a new clash with the baseline or applied STAPLER timetable cancels only those occurrences. Tick the confirmation only when the count is right. Changes to bookings, the timetable or the published edition require another review. A room that is still used by the timetable needs to be resolved in Roster before it can be reassigned.
+
+Check the history in Venues and verify delivery separately. A successful publication is not proof of delivery. If the reply is lost, retry in the same window. A later edition stays live. A fresh confirmation creates a new request.
+
 Only Deploy can add, rename, renumber and retire physical rooms. Publish the plan to update Venues and Layout. A missing or empty publication leaves no bookable rooms. A newly published room starts closed. An existing room keeps its settings under the same room ID. A reused unit number does not transfer those settings.
 
 In the Deploy List, different room fields can be saved independently. If two planners change the same field, compare **Saved** and **Mine** before choosing **Use saved** or **Keep mine**. Review the unit number and any linked classes. Save changes to commit the draft. Deleting a row and adding a new room creates a separate identity.

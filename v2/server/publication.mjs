@@ -1,9 +1,15 @@
 import { Problem, uuid } from './classes.mjs';
-import { publicationRooms } from './publication-rooms.mjs';
+import { venueImpact, applyImpact } from './publication-impact.mjs';
+import { venueFields, venueErrors } from '../public/venue-fields.js';
 
 export function setupPublications(sql) {
+  sql.exec(`CREATE TABLE IF NOT EXISTS deploy_publication_reviews(
+    actor TEXT NOT NULL, target TEXT NOT NULL, operation TEXT NOT NULL, token TEXT NOT NULL,
+    evidence TEXT NOT NULL, PRIMARY KEY(actor,target))`);
   sql.exec('CREATE TABLE IF NOT EXISTS publications(data TEXT NOT NULL)');
-  sql.exec('CREATE TABLE IF NOT EXISTS deploy_room_bindings(edition INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS deploy_room_bindings(edition INTEGER PRIMARY KEY, data TEXT NOT NULL)',
+  );
   sql.exec(`CREATE TABLE IF NOT EXISTS deploy_publication_receipts(
     operation TEXT PRIMARY KEY, actor TEXT NOT NULL, command TEXT NOT NULL, receipt TEXT NOT NULL)`);
 }
@@ -18,35 +24,115 @@ export function publicationRequest(sql, actor, action, body) {
     if (review?.token !== undefined && !uuid(review.token))
       throw new Problem('Invalid publication review. Review the changes again.', 409);
   }
-  let operationId = body.operationId;
-  if (operationId === undefined && action === 'publish' && uuid(body.id) && Number.isSafeInteger(body.revision)) {
-    // An older Publish consumes a draft revision. Republish never does.
-    operationId = 'publish:' + body.id + ':' + body.revision;
-  } else if (!uuid(operationId)) {
-    throw new Problem('Reload Deploy and confirm the publication again.', 409);
-  }
-  const target = action === 'publish' ? [body.id, body.revision] : [body.edition];
-  const command = JSON.stringify([action, ...target, body.venueReview?.token, body.contactsReview?.token]);
+  const { operationId, venueReview } = body;
+  if (
+    venueReview &&
+    (!Number.isSafeInteger(venueReview.count) ||
+      (venueReview.acknowledged !== undefined && typeof venueReview.acknowledged !== 'boolean'))
+  )
+    throw new Problem('Invalid booking review. Check the room changes again.', 409);
+  if (!uuid(operationId)) throw new Problem('Reload Deploy and confirm the publication again.', 409);
+  const target = JSON.stringify(
+    action === 'publish' ? [action, body.id, body.revision] : [action, body.edition],
+  );
+  const command = JSON.stringify([
+    target,
+    venueReview?.token,
+    venueReview?.count,
+    venueReview?.acknowledged,
+    body.contactsReview?.token,
+  ]);
   const [row] = sql.exec('SELECT * FROM deploy_publication_receipts WHERE operation=?', operationId);
-  if (!row) return { operationId, actor, command };
+  if (!row) return { operationId, actor, command, target };
   if (row.actor !== actor || row.command !== command)
     throw new Problem('This operation was already used for a different publication request.', 409);
   const publicationReceipt = JSON.parse(row.receipt);
   const [latest] = sql.exec('SELECT rowid AS edition FROM publications ORDER BY rowid DESC LIMIT 1');
-  return { replay: { publicationReceipt, publicationReplay: true, publicationCurrent: latest?.edition === publicationReceipt.edition } };
+  return {
+    replay: {
+      publicationReceipt,
+      publicationReplay: true,
+      publicationCurrent: latest?.edition === publicationReceipt.edition,
+    },
+  };
+}
+
+// Keep only the most recent review per planner and target. Never return
+// booking identifiers, purposes or account details to Deploy.
+export function checkPublication(sql, request, body, source, preview) {
+  const { actor, target, operationId } = request;
+  const rooms = source.venues;
+  if (
+    source.venueSchema !== 1 ||
+    !Array.isArray(rooms) ||
+    rooms.some((r) => !uuid(r?.id) || venueFields.some((field) => typeof r[field] !== 'string')) ||
+    new Set(rooms.map((r) => r.id)).size !== rooms.length ||
+    venueErrors(rooms).length
+  )
+    throw new Problem(
+      'This version has no valid room register. Review the rooms in a saved draft before publishing.',
+      409,
+    );
+  const impact = venueImpact(sql, rooms, Date.now());
+  if (preview) {
+    const token = crypto.randomUUID();
+    sql.exec(
+      'INSERT OR REPLACE INTO deploy_publication_reviews VALUES(?,?,?,?,?)',
+      actor,
+      target,
+      operationId,
+      token,
+      impact.evidence,
+    );
+    return { venueReview: { token, ...impact.summary } };
+  }
+  const [prior] = sql.exec(
+    'SELECT token,evidence FROM deploy_publication_reviews WHERE actor=? AND target=? AND operation=?',
+    actor,
+    target,
+    operationId,
+  );
+  const review = body.venueReview;
+  if (
+    !prior ||
+    prior.token !== review?.token ||
+    prior.evidence !== impact.evidence ||
+    Object.entries(impact.summary).some(([field, value]) => review[field] !== value) ||
+    (impact.summary.count && review.acknowledged !== true)
+  )
+    throw new Problem(
+      'Review the latest room and booking changes before publishing. Close and reopen this window.',
+      409,
+    );
+  request.impact = impact;
 }
 
 // The caller owns one transaction for the plan, audit, edition and receipt.
-export function recordPublication(sql, request, snapshot) {
-  const bindings = publicationRooms(sql, snapshot.venues || [], Date.parse(snapshot.publishedAt));
-  const [row] = sql.exec('INSERT INTO publications(data) VALUES(?) RETURNING rowid AS edition', JSON.stringify(snapshot));
+export function recordPublication(sql, request, snapshot, notify) {
+  const { bindings } = request.impact;
+  const [row] = sql.exec(
+    'INSERT INTO publications(data) VALUES(?) RETURNING rowid AS edition',
+    JSON.stringify(snapshot),
+  );
   sql.exec('DELETE FROM deploy_room_bindings');
   sql.exec('INSERT INTO deploy_room_bindings VALUES(?,?)', row.edition, JSON.stringify([...bindings]));
   const { operationId, actor, command } = request;
+  applyImpact(sql, request.impact, actor, Date.parse(snapshot.publishedAt), row.edition, notify);
+  sql.exec('DELETE FROM deploy_publication_reviews WHERE actor=? AND target=?', actor, request.target);
   const receipt = {
-    operationId, edition: row.edition, planId: snapshot.id,
-    revision: snapshot.revision, at: snapshot.publishedAt,
+    cancellations: request.impact.summary.count,
+    operationId,
+    edition: row.edition,
+    planId: snapshot.id,
+    revision: snapshot.revision,
+    at: snapshot.publishedAt,
   };
-  sql.exec('INSERT INTO deploy_publication_receipts VALUES(?,?,?,?)', operationId, actor, command, JSON.stringify(receipt));
+  sql.exec(
+    'INSERT INTO deploy_publication_receipts VALUES(?,?,?,?)',
+    operationId,
+    actor,
+    command,
+    JSON.stringify(receipt),
+  );
   return receipt;
 }

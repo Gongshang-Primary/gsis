@@ -9,11 +9,12 @@ const email = (v) =>
     .toLowerCase();
 const changed = (b, old) =>
   ['room', 'date', 'from', 'to', 'purpose', 'size', 'series', 'owner'].some((k) => b[k] !== old[k]);
-// Only these two server supplied values may become message text.
+// Only these server supplied values may become message text.
 export function cancellationReason(b) {
   if (b.kind !== 'Booking' || b.status !== 'Cancelled') return '';
   if (b.timetableConflict === 'baseline') return 'the baseline timetable requires the room';
   if (b.timetableConflict === 'suspended') return 'the suspended timetable requires the room';
+  if (b.timetableConflict === 'inventory') return 'the room is no longer available. Please book another room';
   return '';
 }
 // Only a cancelled reservation may use the immutable
@@ -91,7 +92,7 @@ export function venueNotices({
     if (b.kind !== 'Booking') continue;
     const old = prior.get(b.id),
       event = eventFor(b, old);
-    const room = units.get(b.room);
+    const room = b.roomLabel ? noticeRoom(data,b) : units.get(b.room);
     const reviewers = new Set(approvalOwners(b, room, members));
     if (!event) {
       // An owner change leaves the booking itself untouched. Only alert
@@ -108,7 +109,7 @@ export function venueNotices({
       missing('Expired booking or unavailable venue.', b.owner);
       continue;
     }
-    const cancelled = old?.status === 'Confirmed' && old.kind === 'Booking' &&
+    const cancelled = (old?.status === 'Confirmed' || (old?.status === 'Pending' && b.roomLabel && cancellationReason(b))) && old.kind === 'Booking' &&
       old.owner === b.owner && b.status === 'Cancelled';
     const withdrawn = old?.status==='Pending' && old.kind==='Booking' &&
       old.owner===b.owner && b.status==='Cancelled' && !b.timetableConflict;

@@ -1,3 +1,4 @@
+import { reviewedAction } from '../tests/fixtures/deploy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -23,7 +24,7 @@ function setup(t) {
     id:first.id,expectedActor:admin.email,revision:read().revision,removals,
     edits:newId?[{id:newId,added:true,values:{unit:'NEW',name:'Replacement'}}]:[],
   });
-  const publish=()=>store.apply(admin,'publish',{
+  const publish=()=>reviewedAction(store, admin,'publish',{
     id:first.id,expectedActor:admin.email,revision:read().revision,
   });
   return {room,first,save,read,replace,publish};

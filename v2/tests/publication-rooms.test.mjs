@@ -11,7 +11,7 @@ for (const applied of [false, true]) {
     assert.deepEqual(f.occupied(), [f.a.id]);
     f.rename(f.a, { unit: 'X4', name: 'Red room', short: 'RR2' });
     const edition = f.commit(f.request()).publicationReceipt.edition;
-    for (let i = 0; i < 11; i++) f.commit({ ...f.request(0, true), edition });
+    for (let i = 0; i < 11; i++) f.commit(f.request(0, true, { edition }));
     assert.deepEqual(f.occupied(), [f.a.id]);
     assert.equal(JSON.stringify(f.state().occupancy).includes(f.a.short), false);
   });

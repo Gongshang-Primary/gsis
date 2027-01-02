@@ -59,7 +59,11 @@ export function view(data, user, { powerUsers = [] } = {}) {
 }
 
 function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
-  const byId = list(rooms, deployedIds ? 1000 : 500),
+  // The server has already projected all live and historical rooms.
+  // An older directory must not become unsaveable after a new edition.
+  if (deployedIds && Array.isArray(rooms))
+    check(rooms.length <= priorRooms.size, 'Only Deploy can add rooms. Refresh the published register.');
+  const byId = list(rooms, deployedIds ? priorRooms.size : 500),
     live = new Set(deployedIds),
     names = new Set();
   for (const r of rooms) {
@@ -173,7 +177,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
     // room deletion may add the historical room label below, never change it.
     if (Object.hasOwn(b, 'timetableConflict') || (prior && Object.hasOwn(prior, 'timetableConflict'))) {
       check(prior?.kind === 'Booking' && prior.status === 'Cancelled' &&
-        ['baseline', 'suspended'].includes(prior.timetableConflict) && same(b, prior),
+        ['baseline', 'suspended', 'inventory'].includes(prior.timetableConflict) && same(b, prior),
         'Timetable cancellation history cannot be changed.');
       if (room && !prior.roomLabel) continue;
     }

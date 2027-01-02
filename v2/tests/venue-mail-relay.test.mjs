@@ -66,6 +66,9 @@ test('Isolated script rejects invalid recipients and stale claims and never retr
 });
 
 test('Relay accepts only known timetable cancellation reasons and uses a cancellation subject',()=>{
+  const retired=message.replace(/^.+/,'Your venue booking was cancelled because the room is no longer available. Please book another room.');
+  assert.deepEqual(fixture({text:retired}).sent,[{to:owner,subject:'GSiS Venues booking cancelled',body:retired}]);
+  assert.deepEqual(fixture({text:retired.replace('available','approved')}).sent,[]);
   for (const source of ['baseline','suspended']) {
     const text=message.replace(/^.+/, 'Your venue booking was cancelled because the '+source+' timetable requires the room.');
     const {sent,acks}=fixture({text});

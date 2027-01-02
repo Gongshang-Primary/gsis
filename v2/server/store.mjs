@@ -1,5 +1,5 @@
 import { readerState } from './deploy-reader.mjs';
-import { setupPublications, publicationRequest, recordPublication } from './publication.mjs';
+import { setupPublications, publicationRequest, checkPublication, recordPublication } from './publication.mjs';
 import { linkTeacher } from './teacher-link.mjs';
 import { setup, history, snapshot, changes as recordChanges } from './recovery.mjs';
 import { dutyConflicts } from '../public/safety-policy.js';
@@ -27,6 +27,7 @@ export const operations = [
   'link-teacher',
   'recover',
   'republish',
+  'publication-review',
   'undoSave',
   'redoSave',
   ...listKeys,
@@ -152,7 +153,8 @@ function metadata(body, fallback, plans) {
 // The caller holds a synchronous SQLite transaction throughout each mutation.
 // Audit lives separately so long histories do not expand a single plan row.
 export class Store {
-  constructor(sql) {
+  constructor(sql, notify) {
+    this.notify = notify;
     this.sql = sql;
     setup(sql);
     setupPal(sql);
@@ -226,7 +228,10 @@ export class Store {
       const permitted = ['expectedActor','id','revision','clientId',action==='pal'?'enabled':'changes'];
       if (Object.keys(body).some(key=>!permitted.includes(key))) throw new Problem('Save PAL changes separately.');
     }
+    const preview = action === 'publication-review';
+    if (preview) action = body.edition === undefined ? 'publish' : 'republish';
     const publication = publicationRequest(this.sql, user.email, action, body);
+    if (preview && publication?.replay) throw new Problem('Already published. Check Publications.',409);
     if (publication?.replay) return { ...this.read(user), ...publication.replay };
     const { plans, published } = this.read(user, true);
     if (action === 'recover') {
@@ -257,10 +262,12 @@ export class Store {
       const edition = JSON.parse(entry.data);
       if (dutyConflicts(edition.safety ?? []).size)
         throw new Problem('Resolve overlapping safety duties.', 409);
+      const review = checkPublication(this.sql,publication,body,edition,preview);
+      if (preview) return review;
       const at = new Date().toISOString();
       const publicationReceipt = recordPublication(this.sql, publication, {
         ...edition, publishedAt: at, publishedBy: user.email,
-      });
+      }, this.notify);
       this.sql.exec(
         'INSERT INTO audit VALUES(?,?)',
         edition.id,
@@ -623,6 +630,8 @@ export class Store {
       case 'publish':
         if (dutyConflicts(plan.safety).size)
           throw new Problem('Resolve overlapping safety duties before publication.', 409);
+        if (preview) return checkPublication(this.sql,publication,body,plan,true);
+        checkPublication(this.sql,publication,body,plan,false);
         detail = 'Published snapshot of ' + plan.name;
         break;
       case 'delete':
@@ -717,7 +726,7 @@ export class Store {
     if (action === 'publish') {
       const publicationReceipt = recordPublication(this.sql, publication, {
         ...plan, audit: [], publishedAt: event.at, publishedBy: user.email,
-      });
+      }, this.notify);
       return { ...this.read(user), publicationReceipt };
     }
     return this.read(user);

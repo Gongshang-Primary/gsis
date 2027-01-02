@@ -85,7 +85,7 @@ function venuePost_(token,body) {
 function validNotice_(job) {
   const now = Date.now();
   return schoolAddress_(job.to) && typeof job.text === 'string' && job.text.length <= 1200 &&
-    /^(?:[^\r\n]+ wishes to book a venue requiring your approval:|Your venue booking request was withdrawn\.|Your venue booking is confirmed\.|[^\r\n]+ has a confirmed venue booking\.|Your venue booking was cancelled(?: because the (?:baseline|suspended) timetable requires the room)?\.)\nVenue: [^\r\n]+\nDate \(Day\): [^\r\n]+\nTime: From [^\r\n]+ to [^\r\n]+\n\nSign into GSiS Venue to review this booking\.\nhttps:\/\/gsis\.gsps\.edu\.sg\/v2\/venues\/\?booking=[\w.%~-]+$/.test(job.text) &&
+    /^(?:[^\r\n]+ wishes to book a venue requiring your approval:|Your venue booking request was withdrawn\.|Your venue booking is confirmed\.|[^\r\n]+ has a confirmed venue booking\.|Your venue booking was cancelled(?: because the (?:(?:baseline|suspended) timetable requires the room|room is no longer available\. Please book another room))?\.)\nVenue: [^\r\n]+\nDate \(Day\): [^\r\n]+\nTime: From [^\r\n]+ to [^\r\n]+\n\nSign into GSiS Venue to review this booking\.\nhttps:\/\/gsis\.gsps\.edu\.sg\/v2\/venues\/\?booking=[\w.%~-]+$/.test(job.text) &&
     Number.isSafeInteger(job.expiresAt) && job.expiresAt > now && job.expiresAt <= now + 120000;
 }
 

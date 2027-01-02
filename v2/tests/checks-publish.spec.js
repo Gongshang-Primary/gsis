@@ -13,6 +13,7 @@ test('Checks uses the saved revision and the same confirmation and blockers as P
     window.ctx = {
       plan, user: { role: 'power', email: 'test@gsps.edu.sg' }, online: false,
       state: { published: null },
+      request: async () => ({venueReview:{token:crypto.randomUUID(),count:0,added:0,changed:0,retired:0}}),
       mutate: (...args) => window.calls.push(args),
       status() {},
     };
@@ -28,13 +29,14 @@ test('Checks uses the saved revision and the same confirmation and blockers as P
   const dialog = page.getByRole('dialog', { name: 'Publish · Test plan' });
   await expect(dialog).toContainText('Unsaved edits are excluded');
   await expect(dialog).toContainText('Warnings allow publication');
-  await dialog.getByText('Cancel').click();
+  await dialog.getByRole('button', { name:'Cancel', exact:true }).click();
   expect(await page.evaluate(() => window.calls)).toEqual([]);
   await publish.click();
   const confirm = dialog.getByRole('button', { name: 'Publish', exact: true });
   await confirm.click();
   expect(await page.evaluate(() => window.calls)).toEqual([
-    ['publish', { id: 'draft', revision: 2, operationId: expect.any(String) }],
+    ['publish', { id: 'draft', revision: 2, operationId: expect.any(String),
+      venueReview: expect.objectContaining({count:0, token:expect.any(String)}) }],
   ]);
   await page.evaluate(() => {
     window.ctx.state.published = { id: 'draft', revision: 2 };
@@ -84,3 +86,43 @@ test('Review checks publishes the selected saved revision through the local Work
   const { published } = await (await state()).json();
   expect(published).toMatchObject({ id: plan.id, name, revision: plan.revision + 1 });
 });
+for (const label of ['Publish','Republish']) {
+  test(label + ' requires an acknowledged room review on a phone and recovers from an unavailable review',async ({page})=>{
+    await page.setViewportSize({width:360,height:760});
+    await page.route('**/deploy/',route=>route.fulfill({contentType:'text/html',body:'<meta name="viewport" content="width=device-width"><main></main>'}));
+    await page.goto('/deploy/');
+    await page.evaluate(async name=>{
+      const {confirmPublication}=await import('/deploy/publication.js');
+      const {modal}=await import('/deploy/ui.js');
+      const m=modal(name);
+      let attempt=0;
+      window.calls=[];
+      const ctx={
+        request:async action=>{
+          if(action!=='publication-review' || !attempt++) throw Error('Review unavailable');
+          return {venueReview:{token:crypto.randomUUID(),count:3,pending:1,removed:2,added:1,retired:2,changed:1}};
+        },
+        mutate:(...args)=>window.calls.push(args),status(){},
+      };
+      confirmPublication(m,ctx,name,name==='Publish'?{id:'test',revision:1}:{edition:2},'Published');
+      m.show();
+    },label);
+    const modal=page.getByRole('dialog');
+    const submit=modal.getByRole('button',{name:label,exact:true});
+    await expect(submit).toBeDisabled();
+    await modal.getByRole('button',{name:'Retry review'}).click();
+    await expect(modal).toContainText('2 confirmed · 1 pending approval');
+    await expect(submit).toBeDisabled();
+    const agree=modal.getByRole('checkbox',{name:'Cancel 3 bookings when I publish'});
+    await agree.check();
+    await expect(submit).toBeEnabled();
+    await agree.uncheck();
+    await expect(submit).toBeDisabled();
+    await agree.check();
+    await submit.click();
+    await expect(modal).toBeHidden();
+    expect(await page.evaluate(()=>window.calls)).toEqual([
+      [label.toLowerCase(),expect.objectContaining({venueReview:expect.objectContaining({count:3,acknowledged:true})})],
+    ]);
+  });
+}
