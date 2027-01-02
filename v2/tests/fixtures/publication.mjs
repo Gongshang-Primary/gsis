@@ -42,7 +42,7 @@ export function school(t, { pending = false } = {}) {
   };
   const suite = new Suite(sql, { ADMIN_EMAILS: admin.email + ',second@gsps.edu.sg' });
   const store = new Store(sql);
-  db.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT NOT NULL)');
+  db.exec('CREATE TABLE IF NOT EXISTS contact_profiles(staff TEXT PRIMARY KEY,data TEXT NOT NULL)');
   sql.exec("INSERT INTO module_members VALUES('venues',?,'power')", officer.email);
   function transaction(fn) {
     db.exec('BEGIN');

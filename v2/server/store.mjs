@@ -1,3 +1,4 @@
+import { setupContactsSource } from './contacts-source.mjs';
 import { readerState } from './deploy-reader.mjs';
 import { setupPublications, publicationRequest, checkPublication, recordPublication } from './publication.mjs';
 import { linkTeacher } from './teacher-link.mjs';
@@ -162,6 +163,7 @@ export class Store {
     sql.exec('CREATE TABLE IF NOT EXISTS audit(plan TEXT NOT NULL, data TEXT NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS plan_history ON audit(plan)');
     setupPublications(sql);
+    setupContactsSource(sql);
   }
 
   read(user, internal = false) {

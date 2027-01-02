@@ -1,3 +1,4 @@
+import { setupContactsSource, contactsVersion } from './contacts-source.mjs';
 import { designation } from '../public/contacts-signature.js';
 import { linkChoices } from './teacher-link.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
@@ -131,7 +132,7 @@ export class Contacts {
     this.sql = sql;
     this.store = store;
     this.members = new Members(sql, 'contacts', env);
-    sql.exec('CREATE TABLE IF NOT EXISTS contact_profiles(staff TEXT PRIMARY KEY, data TEXT NOT NULL)');
+    setupContactsSource(sql);
     sql.exec(
       'CREATE TABLE IF NOT EXISTS contact_receipts(id TEXT PRIMARY KEY, actor TEXT, action TEXT, at INTEGER, affected TEXT)',
     );
@@ -162,7 +163,7 @@ export class Contacts {
       const t = linked.get(staffId);
       if (t) rows.push({ id, status: t.status, basicName: t.basicName || '' });
     }
-    return { rows };
+    return { rows, source:contactsVersion(this.sql) };
   }
   settings() {
     const [r] = this.sql.exec('SELECT revision,subjects FROM contact_signature WHERE id=1');
@@ -374,7 +375,8 @@ export class Contacts {
         throw new Problem('Invalid birthday.');
     }
     for (const [staff, profile] of changed)
-      this.sql.exec('INSERT OR REPLACE INTO contact_profiles VALUES(?,?)', staff, JSON.stringify(profile));
+      this.sql.exec(`INSERT INTO contact_profiles VALUES(?,?) ON CONFLICT(staff) DO UPDATE SET data=excluded.data
+        WHERE contact_profiles.data IS NOT excluded.data`, staff, JSON.stringify(profile));
     this.sql.exec(
       'INSERT INTO contact_receipts VALUES(?,?,?,?,?)',
       body.requestId,

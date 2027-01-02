@@ -17,14 +17,17 @@ export function confirmPublication(dialog, ctx, label, target, success) {
   });
   async function check() {
     send.disabled = true;
-    review.replaceChildren(el('p', 'Checking room changes and future bookings…'));
+    review.replaceChildren(el('p', 'Checking Contacts, room changes and future bookings…'));
     try {
       const result = await ctx.request('publication-review', request);
+      if (!Number.isSafeInteger(result.contactsRevision) || result.contactsRevision < 0)
+        throw Error('The Contacts check is incomplete. Try again.');
       const impact = result.venueReview;
       if (!impact?.token || !Number.isSafeInteger(impact.count) || impact.count < 0)
         throw Error('The room review is incomplete. Try again.');
       request.venueReview = { ...impact, acknowledged: false };
       review.replaceChildren(
+        el('p', 'Contacts revision ' + result.contactsRevision + ' at review'),
         el('strong', 'Venues'),
         el(
           'p',

@@ -1,3 +1,4 @@
+import { setupContactsSource } from '../server/contacts-source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,6 +13,7 @@ function fixture() {
     sql, store: {sql}, role: email => email.split('@')[0], members: {read: () => ({})}
   });
   db.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT); CREATE TABLE contact_receipts(id TEXT PRIMARY KEY,actor TEXT,action TEXT,at INTEGER,affected TEXT); CREATE TABLE contact_signature(id INTEGER, revision INTEGER, subjects TEXT)');
+  setupContactsSource(sql);
   const planId = crypto.randomUUID();
   const teachers = ['Deploy','Active','Inactive'].map((status,i) => ({
     id: 'id'+i, staffId: 's'+i, ttbName: 'TT'+i, basicName: 'Name'+i, status

@@ -1,5 +1,7 @@
 # GSiS Contacts V2
 
+Deploy shows the Contacts revision checked when you open Publish or Republish. A saved profile change, including a teacher’s own edit, invalidates an earlier review. Reopen the review and check the directory again. A repeated save receipt leaves the revision unchanged.
+
 Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [Contacts v0.9](https://contacts.gsps.edu.sg/) for current staff. The existing /temp/ bookmark also works. Each page shows its data source in the top bar.
 
 ## Getting started
