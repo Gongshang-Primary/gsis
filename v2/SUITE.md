@@ -128,6 +128,12 @@ Check the chosen calendar, dates and selected events before confirming. The pare
 
 ## Messaging release and recovery
 
+**Venues WhatsApp** shows the switch settings and each notice separately. Pending in catalogue describes the last saved provider result. A template can be approved at Meta while the saved list is still pending.
+
+When both switches are on, the V2 alarm checks a saved pending catalogue once after 15 minutes. It waits for a previously checked sender and an idle queue. It verifies the school sender again and reads the full provider list. Only existing pending approval requests and timetable cancellations can gain approval this way. Any other change, including a different button link, stops the update. The review records the time and catalogue revision. It cannot retry earlier jobs, publish a roster or change dispatch settings.
+
+Check the four labels under WhatsApp settings. If the check leaves the catalogue unchanged, review all affected categories before using Refresh from Meta in WhatsApp testing. That manual operation can change eligibility across the suite. A verified template still requires a real booking event, an eligible recipient and a delivery receipt. A code rollback leaves a successful refresh in place. Disable Venue bookings in Notice categories to stop future Venues sends.
+
 V2 uses a single Graph client for templates, contact cards, menus and text. It reads the complete school catalogue using opaque cursors. A failed connection check preserves saved settings and the catalogue. Saved previews use local V2 data. The server keeps the connection check outcome and callback times in `wa_connection`. It stores no credentials there. A timeout or contradictory response stays uncertain. Check Meta before acting. A quality hold still awaits delivery. For recovery, disable dispatch and restore Worker version `a5da973a-7e93-4a44-aec1-f57d9671126e` if needed. Preserve the school storage, current secrets, history and receipts. Check the callback separately if it has moved.
 
 ### LORD Telegram reference

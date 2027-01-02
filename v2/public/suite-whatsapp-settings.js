@@ -63,7 +63,8 @@ export function connectionPanel(state, admin, load, stamp) {
       const matches = state.templates.filter(t => t.key === key);
       const approved = state.updatedAt && matches.some(t => t.preferred && !t.unsupported && t.status === 'APPROVED');
       const status = !state.updatedAt ? 'Refresh from Meta' : approved ? 'Approved'
-        : matches.some(t => t.status === 'APPROVED') ? 'Check wording or link' : 'No approved template';
+        : matches.some(t => t.status === 'APPROVED') ? 'Check wording or link'
+        : matches.some(t => t.status === 'PENDING') ? 'Pending in catalogue' : 'No approved template';
       list.append(el('dt', label), el('dd', status, approved ? 'wa-ok' : 'wa-warn'));
     }
     panel.append(
@@ -73,6 +74,11 @@ export function connectionPanel(state, admin, load, stamp) {
       list,
       el('p', 'Both switches and a working sender are required. Check dispatch history for individual results.'),
     );
+    const review = state.venueReview;
+    if (review && review.at === state.updatedAt)
+      panel.append(el('p', 'Venues approvals refreshed from Meta at ' + stamp(review.at) + ' SGT.'));
+    else if (review && review.revision === state.updatedAt)
+      panel.append(el('p', 'Venues check started at ' + stamp(review.at) + ' SGT. The saved catalogue is unchanged. Refresh from Meta in WhatsApp testing replaces the full catalogue for all categories.'));
   }
   const unavailable = (state.categories || []).filter(
     (c) =>

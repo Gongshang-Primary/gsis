@@ -494,6 +494,8 @@ const roster = {
       'Keep connection checks separate from live sending. A manual test can reach a real phone even when automatic dispatch is off.', [
         'In WhatsApp settings check the sender, callback status and latest signed event. As Admin, use Check connection to refresh the number and templates without messaging anyone.',
         'Review Notice categories and the schedule. Check any warning about missing approvals. As Admin, review the choices and confirm Save settings.',
+        'Check each notice in Venues WhatsApp. With both switches on and a checked sender, GSiS rechecks pending approval requests and timetable cancellations once when the saved catalogue is at least 15 minutes old and the queue is idle. Check dispatch history for delivery.',
+        'If approval is still pending, review the other categories first. Refresh from Meta under WhatsApp testing replaces the full catalogue and can make other notices eligible.',
         'Open WhatsApp testing. Choose Refresh from Meta if needed. Select an approved template and use test data. Choose Review test. Check the agreed recipient before selecting Send test.',
         'As Admin, choose Connect and enable only when both dispatch and the school menu should go live. To change dispatch alone, open WhatsApp dispatch and choose Enable dispatch or Disable dispatch.',
         'Check the status and dispatch history. Confirm receipt separately if the outcome is uncertain.'
