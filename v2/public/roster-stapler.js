@@ -336,7 +336,8 @@ export function plannerGridRows(lessons,names,{teacher=false,known=[],previous,o
   if (!teacher && previous) for (const name of previous.keys())
     if (!groups.has(name)) groups.set(name,{key:name,name,cells:new Map(),previousOnly:true});
   if (teacher) return {rows:teacherRows([...groups.values()],order),forms};
-  const rows=classViewRows([...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true})),order);
+  const draftGroups=order?.classes?.some(row=>row.prospective) ? new Set(lessons.map(row=>membership(row)[1])) : null;
+  const rows=classViewRows([...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true})),order,draftGroups);
   const byGroup=new Map();
   for (const row of rows) if (row.tg) {
     if (!byGroup.has(row.name)) byGroup.set(row.name,new Map());

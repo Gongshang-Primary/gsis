@@ -15,3 +15,9 @@ Before this change the synthetic teacher and class comparisons were 95 pixels ab
 ## Release
 
 Advisory review on this exact commit. No dependencies on the separate intake experiment. Keep the existing release for rollback. After approval, check authenticated previews of the same saved plans with Dot. No school writes needed.
+
+## Classic JSON follow up
+
+The first green head missed a blank start and a late aSc source. An independent upgrade exercise opened Classic 4.3 imports saved with the older V2 code. Blank and delayed plans showed the reversed teacher list and a new teaching group appeared only after Save. The editor now resolves local rows against published form and group order. A plan with no source link ranks verified aliases from the dated aSc source without linking the plan or changing its comparison. Missing or retired sources retain the existing sequence.
+
+After correction, 472 service checks, five manual route checks and five targeted Chromium scenarios passed. The phone test verifies the import before Save, accepts the explicit seven record draft confirmation and reads back the saved staff and groups. The independent older database exercise preserved 11 lessons and made zero read writes in each of seven scenarios. Current head awaits CI, review and live verification.

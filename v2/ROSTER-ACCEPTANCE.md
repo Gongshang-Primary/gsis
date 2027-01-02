@@ -6,6 +6,8 @@
 2. Compare Class POV against Deploy Info. Verify P1 forms in the saved order, TG2 before TG10, then P2. Check a group across levels, a group without a form and a card shared across forms. No extra class, assignment, period or recess may be written.
 3. At 390 and 1440 pixels check teacher and class cells with several active cards, several original cards and only one kind of card. Active cards must finish above the first grey comparison. Repeat after a move, filtering, comparison toggle and refresh. Preview must take no lock.
 
+4. Start blank. Import a Classic 4.3 file with reversed staff, new forms and a group shared across levels. Check both grids before saving and again after reopening. An unused published group must stay absent. On an older independent plan, add a verified aSc source for the date. Check display order without changing source links, weekly calculations, plan version, lessons or staff.
+
 ## Missing relief inputs · 2 January 2027 SGT
 
 1. Import a synthetic baseline with no authorised working periods and blank weekly R. Check availability must identify both counts. Teaching gaps alone are insufficient. Confirm a verified zero never appears as missing.

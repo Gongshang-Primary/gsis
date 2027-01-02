@@ -9,12 +9,13 @@ export function teacherRows(rows,order) {
   return [...rows].sort((a,b)=>rank(a)-rank(b));
 }
 
-export function classViewRows(rows,order) {
+export function classViewRows(rows,order,draftGroups) {
   if (!order?.classes?.length) return rows;
   const forms=new Map(rows.map(row=>[legacyClassKey(row.name),row]));
   const ordered=[];
-  for (const {form,group,level} of order.classes) {
+  for (const {form,group,level,prospective} of order.classes) {
     if (group) {
+      if (prospective && !draftGroups?.has(group)) continue;
       const id='tg:'+level+':'+encodeURIComponent(group);
       ordered.push({id,key:id,name:group,tg:true,level});
     } else if (forms.has(form)) {
