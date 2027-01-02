@@ -12,6 +12,10 @@ Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [C
 
 ## Combine directory filters
 
+To find who teaches Social Studies to 4Rs, choose **+ Add filter → SS → 4Rs**. Tick **3P** as well for either class. Use **Match ALL** to find teachers who teach SS to both. You can also type **4Rs SS** or **3P SS** in Search contacts.
+
+On a phone, open **Tools → Columns**. On a computer, open **Columns**. Tick **SS** or any other published subject and choose **Apply**. Each subject column shows the teacher's classes for that subject. Use its heading to filter individual classes, even when a cell lists several. A published teaching group contributes only its covered classes. **FT** remains the form teacher assignment. **Subjects** remains the combined list.
+
 Choose **+ Add filter**, select a field and tick values. Repeat for each field. Contacts must match every field. Within a field, **Match ANY** accepts one or more selected values and **Match ALL** requires every selected value. For example, select P1 under Levels and EL and Science under Subjects with **Match ALL** to find teachers who teach both at P1. If both fields use **Match ALL**, each subject must be taught at every selected level.
 
 Under **FT**, choose a class such as **1Gc** to find its form teachers. Use **All P1** for the whole level. Choosing a specific class replaces the whole level selection and vice versa. Other levels stay selected. Use **Match ANY** to see form teachers from several classes. Only classes with form teachers in the directory appear.
