@@ -309,6 +309,16 @@ async function transact(s,action) {
 // Native date inputs can emit a change on every digit of a year.
 // Keep the editor and its lease until the user enters a full school date.
 function bindPlanDate(s,field) {
+  // A native input may show month first. Label the grids from the open
+  // plan even while the user is entering a different date.
+  const openDate=document.createElement('time');
+  openDate.id='open-plan-date';
+  openDate.dateTime=s.date;
+  openDate.textContent=new Intl.DateTimeFormat('en-GB',{
+    weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Singapore'
+  }).format(new Date(s.date));
+  s.ctx.container.querySelector('[data-plan-meta]').before(openDate);
+  field.setAttribute('aria-describedby',openDate.id);
   field.min='2000-01-01';
   field.max='2099-12-31';
   field.onchange=()=>{

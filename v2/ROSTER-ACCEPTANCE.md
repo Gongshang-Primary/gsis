@@ -1,5 +1,9 @@
 # Roster release acceptance
 
+## Date on the original grids · 2 January 2027 SGT
+
+Open [Preview upload](tests/roster-stapler.spec.js) on phone and desktop. Verify the weekday, day, written month and year in the heading even when the browser shows the month first. Refresh. In a saved synthetic plan type a partial year. The displayed date, grids and editing rights should remain on the open plan. Blur the field, then enter a valid different date and check navigation once.
+
 ## Check availability and Find meeting time · 2 January 2027 SGT
 
 1. On the [availability screen](tests/roster-availability.spec.js), check the source and school date. Show Applied STAPLER only for the applied date. Change teachers. Compare the shared relief total with each Yes in the table. Exclusions count the whole team and can overlap.
