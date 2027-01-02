@@ -346,6 +346,8 @@ test('Hidden publication, reveal and partial release preserve the original bell 
   const next=duty();
   assert.notEqual(next.publication,id);
   assert.deepEqual(next.periods,[original.periods[1]]);
+  assert.match(original.publicationAction,/Published by admin/);
+  assert.match(next.publicationAction,/Cover released by admin/);
   assert.deepEqual(next.periodTimes,original.periodTimes);
   sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.periodTimes[3]',?)",'08:35 to 09:15 to Private evidence');
   assert.equal(duty().periodTimes[3],'');
@@ -581,6 +583,10 @@ test('Personal duties use the verified assigning name at the published decision,
     archive:[{id:crypto.randomUUID(),date,rows,at:new Date().toISOString()}]});
   const snapshot=state('b').waDuties[date];
   assert.deepEqual(snapshot.periods.map(r=>r.assignedBy),['Original operator','Original operator']);
+  for (const row of snapshot.periods) {
+    assert.match(row.decision,/Manual override by Original operator/);
+  }
+  assert.match(snapshot.publicationAction,/Published by admin/);
   const next=readRoster(sql);
   next.days[date].assignments[0].staffId='c';
   save('admin',next);
@@ -633,7 +639,9 @@ test('Combined SMC cover keeps its group label and acknowledgement bound to the 
   save('admin',{...data,visibility:{[date]:true},published:{[date]:rows},
     archive:[{id:publication,date,rows,at:new Date().toISOString()}]});
   const duty=()=>state('b').waDuties[date];
-  assert.deepEqual(duty().periods,[{period:2,className:'TG 1T',subject:'EL',venue:'',combined:true}]);
+  const [{decision}]=duty().periods;
+  assert.match(decision,/Combined lesson by admin .*Supervise together/);
+  assert.deepEqual(duty().periods,[{period:2,className:'TG 1T',subject:'EL',venue:'',combined:true,decision}]);
   assert.equal(duty().acknowledged,false);
   const ack=(id,target=publication)=>whatsapp({sql,suite:{role:()=>user(id).role}},user(id),
     {expectedActor:user(id).email,date,publication:target,operation:'ack'},()=>assert.fail('unexpected send'));

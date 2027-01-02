@@ -717,3 +717,9 @@ Use a synthetic Monday with different Sunday and Monday officers and a recording
 ### Colleague cover and delivery uncertainty
 
 Use [synthetic peer notices](tests/roster-peer-notices.test.mjs) with the recording provider. Request P1 through P3, accept and release. Cancel P2 only. Verify the notice names P2 as cancelled and P1 and P3 as still assigned. Compare queued, silent, accepted and interrupted delivery, including a manual submission. Verify a later release cannot duplicate an accepted notice or bypass an uncertain result. Check a separate date remains unaffected. Confirm no private reason appears in the request and no hidden or unreleased cancellation reaches the provider.
+
+### Daily allocation history
+
+Use [synthetic allocation history](tests/roster-allocation-log.test.mjs) and [personal duty checks](tests/roster-personal-duties.spec.js). Save an automatic choice, reassign one period with a second officer, then publish with a third account. Change the directory, run Fill gaps and publish again. Confirm stable prior bytes, original actor, verified time and recorded limits. Check the hidden draft, personal notes and names of rejected candidates stay out of the file. A cancellation changes the release header without replacing the decision on retained periods. Review the private trail separately.
+
+Check a January and February date and the previous December. Files must sort by roster date. Repeat the download. Verify identical bytes with a repeated publication and an explicit failure for contradictory content. In both personal layouts open Why this duty? and close without acknowledgement. Verify the actual browser filename, contents and hidden publication boundary in [the transparency checks](tests/roster-transparency.spec.js). Synthetic downloads do not establish school Drive permissions or delivery.

@@ -63,7 +63,7 @@ export function setupDispatch(sql) {
   setupAcknowledgements(sql);
   setupPeerReplies(sql);
 }
-export function ownDuties(sql, data, email, directory) {
+export function ownDuties(sql, data, email, directory, currentDecisions) {
   const result = {};
   if (!data.archive?.length) return result;
   const id = uniqueAccounts(directory ?? contacts(sql)).get(email);
@@ -114,8 +114,15 @@ export function ownDuties(sql, data, email, directory) {
       const rules = state.rules ? JSON.parse(state.rules) : [];
       const omissions = new Set(state.omissions ? JSON.parse(state.omissions) : []);
       const authors = state.authors ? publicationAuthors(JSON.parse(state.authors)) : undefined;
+      const log=currentDecisions?.get(publication);
+      const reasons=new Map();
+      if (log) for (const [i,row] of log.rows.entries()) {
+        if (row.coverStaffId===id && log.decisions[i])
+          reasons.set(row.id,{period:row.period,decision:log.decisions[i]});
+      }
       const periods = assigned.map((row) => {
         const { period, subject, venue } = row;
+        const reason=reasons.get(row.id);
         const assignedBy = row.origin === 'peer' ? 'Peer arrangement' :
           row.origin === 'automatic' ? 'Auto allocation' :
           ['manual','smc'].includes(row.origin) ? authors?.get(row.id) : undefined;
@@ -125,6 +132,7 @@ export function ownDuties(sql, data, email, directory) {
           .concat(directions(rules, row).map(text => 'SMC · ' + text))
           .join('\n');
         return { period, className:lessonLabel(row), subject, venue,
+          ...(reason && reason.period===period && {decision:reason.decision}),
           ...(assignedBy ? {assignedBy} : {}), ...(row.charge === 0 ? {combined:true} : {}),
           ...(instruction ? { instruction } : {}) };
       });
@@ -139,6 +147,7 @@ export function ownDuties(sql, data, email, directory) {
         }
       }
       result[date] = { publication, periods, acknowledged: !!state.acknowledged, ...(!state.linked && {legacyAccount:true}),
+        ...(log && {publicationAction:log.header}),
         ...(Object.keys(earlierHours).length && {earlierHours}),
         ...(periodTimes && {periodTimes}),
         ...(Number.isSafeInteger(state.publishedAt) && {publishedAt:state.publishedAt}),

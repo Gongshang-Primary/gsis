@@ -8,7 +8,7 @@ import { schoolInterval } from './roster-period-time.js';
 import { publicationLabel } from './roster-publication-label.js';
 import { personalHistoryPanel } from './roster-personal-history.js';
 import { archiveLink } from './roster-archive.js';
-import { personalDutyTable } from './roster-personal-duties.js';
+import { assignmentDetails, personalDutyTable } from './roster-personal-duties.js';
 
 function coverLabel(row) {
   return [row.label, row.venue || 'Venue not recorded', row.time || 'Time not recorded'].join(' · ');
@@ -348,7 +348,11 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     : 'This notice cannot be verified for your account. Refresh or check with the duty officer.';
   const dates = Object.keys(ctx.waDuties || {}).filter(day => ctx.waDuties[day]?.periods?.length).sort();
   const content = el('div', null, 'ops-page');
-  const periods = day => [...(ctx.waDuties?.[day]?.periods || [])].sort((a,b) => a.period - b.period);
+  const periods = day => {
+    const duty=ctx.waDuties?.[day];
+    return (duty?.periods || []).map(row=>row.decision && duty.publicationAction ?
+      {...row,decision:row.decision+'\n'+duty.publicationAction} : row).sort((a,b)=>a.period-b.period);
+  };
   const time = (day, row) => dutyTime(row.period, ctx.waDuties[day], ctx.periodStarts);
   const sheet = button('View ' + date + ' as a table', () => {
     sheet.replaceWith(button('All duties', () => render()));
@@ -359,7 +363,7 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
       venue:row.venue || 'Venue not recorded'}));
     ui.render('My Relief Duties', rows, [
       ['period','Period'], ['time','Time'], ['className','Class / TG'], ['subject','Subject'],
-      ['venue','Venue'], ['assignedBy','Assigned by'], ['instruction','Instructions',instructionNote],
+      ['venue','Venue'], ['assignedBy','Assigned by',assignmentDetails], ['instruction','Instructions',instructionNote],
     ]);
     ctx.status([rows.length + ' published periods', date, rows.length && publicationText(ctx.waDuties[date])]
       .filter(Boolean).join(' · '));

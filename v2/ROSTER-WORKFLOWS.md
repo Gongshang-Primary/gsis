@@ -291,3 +291,11 @@ Review later changes per recipient and roster date. A new officer gets a first s
 Before accepting, check the lesson time and the recorded venue. When a peer arrangement changes, open My Relief Duties for the current periods. A partial cancellation lists the cancelled lessons and the remaining duties. Check long lists in Roster.
 
 In Daily Notify, review delivery for the teacher and roster date. A provider acceptance is separate from a teacher acknowledgement. Do not resend an accepted notice for the same assignment. Changing or releasing the duties again cannot settle an earlier submission whose outcome is unknown. Resolve it in dispatch history before reviewing the current duties.
+
+### Trace a decision for one roster date
+
+In My Relief Duties, use Why this duty? under Assigned By. Review the saved time and venue, who ran the original allocation, any applicable manual override and the separate publication action. This is a read only action. Acknowledgement remains a separate step.
+
+In Allocation log select the roster date and Download daily log. The plain text name uses the date in Singapore. For 2 January 2027 it is `2027 01Jan 02 - log.txt`. The file starts with the oldest publication visible to staff. Each later visible version follows with its own identifier and recorded evidence. The individual View log and Download text actions remain available. A local download is not proof of an upload.
+
+A retained choice keeps its original run. Counts cover recorded checks at selection, not every possible candidate. Do not infer that a missing check failed. The dated reviewer can inspect private revisions and recorded alternatives separately. Never use the current directory, rules or clock to fill gaps in older evidence.

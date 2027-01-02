@@ -87,6 +87,27 @@ function legacyTables(releases) {
   return ['today','upcoming','past'].map(key=>nodes['[data-duty-'+key+']'].innerHTML);
 }
 
+test('Staff open the saved reason only for the selected duty without acknowledging the release',async({page})=>{
+  const decision='Automatic selection | Remaining R 6\nRun by Test Allocator';
+  const rows=[{period:3,subject:'Art',className:'3A',assignedBy:'Auto allocation',decision},
+    {period:2,subject:'Music',className:'2A',assignedBy:'Officer',decision:'Manual override by <b>Test Officer</b>'}];
+  await open(page,{[monday]:{publication:'next',periods:rows,publicationAction:'Published by Test Publisher'}});
+  const table=tables(page);
+  const art=table.getByRole('row').filter({hasText:'Art'});
+  await art.getByText('Why this duty?').click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Run by Test Allocator');
+  await expect(dialog).toContainText('Published by Test Publisher');
+  await expect(dialog).not.toContainText('Test Officer');
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('button',{name:'View '+monday+' as a table'}).click();
+  await page.getByText('Why this duty?').first().click();
+  await expect(page.getByText('Manual override by <b>Test Officer</b>')).toBeVisible();
+  await expect(dialog.locator('b')).toHaveCount(0);
+  expect(await page.evaluate(()=>window.sent)).toEqual([]);
+});
+
 test('Classic date groups and all five duty columns retain their order, times, lesson lines and instructions',async({page})=>{
   const row={period:0,subject:'Art',className:'TG Blue',venue:'Studio',assignedBy:'Officer',
     instruction:'Read <b>Chapter 1</b>.\nSMC · Collect paper.'};

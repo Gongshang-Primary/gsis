@@ -291,12 +291,14 @@ function rosterStart(sql, user, revision, reviewDate, reviewUntil) {
 function rosterProjection(sql, data, user) {
   const profiles = contacts(sql);
   const inputs = rosterInputs(sql,data,user,profiles);
+  const currentDecisions=new Map();
+  const allocation=allocationView(sql,data,user,currentDecisions);
   return {
     ...inputs,
     ...dutyAudit(sql,user),
-    ...allocationView(sql,data,user),
+    ...allocation,
     timetableAbsences: timetableAbsences(sql,data,user,Date.now(),profiles),
-    waDuties: ownDuties(sql,data,user.email,profiles),
+    waDuties: ownDuties(sql,data,user.email,profiles,currentDecisions),
     waCancellations: ownCancellations(sql,data,user.email,profiles),
     issuedByDate: reviewClocks(sql,data,user),
     exchange: exchangeView(data,profiles,user,inputs.periodStarts,Date.now(),

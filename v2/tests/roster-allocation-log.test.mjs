@@ -105,7 +105,11 @@ test('Only the dated reviewer sees original choice, override, hidden publication
   assert.deepEqual(allocationView(sql,shifted,smc).allocationTrail,{});
   const response=state(staff);
   assert.equal(response.allocationLogs.length,1);
-  assert.doesNotMatch(JSON.stringify(response),/Restore automatic choice|Class continuity|Alex Tan/);
+  assert.doesNotMatch(JSON.stringify(response),/Restore automatic choice|Class continuity|Manual override by Alex Tan/);
+  const [p2,p4]=response.allocationLogs[0].text.split('\n\n').slice(1);
+  assert.doesNotMatch(p2,/Alex Tan/);
+  assert.match(p2,/Run by admin \| revision 5/);
+  assert.match(p4,/Run by Alex Tan \(SMC duty\) \| revision 1/);
   assert.ok(!JSON.stringify(response).includes(hidden));
   assert.equal(state(admin).data.allocationTrail,undefined);
 });
@@ -197,6 +201,45 @@ test('A scheduled draft has its own server identity, while missing legacy eviden
   assert.equal(events.length,2);
   assert.match(events[0].heading,/Scheduler.*revision 2.*6:29:00.*SGT/);
   assert.doesNotMatch(events[0].heading,/duty|admin/);
+});
+
+test('The daily file keeps released evidence from the selecting officer, manual editor and publisher', async t=>{
+  const {state,sql,save}=fixture(t);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','duty',
+    JSON.stringify({directoryName:'Test Allocator',email:smc.email}));
+  const operator={email:'other@gsps.edu.sg',role:'user'};
+  const data=readRoster(sql);
+  data.onDuty[date].push(operator.email);
+  data.days[date].staff.push({id:'D',name:'Private candidate',group:'EO',quota:'6',available:'4'});
+  writeRoster(sql,data);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','officer',
+    JSON.stringify({directoryName:'Test Officer',email:operator.email}));
+  save(smc,auto);
+  save(operator,reassign);
+  save(admin,publish);
+  const [first]=state().allocationLogs;
+  assert.match(first.text,/Run by Test Allocator \(SMC duty\) \| revision 1 .*SGT/);
+  assert.match(first.text,/Manual override by Test Officer \(SMC duty\) \| revision 2 .*SGT/);
+  assert.match(first.text,/Published by admin \| revision 3/);
+  assert.match(first.text,/P2 .*08:00 to 08:30/);
+  assert.match(first.text,/2 checks failed .*eligibility .*\(timetable\)/);
+  assert.doesNotMatch(first.text,/Teacher A|@|Personal note|forged|private|absent|alternative/i);
+  sql.exec('UPDATE contact_profiles SET data=json_set(data,\'$.directoryName\',\'Renamed\')');
+  save(smc,d=>auto(d,'fill-only'));
+  save(admin,publish);
+  const {dailyAllocationLog}=await import('../public/roster-daily-log.js');
+  const logs=state().allocationLogs;
+  const daily=dailyAllocationLog(logs,date);
+  assert.equal(daily.name,'2099 01Jan 05 - log.txt');
+  assert.deepEqual(logs[1],first);
+  assert.ok(daily.text.indexOf(first.text)>=0);
+  assert.ok(daily.text.indexOf(first.text)<daily.text.indexOf(logs[0].text));
+  assert.doesNotMatch(daily.text,/Renamed|fill-only/);
+  assert.deepEqual(dailyAllocationLog(logs,date),daily);
+  assert.deepEqual(state().allocationTrail,{});
+  assert.equal(state(smc).allocationTrail[date].length,5);
+  save(admin,d=>{d.visibility[date]=false;});
+  assert.equal(dailyAllocationLog(state().allocationLogs,date),null);
 });
 
 test('Only published decisions show selection evidence and authenticated overrides', (t) => {
@@ -359,7 +402,10 @@ test('Superseded private edits stay in day history and out of a new visible log'
   save(admin,publish);
   assert.match(JSON.stringify(trail()),/Class continuity/);
   assert.match(state().allocationLogs[0].text,/Approved explanation/);
-  assert.doesNotMatch(state().allocationLogs[0].text,/Class continuity|duty\.smc/);
+  const [p2,p4]=state().allocationLogs[0].text.split('\n\n').slice(1);
+  assert.doesNotMatch(p2,/Class continuity|duty\.smc/);
+  assert.doesNotMatch(p4,/Class continuity|Manual override/);
+  assert.match(p4,/Run by duty\.smc \| revision 1/);
 });
 
 test('Legacy logs disclose missing evidence and fabricated winners or private reasons are rejected', (t) => {
@@ -622,4 +668,21 @@ test('A missing publication header is explicit in the shared log and reviewer hi
   sql.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.header')");
   assert.match(state().allocationLogs[0].text,/publication details were not recorded/);
   assert.match(trail()[date].at(-1).heading,/publication details were not recorded/);
+});
+
+test('Daily history uses the roster date and archive order across month and year boundaries', async ()=>{
+  const {dailyAllocationLog}=await import('../public/roster-daily-log.js');
+  const row=(date,id,at)=>({date,id,at,text:'GSiS Roster | '+date+' | Publication '+id+'\n'});
+  const jan='2027-01-02',feb='2027-02-01',dec='2026-12-31';
+  const a=row(jan,'first','2028-04-01'),b=row(jan,'second','2001-01-01');
+  const logs=[b,row(feb,'other'),a,row(dec,'year')];
+  const result=dailyAllocationLog(logs,jan);
+  assert.deepEqual([feb,dec,jan].map(d=>dailyAllocationLog(logs,d).name).sort(),
+    ['2026 12Dec 31 - log.txt','2027 01Jan 02 - log.txt','2027 02Feb 01 - log.txt']);
+  assert.equal(result.text,dailyAllocationLog([a],jan).text+'\n'+b.text);
+  assert.deepEqual(dailyAllocationLog([...logs,a],jan),result);
+  assert.throws(()=>dailyAllocationLog([{...a,text:'Private run'}],jan),/Refresh/);
+  assert.throws(()=>dailyAllocationLog([...logs,{...a,text:a.text+'Revised'}],jan),/Refresh/);
+  assert.throws(()=>dailyAllocationLog(logs,'2027-02-29'),/valid roster date/);
+  assert.equal(dailyAllocationLog(logs,'2028-02-29'),null);
 });
