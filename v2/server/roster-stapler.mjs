@@ -728,7 +728,10 @@ function authority(sql,user,date,body,rights,now) {
   const status=decision==='approve'?'approved':decision==='reject'?'rejected':'revoked';
   sql.exec('UPDATE stapler_requests SET status=?,decidedBy=?,decidedAt=? WHERE id=?',status,user.email,now,row.id);
   if (comment.trim()) sql.exec('INSERT INTO stapler_comments(request,status,comment) VALUES(?,?,?)',row.id,status,comment.trim());
-  if (decision==='revoke') sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',date,row.email);
+  // A grant can predate the planner's own duty or administrator role.
+  // Revoking it must not take away their independent editing authority.
+  if (decision==='revoke' && !rights.sponsors.includes(row.email))
+    sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',date,row.email);
 }
 
 // Date summaries never include staff, lock owners, requesters or lesson content.

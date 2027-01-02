@@ -31,6 +31,17 @@ function workspace(source,bridge) {
   replace("s.ctx.api('operations',{operation:'stapler',date,absencesOnly:true,leaseSessionId})",
     's.ctx.absences(s.plan,s.currentAbsences)');
   replace("esc(periodLabel(p))+(s.data.canEdit?", "esc('P'+periodNumber(p))+'<br>'+esc(periodLabel(p).split(' · ').at(-1))+(s.data.canEdit?");
+  // Hidden scrollports cannot follow the visible grid until layout resumes.
+  replace("el.onscroll=()=>{s.scrollLeft=el.scrollLeft;",
+    "el.onscroll=()=>{if(!el.clientWidth)return;s.scrollLeft=el.scrollLeft;");
+  replace("classList.toggle('single-view',!s.views.teacher||!s.views.class);}",
+    "classList.toggle('single-view',!s.views.teacher||!s.views.class);alignViews(s);}");
+  replace("const min=Math.min(.45,40/Math.max(1,left.clientHeight));s.heightRatio=Math.max(min,Math.min(1-min,ratio));",
+    "s.heightRatio=dividerRatio(left,bar,ratio);");
+  replace("};resize(s.heightRatio);","};s.fitDivider=()=>resize(s.heightRatio);s.fitDivider();");
+  replace('function drawMeta(s){if(!live(s))return;', 'function drawMeta(s){if(!live(s))return;drawSelection(s);');
+  replace("else if(e.key==='Escape'){s.selected=null;drawTables(s);}",
+    "else if(e.key==='Escape'&&s.selected){e.preventDefault();clearSelection(s);}");
   replace('Baseline is available for comparison.', 'Starting day timetable available for comparison.');
   replace('Baseline comparison does not change the intended timetable. Original card provenance stays with the plan.',
     'Grey cards show the starting timetable. Later uploads do not change it. Compare lesson cells here. Review relief, suspensions and recess separately.');
@@ -50,6 +61,14 @@ function workspace(source,bridge) {
   replace("const head='<tr><th class=\"planner-name\"",
     "const individual=addMarkers(s,type,matCells,put);const head='<tr><th class=\"planner-name\"");
   replace("+old.map(t=>tileHtml(s,t,true))", "+(individual.get(key)||'')+old.map(t=>tileHtml(s,t,true))");
+  // Keep the original single drag target unless a comparison requires
+  // individual class rows. All fragments still move the whole level.
+  replace("if(group.visibleRows[0].id!==id||n!==group.period)return '';",
+    `if(n!==group.period)return '';
+    group.splitRows??=group.visibleRows.some(row=>group.periods.some(p=>oldCells.has(row.id+'|'+p)));
+    if(!group.splitRows&&group.visibleRows[0].id!==id)return '';`);
+  replace(`rowspan="'+group.visibleRows.length+'"`,`rowspan="'+(group.splitRows?1:group.visibleRows.length)+'"`);
+  replace("+'</div></div></td>';", "+'</div></div>'+recessComparison(s,group,id,oldCells)+'</td>';");
   replace("pit.map(t=>tileHtml(s,t)).join('')||", "pit.map(t=>tileHtml(s,t)).join('')+extraPit(s,q)||");
   replace("s.plan.tiles.filter(t=>t.location==='pit').length+' in Pit'",
     "(s.plan.tiles.filter(t=>t.location==='pit').length+s.ctx.controls.markers(s.plan).breaks.filter(b=>b.pit).length)+' in Pit'");

@@ -113,7 +113,7 @@ function checkClassNames(names) {
     'A single class name contains a slash or semicolon. Rename that class in the original planner before importing.');
 }
 
-export function nativePlan(options) {
+export function nativePlan(options,{separateIncomplete=false,individualLevels}={}) {
   const {date,staff,lessons,customClasses=[],emptyClasses=[],formLevels}=options;
   check(lessons.length || customClasses.length || emptyClasses.length || options.ends || staff.some(p=>p.guest),'Add a lesson or class before downloading recovery JSON.');
   const {periods:slots,endOfDayMinutes}=planTiming(options);
@@ -153,7 +153,7 @@ export function nativePlan(options) {
       const def=recessDefaults.find(r=>r.level===level);
       // Legacy allows a single default per level. Keep overrides in a
       // separate V2 index instead of inventing a level or losing changes.
-      if (!level || ![base,now].every(span=>continuous(span.map(p=>slots[p]))) ||
+      if (!level || individualLevels?.has(level) || ![base,now].every(span=>continuous(span.map(p=>slots[p]))) ||
           (def && (def.startMinutes!==startMinutes || def.endMinutes!==endMinutes)) ||
         slots[now.at(-1)].endMinutes-slots[now[0]].startMinutes!==durationMinutes) {
         v2Recesses.push({id,classId:cls.id,...alias,periods:row.periods,defaultPeriods:row.defaultPeriods,venue,
@@ -210,8 +210,12 @@ export function nativePlan(options) {
   // level with a default. Never demote a form to make an incomplete level fit.
   if (formLevels) {
     const marked=new Set(tiles.filter(t=>t.kind==='recess').map(t=>t.classIds[0]));
-    check(classes.every(c=>!c.traditional || marked.has(c.id) || !recessDefaults.some(d=>d.level===c.level)),
-      'This level has individual or missing class breaks. Keep the form levels with V2 recovery.');
+    const missing=new Set(classes.filter(c=>c.traditional && !marked.has(c.id) &&
+      recessDefaults.some(d=>d.level===c.level)).map(c=>c.level));
+    // Only the embedded editor has separate V2 controls for these breaks.
+    // Retry once, keeping complete cohorts and the full form catalogue.
+    if (missing.size && separateIncomplete) return nativePlan(options,{individualLevels:missing});
+    check(!missing.size,'This level has individual or missing class breaks. Keep the form levels with V2 recovery.');
   }
   const names=classes.map(c=>legacyClassKey(c.name));
   check(classes.length<=1000 && new Set(names).size===names.length,'Native recovery requires distinct class names. Check for aliases such as 4A and P4A.');

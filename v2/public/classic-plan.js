@@ -173,20 +173,7 @@ function nativeGrid(data) {
   const options={date,staff,lessons,customClasses,formLevels,emptyClasses:[...known.values()].slice(customClasses.length),
     starts:times.periods.map(p=>clock(p.startMinutes)),ends:times.periods.map(p=>clock(p.endMinutes)),
     endOfDayMinutes:times.endOfDayMinutes};
-  let plan;
-  try { plan=nativePlan(options); }
-  catch (error) {
-    // A Classic default requires every form at that level to have a
-    // matching break. Preserve individual V2 settings outside the grid.
-    if (!error.message.includes('individual or missing class breaks')) throw error;
-    plan=nativePlan({...options,formLevels:[]});
-    const grades=new Map(formLevels.map(f=>[legacyClassKey(f.name),f.level]));
-    for (const c of plan.classes) if (grades.has(legacyClassKey(c.name))) {
-      c.traditional=true;
-      c.level=grades.get(legacyClassKey(c.name));
-    }
-  }
-  return plan;
+  return nativePlan(options,{separateIncomplete:true});
 }
 
 function projection(data,model) {

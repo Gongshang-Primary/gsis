@@ -803,7 +803,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   const key = [tab.epoch,actor,role,date].join('|');
   if (!drafts.has(ctx)) drafts.set(ctx,new Map());
   const cache = drafts.get(ctx);
-  let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog;
+  let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog, expiredRenewal;
   let refreshWeeklyLoad, refreshPlacement, savingLocally;
   let undo = [], redo = [], recovery, recoveryIssue='', interrupted, outcome;
   const live = ()=>active && page.isConnected && tab.active() &&
@@ -1022,10 +1022,25 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   }
   function lostLock() {
     if (!live()) return;
+    // A renewal may have succeeded on the server while its reply is
+    // still in transit. Release only our token. Never detach a save.
+    if (busy?.action==='renew') {
+      expiredRenewal=busy;
+      busy=false;
+      host.inert=false;
+      release(token);
+      // The outstanding reply may be a sponsorship denial. Keep the
+      // recoverable copy private until a fresh read verifies access.
+      state=null;
+      absences.accept(null);
+    }
     stopLock();
-    if (state) state.weeklyLoad=undefined;
+    if (state) {
+      state.lock=null;
+      state.weeklyLoad=undefined;
+    }
     currentDialog?.close();
-    classic?.block('Editing expired. Review your local draft in Plan management.');
+    classic?.block('Editing expired. Go to Plan management and refresh the plan to check access.');
     tell('Editing expired. Refresh the plan and start editing again.',true);
     draw();
   }
@@ -1068,6 +1083,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     }
     absences.accept(result);
     state = result;
+    expiredRenewal=undefined;
     lease();
   }
 
@@ -1077,7 +1093,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     if (!live() || busy) return;
     const locked = ['configure','rename','save','validate','preview','revert','confirm','apply','renew','release'].includes(action);
     if (locked && !mine()) return lostLock();
-    busy = action;
+    const request=busy={action};
     host.inert = true;
     const quiet = action === 'renew';
     if (!quiet) tell(action === 'read' ? 'Loading plan…' : 'Checking plan…');
@@ -1112,12 +1128,18 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       const result = await ctx.stapler({date,action,...extra,
         ...(action==='acquire' ? reviewedClock() : {}),
         ...(['read','acquire'].includes(action) ? {tabRecovery:true} : {})});
-      if (!live()) {
+      if (!live() || request!==busy) {
         if (action === 'acquire') release(result.token);
         return;
       }
       if (quiet) {
-        if (!token || !result.canEdit || !result.lock) return lostLock();
+        if (!result.canEdit) {
+          closeClassic();
+          accept(result,action);
+          draw();
+          return;
+        }
+        if (!mine() || result.lock?.owner!==actor || !(result.lock.expiresAt>Date.now())) return lostLock();
         if (result.canApply!==state.canApply || !!clockChanged(result)!==!!clockChanged(state)) {
           closeClassic();
           accept(result,action);
@@ -1170,8 +1192,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       draw();
       return true;
     } catch (error) {
-      if (!live()) return;
       const denied = error.status === 403 || error.status === 401;
+      if (!live() || (request!==busy && !(denied && request===expiredRenewal))) return;
       const conflict = error.status === 409;
       if (tracked && error.status>=400 && error.status<500 && !denied) {
         interrupted=undefined;
@@ -1188,7 +1210,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         absences.accept(null);
         host.replaceChildren();
         if (denied) clearDraft();
-        if (old && !denied) {
+        if (old && !denied && quiet) release(old);
+        else if (old && !denied) {
           try { await ctx.stapler({date,action:'release',token:old}); } catch { /* lease expires */ }
         }
         if (conflict && live()) {
@@ -1206,8 +1229,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       tell((unclear ? 'Could not verify the result. Refresh before retrying. ' : '') + error.message,true);
       draw();
     } finally {
-      busy = false;
-      host.inert = false;
+      if (request===busy) {
+        busy = false;
+        host.inert = false;
+      }
     }
   }
 
@@ -1822,7 +1847,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   function canLeave() {
     if (!live()) return true;
     if (classic && !classic.canLeave()) return false;
-    if ((busy && !['read','renew'].includes(busy)) || (savingLocally && savingLocally===cache.get(key))) {
+    if ((busy && !['read','renew'].includes(busy.action)) || (savingLocally && savingLocally===cache.get(key))) {
       tell('Wait for the current plan check or save before leaving this date.',true);
       return false;
     }

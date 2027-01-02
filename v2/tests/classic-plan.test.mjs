@@ -460,3 +460,37 @@ test('Stored literal custom names stay distinct from slash memberships and group
     {...lessons[1],pit:true,className:'Music/Theatre',groupOnly:true},...lessons.slice(2)]);
   assert.throws(()=>save(apply(plan,{type:'addClass',class:{name:'New/Class'}}),input),/setup/);
 });
+
+for (const variant of ['complete','missing','divergent']) test(
+  'An independent P5 cohort remains movable when P4 breaks are '+variant,async()=>{
+    const {seedBreaks}=await import('../server/stapler-recess.mjs');
+    const emptyClasses=['4A','4B','5A','5B'];
+    const formLevels=emptyClasses.map(name=>({name,level:Number(name[0])}));
+    const day={date,formClasses:formLevels,baselineRecess:{4:[4],5:[4]}};
+    const rows=[
+      lesson('math',{className:'5A',subject:'Math',teachers:['T0'],periods:'5'}),
+      lesson('music',{className:'4B',teachers:['T1'],periods:variant==='missing'?'4':'2'}),
+    ];
+    const lessons=seedBreaks(day,rows).map(row=>variant==='divergent' && row.recess && row.className==='4B'
+      ? {...row,periods:'7',defaultPeriods:'7'} : row);
+    const input={...data,emptyClasses,formLevels,startLessons:rows,lessons};
+    const plan=to(input), groups=model.recessGroups(plan);
+    const fifth=groups.find(g=>g.level===5);
+    assert.deepEqual(fifth?.classIds,['form:5a','form:5b']);
+    if (variant==='complete') assert.equal(groups.find(g=>g.level===4).classIds.length,2);
+    const moved=apply(plan,{type:'recessLevelMove',tileId:fifth.tileId,period:5});
+    const result=save(moved,input);
+    assert.deepEqual(result.lessons.filter(r=>r.className.startsWith('4')),lessons.filter(r=>r.className.startsWith('4')));
+    assert.deepEqual(result.lessons.filter(r=>r.recess && r.className.startsWith('5')).map(r=>[r.periods,r.defaultPeriods]),
+      [['5','4'],['5','4']]);
+    assert.equal(result.lessons.find(r=>r.id==='math').periods,'4');
+    const reopened=to({...input,...result});
+    assert.equal(model.recessGroups(reopened).find(g=>g.level===5)?.period,5);
+    assert.deepEqual(save(plan,input).lessons,lessons);
+    const options={...input,...result,starts:schoolPeriodStarts};
+    const {plan:file}=recoveryPlan(options);
+    const restored=restorePlan(copy(file),options);
+    assert.deepEqual(restored.formLevels,formLevels);
+    assert.deepEqual(restored.lessons.map(r=>[r.id,r.className,r.periods,r.defaultPeriods]),
+      result.lessons.map(r=>[r.id,r.className,r.periods,r.defaultPeriods]));
+  });

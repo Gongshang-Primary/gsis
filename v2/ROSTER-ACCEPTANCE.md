@@ -1,5 +1,15 @@
 # Roster release acceptance
 
+## Signed in review and recovery · 2 January 2027 SGT
+
+Dot 381A and 417A reopened V2 after the earlier sign in failure. The screen identified V2. Cloudflare independently reported version 180 from [PR 417](https://github.com/Gongshang-Primary/gsis/pull/417). Read the partial results below as hosted observations at 1363 by 936. They do not verify the later repairs.
+
+1. The 4 January Odd week upload preview showed 96 teachers, 41 class rows and 400 lessons. Both panes aligned across P0 to P16. Clearing filters restored the rows. No saved plan was available. Verify a changed lesson and its grey original on a synthetic copy.
+2. Selecting 4 January kept Saturday 2 January in My Relief Duties. Both rows were blank and aligned, with no active teaching link. A populated personalised comparison still needs an authorised session with published work.
+3. Report Absence showed two selected teachers, adjacent and separate lesson fields, blank instructions and a matching availability header. Discard cleared the form. No eligible colleague appeared. The catalogue showed one upload and 48 dated days. Teacher and class Odd and Even tables had seven rows and 18 columns at P16. No import, activation or report was submitted.
+4. In the [planner tests](tests/stapler-workload.spec.js) delay a renewal through expiry. Return to Plan management, reacquire the date and recover the Card Pit. Deliver the old success and error separately. Neither may replace the new lock. Revoke an old grant after a planner joins the duty team and separately while they still rely on the grant.
+5. Hide each pane in turn. Scroll horizontally, restore it and check P9 against P9. Move the divider to both limits. Verify the first recess title below the class heading. Filter away the selected card and clear the selection. Move a complete level beside an incomplete one and restore the downloaded plan. Check a displaced lesson in both panes with comparison on and off.
+
 ## Reading incomplete allocation evidence · 2 January 2027 SGT
 
 1. Use [My Relief Duties](tests/roster-personal-day.spec.js) on a released test day. Compare the upper row against the dated duty table. Both must show the same P3 lesson. Read the ordinary timetable below it. Do not treat a blank weekend as a working date.
@@ -11,20 +21,20 @@ Use [the nested v0.9.9y paths](ROSTER-WORKFLOWS.md) for each numbered row. Each 
 
 | Legacy function | Candidate scope and required checks | Legacy browser | Hosted candidate | End to end |
 |---|---|---|---|---|
-| 1. **Report Absence** | Chips, relief choice, reasons, P0 to P16, grouped notes and availability grid in 376. Check repeated review, change teacher, replace and remove cover, close versus Keep, stale choice rejection and exactly one receipt. | Sampled | Pending | Pending |
+| 1. **Report Absence** | Chips, relief choice, reasons, P0 to P16, grouped notes and availability grid in 376. Check repeated review, change teacher, replace and remove cover, close versus Keep, stale choice rejection and exactly one receipt. | Sampled | Partial · Two teachers, notes and 17 periods. No eligible colleague | Pending |
 | 2. **Manage reported absences** | Own records and matching selection. Verify edit and cancellation after confirmation, instruction edits and export scope. | Pending | Pending | Pending |
 | 3. **Assign Relief** | Manual assign, clear, combine and no relief. Check automatic return, rerun protection, dated officer attribution and published difference. | Sampled | Pending | Pending |
 | 4. **Daily Notify** | Quiet, changed and all recipients. Compare preview counts, quiet visibility, delivery failures and acknowledgement without sending live messages. | Sampled | Pending | Pending |
 | 5. **Absences by Date** | School scope and review. Verify both legacy tabs, date filter, assigned relief detail and restricted access. | Sampled | Pending | Pending |
 | 6. **Manage Ad-hoc relief** | Dated availability. Check new versus existing contact, partial day removal, expiry and private duties link. | Sampled | Pending | Pending |
-| 7. **Stapler** | 372 to 376 add dates, past view, sponsor and revision controls. Check grant and rejection for one date, abandoned locks, rename and recovery. 381 adds custom staff, periods, cards, mats, Pit and file exchange. Verify native recovery and Classic 4.3 separately. Classic export supports continuous whole class and teacher mats in 387. Check unsupported ranges and group mats separately. | Pending | Pending | Pending |
+| 7. **Stapler** | 372 to 376 add dates, past view, sponsor and revision controls. Check grant and rejection for one date, abandoned locks, rename and recovery. 381 adds custom staff, periods, cards, mats, Pit and file exchange. Verify native recovery and Classic 4.3 separately. Classic export supports continuous whole class and teacher mats in 387. Check unsupported ranges and group mats separately. | Pending | Partial · Upload, panes, filters and Pit count. No saved plan | Pending |
 | 8. **WhatsApp Inbox** | Check paging, media retry, stale threads, templates, receipt state and access loss. Evaluate 371 separately. | Sampled | Pending | Pending |
 | 9. **Check Availability** | Compare two teachers across absent free periods, suspended lessons and refreshed dates. | Sampled | Pending | Pending |
-| 10. **Timetable** | 378 provides both weeks and a dated STAPLER comparison. Verify a manual parity override. 381 separates Class and TG lookups for explicit combined labels. Check weekly export separately. | Sampled | Pending | Pending |
+| 10. **Timetable** | 378 provides both weeks and a dated STAPLER comparison. Verify a manual parity override. 381 separates Class and TG lookups for explicit combined labels. Check weekly export separately. | Sampled | Partial · Both full weeks, teacher and class. P12 and P16 | Pending |
 | 11. **Daily Updates** | Compare visible assignments before and after replacement. Check hidden snapshots and teacher acknowledgement. | Sampled | Pending | Pending |
 | 12. **Statistics** | Compare filtered and unfiltered totals, detail and export. Historical cumulative reporting remains open. | Pending | Pending | Pending |
-| 13. **Baseline Timetable** | Catalogue, radio clash resolution, optional preview and restore. Check holiday defaults, activation, skip, duplicate save and venue conflict warning. | Pending | Pending | Pending |
-| 14. **My Relief Duties** | Recipient Accept and Decline exist. Exercise request after SMC confirmation, withdrawal, obsolete request, actual duty after publication and instruction privacy. | Pending | Pending | Pending |
+| 13. **Baseline Timetable** | Catalogue, radio clash resolution, optional preview and restore. Check holiday defaults, activation, skip, duplicate save and venue conflict warning. | Pending | Partial · Catalogue only. No changes | Pending |
+| 14. **My Relief Duties** | Recipient Accept and Decline exist. Exercise request after SMC confirmation, withdrawal, obsolete request, actual duty after publication and instruction privacy. | Pending | Partial · Aligned empty Saturday. No linked timetable | Pending |
 | 15. **Learn about Auto Allocation** | 374 adds attribution and a copyable explanation. Compare automatic, manual overwrite and peer choices against the recorded actor, date and rules. | Pending | Pending | Pending |
 | 16. **Recess Regression** | Check recess exceptions on two dates, draft impact, reset and cancel. | Pending | Pending | Pending |
 | 17. **SMC Duty Roster** | Check dated team changes, home display and denial on the following date. | Pending | Pending | Pending |
