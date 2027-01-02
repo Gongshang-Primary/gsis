@@ -76,16 +76,16 @@ export function ownDuties(sql, data, email, directory, currentDecisions) {
     const publication = revisions.get(date);
     if (data.visibility?.[date] !== true || !publication) continue;
     const assigned = rows.filter(r => r.coverStaffId === id);
-    if (assigned.length) own.push({ date, publication, assigned });
+    own.push({ date, publication, assigned });
   }
   // Load only the teacher's current visible publications. Bound the SQL
   // parameters independently of the number of days in the school archive.
   for (let offset = 0; offset < own.length; offset += 80) {
     const batch = own.slice(offset, offset + 80);
-    const marks = batch.map(() => '(?)').join(',');
+    const marks = batch.map(({assigned}) => assigned.length?'(?,1)':'(?,0)').join(',');
     const saved = new Map();
     for (const row of sql.exec(
-      `WITH selected(publication) AS (VALUES ${marks}), target(staff) AS (VALUES (?))
+      `WITH selected(publication,assigned) AS (VALUES ${marks}), target(staff) AS (VALUES (?))
        SELECT s.publication, d.rules, CASE WHEN l.shared=1 AND json_valid(l.detail) THEN
            CASE WHEN json_type(l.detail,'$.assignedBy')='array' THEN json_extract(l.detail,'$.assignedBy') END
          END AS authors,
@@ -98,6 +98,7 @@ export function ownDuties(sql, data, email, directory, currentDecisions) {
            CASE WHEN json_type(p.detail,'$.omissions')='array' THEN json_extract(p.detail,'$.omissions') END
          END AS omissions,
          l.id IS NOT NULL OR EXISTS(SELECT 1 FROM contact_legacy_accounts) AS frozen,
+         CASE WHEN json_valid(p.detail) THEN json_extract(p.detail,'$.timetableChanged') END AS timetableChanged,
          a.publication IS NOT NULL AS acknowledged, a.at AS acknowledgedAt,
          (SELECT json_extract(v.value,'$[1].hours') FROM json_each(b.origins) v
           WHERE json_extract(v.value,'$[0]')=target.staff LIMIT 1) AS changes
@@ -107,11 +108,13 @@ export function ownDuties(sql, data, email, directory, currentDecisions) {
        LEFT JOIN roster_logs l ON l.id=s.publication
        LEFT JOIN roster_personal_links p ON p.publication=s.publication AND p.staff=target.staff
        LEFT JOIN contact_legacy_accounts old ON old.staff=target.staff
-       LEFT JOIN wa_ack a ON a.publication=s.publication AND a.staff=target.staff`,
+       LEFT JOIN wa_ack a ON a.publication=s.publication AND a.staff=target.staff
+       WHERE s.assigned=1 OR (json_valid(p.detail) AND json_extract(p.detail,'$.timetableChanged')=1)`,
       ...batch.map(entry => entry.publication), id,
     )) saved.set(row.publication, row);
     for (const { date, publication, assigned } of batch) {
       const state = saved.get(publication);
+      if (!state) continue;
       if (state.linked ? state.linkedEmail !== email : state.frozen && state.legacyEmail !== email) continue;
       const rules = state.rules ? JSON.parse(state.rules) : [];
       const omissions = new Set(state.omissions ? JSON.parse(state.omissions) : []);
@@ -148,7 +151,7 @@ export function ownDuties(sql, data, email, directory, currentDecisions) {
               assigned.some(row=>row.period===period)) earlierHours[period] = before;
         }
       }
-      result[date] = { publication, periods, acknowledged: !!state.acknowledged, ...(!state.linked && {legacyAccount:true}),
+      result[date] = { publication, periods, ...(state.timetableChanged && {timetableChanged:true}), acknowledged: !!state.acknowledged, ...(!state.linked && {legacyAccount:true}),
         ...(log && {publicationAction:log.header}),
         ...(Object.keys(earlierHours).length && {earlierHours}),
         ...(periodTimes && {periodTimes}),
@@ -371,6 +374,7 @@ export async function whatsapp(school, user, body, send = fetch) {
 }
 
 const forTeacher = new Set([
+  'stapler_timetable',
   'mutual_override',
   'relief_assignment',
   'relief_updated',
@@ -444,13 +448,18 @@ function releaseSettings(sql) {
   return {prefs:preferences(sql), contacts:contacts(sql), catalog:catalogue(sql), masked};
 }
 // Run in the same transaction as the source edit. Pending records are rechecked on dequeue.
-export function changeNotices(sql, module, data, previous, actor, revision, now = Date.now(), env = {}) {
+export function changeNotices(sql, module, data, previous, actor, revision, now = Date.now(), env = {}, releaseAbsence=false) {
   const record = module === 'roster' && data.archive?.[previous.archive?.length || 0];
   const explicit = record && record.noticeMode !== undefined;
-  const settings = explicit && record.noticeMode !== 'quiet' && config(sql).enabled && releaseSettings(sql);
+  const settings = explicit && (record.noticeMode==='quiet'
+    ? (previous.days?.[record.date]?.staplerDate ? {contacts:contacts(sql),prefs:preferences(sql)} : undefined)
+    : config(sql).enabled && releaseSettings(sql));
   const reviewed = explicit && reviewedPublication(sql,previous,record,actor,now,settings);
   if (module === 'roster') cancelHiddenNotices(sql,previous,data);
-  const releases = module === 'roster' && carryAcknowledgements(sql, previous, data);
+  const withdrawal=releaseAbsence && ((last,staff,origin)=>first(sql,
+    'SELECT at FROM wa_ack WHERE publication=? AND staff=?',last.id,staff) ? 'ack' :
+    dutyReceipt(sql,last.date,origin.id,staff,last.id,origin.previous)?.status);
+  const releases = module === 'roster' && carryAcknowledgements(sql, previous, data,record?.id,reviewed?.morning,withdrawal);
   if (module === 'venues') {
     const whatsApp = config(sql).enabled;
     const mail = venueMailConnected(env);
@@ -512,7 +521,7 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
     const chosen = explicit && record.date === date;
     const skipPublication = chosen || (!releases.has(date) && latest(previous,date) === publication);
     enqueue(sql, rosterNotices({ ...options, revision, mode: 'diff', skipPublication }), data, actor);
-    if (chosen) enqueue(sql, reviewed, data, actor);
+    if (chosen) enqueue(sql, reviewed.jobs, data, actor);
     else if (releases.has(date)) {
       const extra = directionNotices(options, publishedRules(sql, publication), publishedRules(sql, prior?.id));
       enqueue(sql, extra, data, actor);
@@ -1187,6 +1196,9 @@ async function dailyNotices(school, user, body, now) {
   const previousRows = audience.priorRows(priorRows || [],data.published[date]);
   const resolver = noticeDirectory(options.contacts);
   const jobsByStaff = jobs => new Map(jobs.map(job => [job.recipient.id,job]));
+  const timetableNotices=new Map([...origins].filter(([,o])=>o.morning?.active)
+    .map(([id,o])=>[id,o.morning.summary]));
+  if (prefs.enabled.includes('stapler_timetable')) options.timetableNotices=timetableNotices;
   const jobs = jobsByStaff(rosterNotices({ ...options, mode:'resend' }));
   // For older releases without visibility evidence, keep individual review.
   // The absence of a known predecessor is not evidence of a first publication.
@@ -1206,6 +1218,10 @@ async function dailyNotices(school, user, body, now) {
   for (const row of priorRows || []) {
     const id = row.coverStaffId;
     if (id && !groups.has(id)) groups.set(id,{ id, name:row.cover, periods:[] });
+  }
+  for (const id of timetableNotices.keys()) {
+    if (!groups.has(id)) groups.set(id,{id,name:directory.find(p=>p.id===id)?.name || 'Teacher',periods:[]});
+    groups.get(id).timetableChanged=true;
   }
   const priorJobs = new Map();
   for (const [staff,origin] of origins) {
@@ -1239,7 +1255,9 @@ async function dailyNotices(school, user, body, now) {
       audience.canUsePrivateLink(row.id,row.periods.length>0);
     if (date < singapore(now)) problem = 'Expired';
     else if (external) problem = privateDutyReason(row.periods.length);
-    else if (!audience.canNotifyDuty(row.id,row.periods.length>0)) problem = accountWarning;
+    else if (row.timetableChanged && !row.periods.length && !options.timetableNotices) problem='Timetable category off';
+    else if (row.timetableChanged && !row.periods.length && date!==singapore(now)) problem='Review on the duty date';
+    else if (!audience.canNotifyDuty(row.id,row.timetableChanged || row.periods.length>0)) problem = accountWarning;
     else if (!job) problem = 'Check contact or shared number';
     else if (!prefs.enabled.includes(job.templateKey)) problem = 'Category off';
     else if (!enabled) problem = 'Dispatch off';
@@ -1250,9 +1268,13 @@ async function dailyNotices(school, user, body, now) {
         problem = e.message;
       }
     }
-    const status = held.get(row.id) || manual?.status || prior?.status || 'No send recorded';
+    // A provider failure on this delivery overrides the provisional
+    // accepted state. Only individual review can reconsider a failed job.
+    const alreadyShown=prior?.status!=='failed' && origins.get(row.id)?.morning?.alreadyShown;
+    const status = held.get(row.id) || manual?.status || prior?.status ||
+      (alreadyShown?'Earlier notice or acknowledgment':'No send recorded');
     const canSend =
-      !problem &&
+      !alreadyShown && !problem &&
       !manual &&
       !acknowledged &&
       ['No send recorded','cancelled','blocked','failed'].includes(status);

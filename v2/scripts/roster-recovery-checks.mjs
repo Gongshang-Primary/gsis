@@ -3,6 +3,7 @@ import { validReportNote } from '../public/roster-report-size.js';
 import { schoolInterval } from '../public/roster-period-time.js';
 import { alignedDecisions, publicationAuthors } from '../server/roster-allocation-log.mjs';
 import { readInterval } from '../server/roster-duty-times.mjs';
+import { verifyMorningNote, frozenMorning } from '../server/roster-morning.mjs';
 import { rowKey } from '../server/wa-roster.mjs';
 import { checkOpeningRecord } from '../server/roster-opening-ledger.mjs';
 import {validateSavedPattern} from '../server/roster-source-evidence.mjs';
@@ -534,7 +535,8 @@ function personalLinks(table,projected,sql,links=table('roster_personal_links'))
     claim(publication,'email',email);
     // Older published Roster dates can contain P17 to P39 even though new
     // STAPLER plans are limited to the configured P0 to P16 timetable.
-    check(link && Object.keys(link).every(k=>['alias','baseline','absent','openingR','usual','baselineTimes'].includes(k)) &&
+    check(link && Object.keys(link).every(k=>['alias','baseline','absent','openingR','usual','baselineTimes','timetableChanged','omissions'].includes(k)) &&
+      (!Object.hasOwn(link,'timetableChanged') || (link.timetableChanged===true && day.staplerDate===day.date && day.baseline)) &&
       (!Object.hasOwn(link,'openingR') || (Number.isFinite(link.openingR) && link.openingR>=0 && link.openingR<=100)) &&
       Array.isArray(link.absent) && new Set(link.absent).size===link.absent.length &&
       link.absent.every(n=>Number.isInteger(n) && n>=0 && n<40));
@@ -665,14 +667,121 @@ function publicationClocks(table,saved) {
   return clocks;
 }
 
-function dutyBases(table,saved,prior) {
+function dutyBases(table,saved,prior,projected) {
   const clocks=publicationClocks(table,saved);
-  const owners=new Map(table('roster_personal_links').map(r=>[byDay(r.publication,r.staff),r.email]));
+  const links=table('roster_personal_links');
+  const owners=new Map(links.map(r=>[byDay(r.publication,r.staff),r.email]));
+  const byPublication=new Map();
+  for (const {publication,staff,detail} of links) {
+    if (!byPublication.has(publication)) byPublication.set(publication,new Map());
+    byPublication.get(publication).set(staff,JSON.parse(detail));
+  }
+  const rules=new Map(table('roster_directions').map(r=>[r.publication,JSON.parse(r.rules)]));
+  const marked=new Map();
+  const latestVisible=new Map();
+  for (const record of saved.values()) if (prior.has(record.id)) latestVisible.set(record.date,record.id);
+  const bases=new Map(table('roster_duty_basis').map(row=>[row.day,row.publication]));
+  for (const {publication,staff,detail} of links) {
+    const link=JSON.parse(detail);
+    if (!Object.hasOwn(link,'omissions')) continue;
+    const record=saved.get(publication);
+    check(Array.isArray(link.omissions) && unique(link.omissions) && link.omissions.every(text));
+    // Before removed duties were pruned, absence releases could inherit
+    // an omission. Trace that choice to the same login and original duty.
+    for (const id of link.omissions) {
+      let issued=record;
+      while (!issued.rows.some(row=>row.id===id && row.coverStaffId===staff)) {
+        check(issued.noticeMode===undefined);
+        issued=[...saved.values()].slice(0,issued.i).findLast(r=>r.date===record.date);
+        check(issued && owners.get(byDay(issued.id,staff))===owners.get(byDay(publication,staff)) &&
+          byPublication.get(issued.id)?.get(staff)?.omissions?.includes(id));
+      }
+    }
+  }
+  for (const row of links) if (JSON.parse(row.detail).timetableChanged===true) {
+    if (!marked.has(row.publication)) marked.set(row.publication,new Set());
+    marked.get(row.publication).add(row.staff);
+  }
+  for (const {publication,staff} of table('wa_ack')) if (marked.has(publication))
+    check(marked.get(publication).has(staff) || saved.get(publication)?.rows.some(row=>row.coverStaffId===staff));
+  for (const [date,id] of latestVisible) if (marked.has(id)) check(bases.get(date)===id);
+  // Reconstruct the exact columns the teacher could read. Assignment
+  // identifiers stay private to the server. Compare them using the frozen
+  // demand IDs and shared cohort membership, never today's staff directory.
+  const issued=new Map();
+  function original(id,staff) {
+    if (!issued.has(id)) {
+      const materials=frozenMorning(saved.get(id),projected.get(id),clocks.get(id),
+        byPublication.get(id),rules.get(id),new Map());
+      for (const item of materials.values()) if (!item.issue) item.cells=JSON.parse(item.signature);
+      issued.set(id,materials);
+    }
+    return issued.get(id).get(staff);
+  }
+  function matches(id,staff,p,cell) {
+    const source=original(id,staff);
+    if (!source || source.issue) return false;
+    const [time,lesson,cover]=source.cells[p];
+    if (time!==cell[0] || !same(lesson,cell[1])) return false;
+    if (!cover || !cell[2]) return cover===cell[2];
+    if (!same(cover.slice(1),cell[2].slice(1))) return false;
+    const record=saved.get(id);
+    const row=record.rows.find(r=>r.coverStaffId===staff && r.period===p);
+    const ids=cell[2][0];
+    if (row.id.startsWith('recess:')) return !ids.length;
+    const group=record.sharedAbsences?.[row.id];
+    return group ? ids.length && unique(ids) && ids.every(x=>group.includes(x)) :
+      ids.length===1 && row.id.endsWith('_'+p+':'+ids[0]);
+  }
+  function evidence(id,staff,note) {
+    if (note.material) {
+      const actual=original(id,staff);
+      check(actual && !actual.issue && same(actual.timetablePeriods,note.material.timetablePeriods) &&
+        same(actual.absentPeriods,note.material.absentPeriods) &&
+        JSON.parse(note.material.signature).every((cell,p)=>matches(id,staff,p,cell)));
+    }
+    // An exposure can combine several earlier releases where the teacher
+    // was present for different periods. A hidden draft is never proof.
+    if (!note.seen) return;
+    const cells=JSON.parse(note.seen.signature);
+    const unseen=new Set(cells.map((_,i)=>i).filter(p=>!note.seen.absentPeriods.includes(p)));
+    for (let earlier=prior.get(id); earlier && unseen.size; earlier=prior.get(earlier)) {
+      if (owners.get(byDay(earlier,staff))!==owners.get(byDay(id,staff))) break;
+      if (!marked.get(earlier)?.has(staff)) continue;
+      for (const p of unseen) if (!original(earlier,staff).absentPeriods?.includes(p) &&
+        matches(earlier,staff,p,cells[p])) unseen.delete(p);
+    }
+    check(!unseen.size);
+  }
   const acknowledged=new Set(table('wa_ack').map(r=>byDay(r.publication,r.staff)));
   const iso=value=>text(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
   for (const {publication,day,origins} of table('roster_duty_basis')) {
     const current=saved.get(publication), entries=JSON.parse(origins);
     check(current.date===day && Array.isArray(entries) && unique(entries.map(entry=>entry[0])));
+    const pending=new Set(marked.get(publication));
+    for (const [staff,origin] of entries) {
+      const owner=id=>owners.get(byDay(id,staff));
+      const account=owner(publication);
+      if (origin.morning) {
+        check(account && owner(origin.id)===account);
+        verifyMorningNote(origin.morning,day,staff,clocks.get(publication),current.rows);
+        evidence(publication,staff,origin.morning);
+        check(origin.morning.active===pending.delete(staff));
+      }
+      if (!origin.morning && !Object.hasOwn(origin,'coverCancelledBy')) continue;
+      // Verify a cancellation only through the visible releases for this
+      // same login. A partial removal has at least one remaining duty.
+      const assigned=id=>saved.get(id)?.rows.some(r=>r.coverStaffId===staff);
+      let cancelled,id=publication;
+      while (account && !assigned(id)) {
+        const before=prior.get(id);
+        if (!before || owner(before)!==account) break;
+        if (assigned(before)) { cancelled=id; break; }
+        id=before;
+      }
+      check(cancelled===origin.coverCancelledBy);
+    }
+    check(!pending.size);
     for (const entry of entries) {
       check(Array.isArray(entry) && entry.length===2);
       const [staff,origin]=entry, source=saved.get(origin.id);
@@ -744,7 +853,7 @@ function publications(table,data,sql) {
     if (row.prior) check(saved.get(row.prior).date===row.day && saved.get(row.prior).i<current.i);
     prior.set(row.publication,row.prior);
   }
-  dutyBases(table,saved,prior);
+
   for (const row of table('roster_directions')) check(saved.has(row.publication) && Array.isArray(JSON.parse(row.rules)));
   for (const row of table('wa_ack')) check(saved.has(row.publication) && text(row.staff));
   for (const row of table('roster_edits')) check(date(row.date) && JSON.parse(row.detail));
@@ -765,6 +874,7 @@ function publications(table,data,sql) {
     timetable(day);
   }
   personalLinks(table,projected,sql);
+  dutyBases(table,saved,prior,projected);
   const visible = [...latest.keys()].filter(day=>data.visibility?.[day]===true).length;
   return {publications:history.length,visibleDays:visible,hiddenDays:latest.size-visible,
     archivedTimetables:projected.size,publicationsWithoutTimetable:history.length-projected.size};

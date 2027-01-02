@@ -6,6 +6,7 @@ import { Problem } from './classes.mjs';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 
 const rules = {
+  stapler_timetable: ['Morning timetable changes', 'One reviewed notice for today’s suspended timetable changes and relief together. Apply alone sends nothing.'],
   relief_assignment: ['Relief assignments', 'When a visible roster adds cover.'],
   relief_updated: ['Changes and cancellations', 'When published cover changes.'],
   mutual_request: ['Peer requests', 'Ask a colleague to cover a lesson block.'],
@@ -33,7 +34,7 @@ const rules = {
   venue_booking: ['Venue bookings', 'Approval requests, timetable cancellations, owner confirmations and teacher updates each require a matching approved template.'],
 };
 const defaults = {
-  enabled: Object.keys(rules),
+  enabled: Object.keys(rules).filter(key=>key!=='stapler_timetable'),
   revision: 0,
   timing: {
     reminderMinutes: 20,

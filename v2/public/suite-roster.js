@@ -892,10 +892,13 @@ export function mount(root, ctx) {
     const oldLink=notice && notice!==publication;
     host.append(
       button(
-        reviewLabel || (acknowledged ? 'My duties · Acknowledged' : 'Acknowledge my duties'),
+        reviewLabel || (duty.timetableChanged ? (acknowledged ? 'Timetable update · Acknowledged' : 'Review timetable update')
+          : acknowledged ? 'My duties · Acknowledged' : 'Acknowledge my duties'),
         () => {
           if (!stillVisible()) return ctx.status('Refresh and review your current duties.');
-          const dialog = modal('My published relief · ' + day);
+          const dialog = modal((duty.timetableChanged?'Published timetable and relief · ':'My published relief · ') + day,!!duty.timetableChanged);
+          let verified=!duty.timetableChanged,submit;
+          const timetable=duty.timetableChanged && el('div',null,'duty-release-grid');
           const source = el('p', publicationText(duty));
           source.style.overflowWrap = 'anywhere';
           dialog.add(source);
@@ -918,8 +921,9 @@ export function mount(root, ctx) {
             if (row.instruction) item.append(instructionNote(row));
             list.append(item);
           }
-          dialog.add(list);
-          if (ctx.teacherPattern) {
+          if (assignments.length) dialog.add(list);
+          if (timetable) dialog.add(timetable);
+          else if (ctx.teacherPattern) {
             const view = button('View timetable', () => {
               const panel = el('div');
               view.replaceWith(panel);
@@ -929,8 +933,10 @@ export function mount(root, ctx) {
           }
           if (acknowledged) dialog.add(el('p', receiptText(duty)));
           else {
-            dialog.add(el('p', 'Confirm you have read the published duties for this date.'));
-            dialog.submit('Acknowledge', async () => {
+            dialog.add(el('p', duty.timetableChanged?'Confirm you have read this timetable and any relief duties.':
+              'Confirm you have read the published duties for this date.'));
+            submit=dialog.submit('Acknowledge', async () => {
+              if (!verified) throw Error('Review the released timetable before acknowledging.');
               if (!stillVisible()) throw Error('The roster changed. Review your current duties.');
               const result = await ctx.whatsapp('ack', {
                 date: day,
@@ -943,11 +949,17 @@ export function mount(root, ctx) {
               ctx.waDuties[day] = { ...current, acknowledged: true, acknowledgedAt: result.acknowledgedAt };
               if (!destroyed) {
                 render();
-                ctx.status('Relief acknowledged for ' + day + '.');
+                ctx.status((duty.timetableChanged?'Update acknowledged for ':'Relief acknowledged for ') + day + '.');
               }
             });
+            submit.disabled=!verified;
           }
           dialog.show();
+          if (timetable) personalTimetable(timetable,ctx,day,publication,false,()=>{
+            if (!stillVisible()) return;
+            verified=true;
+            if (submit) submit.disabled=false;
+          });
         },
         acknowledged ? '' : 'primary',
       ),
@@ -978,6 +990,9 @@ export function mount(root, ctx) {
     describe(audience.value);
     label.append(audience);
     dialog.add(el('strong', target),label,hint);
+    if (day.staplerDate===target) dialog.add(el('p',target===today()
+      ? 'Check the morning timetable changes and relief together. Review each recipient and any exclusions.'
+      : 'Review timetable notices on the duty date. Earlier relief notices are separate.','hint'));
     dialog.submit('Review publication', async () => {
       check();
       const mode = audience.value;
@@ -1076,7 +1091,7 @@ export function mount(root, ctx) {
       } else if (knownRelease === false) {
         dialog.add(el('p', 'Earlier release history is incomplete. Review each teacher separately.', 'hint'));
       }
-      const assigned = messages.filter(item=>item.periods.length);
+      const assigned = messages.filter(item=>item.periods.length || item.timetableChanged);
       const acknowledged = assigned.filter(item=>item.acknowledged).length;
       if (assigned.length) {
         const totals = acknowledged + ' of ' + assigned.length + ' acknowledged · ' +
@@ -1092,7 +1107,7 @@ export function mount(root, ctx) {
       const entries = [];
       for (const item of messages) {
         const row = el('div');
-        const status = !item.periods.length ? 'No remaining duties'
+        const status = !item.periods.length && !item.timetableChanged ? 'No remaining duties'
           : item.acknowledged ? 'Acknowledged' : 'Awaiting acknowledgement';
         const detail = item.summary || item.periods.join(', ');
         row.append(
@@ -1149,7 +1164,7 @@ export function mount(root, ctx) {
         const filter = () => {
           const query = search.value.trim().toLowerCase();
           const found = entries.filter(({item}) => String(item.name || '').toLowerCase().includes(query) &&
-            (show.value === 'all' || (item.periods.length && !item.acknowledged)));
+            (show.value === 'all' || ((item.periods.length || item.timetableChanged) && !item.acknowledged)));
           list.replaceChildren(...found.map(entry=>entry.row));
           if (!found.length) list.append(el('p','No matching teachers.'));
         };

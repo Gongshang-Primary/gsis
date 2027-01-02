@@ -2,6 +2,7 @@
 // Hidden edits cannot invalidate an acknowledgement for an unchanged set of duties.
 import { dutyAccounts, sameDutyAccount, setupPersonalLinks, verifiedContacts, freezeLegacyAccounts } from './roster-duty-accounts.mjs';
 import { setupAllocationLogs } from './roster-allocation-log.mjs';
+import { partialMorning } from './wa-morning.mjs';
 import { directions } from '../public/roster-notices.js';
 import { rowKey, startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -115,13 +116,15 @@ export function lastVisible(sql, previous, date) {
 }
 
 // Runs in the Roster save transaction, including while WhatsApp is switched off.
-export function carryAcknowledgements(sql, previous, next) {
+export function carryAcknowledgements(sql, previous, next, reviewedId, morning, withdrawal) {
   const old = published(previous);
   const changed = new Map();
   for (const [date, record] of published(next)) {
     const before = old.get(date);
     const isNew = before?.id !== record.id;
-    const snapshot = isNew ? (next.customInstructions || []).filter(r => r.enabled) : null;
+    const partial=withdrawal && isNew && reviewedId===record.id;
+    const snapshot = isNew ? (partial ? publishedRules(sql,before?.id) :
+      (next.customInstructions || []).filter(r => r.enabled)) : null;
     if (snapshot?.length)
       sql.exec('INSERT OR IGNORE INTO roster_directions(publication,rules) VALUES(?,?)', record.id, JSON.stringify(snapshot));
     if (
@@ -146,6 +149,30 @@ export function carryAcknowledgements(sql, previous, next) {
     const origins = [];
     const current = duties(next.published?.[date], rules);
     const earlierTimes = publishedTimes(sql,last?.id), times = publishedTimes(sql,record.id);
+    const notices=partial && last?.id===before?.id
+      ? partialMorning(sql,record,saved.origins,rules,times,(staff,origin)=>withdrawal(last,staff,origin))
+      : reviewedId===record.id ? morning : undefined;
+    const hadCover=new Set(prior.keys()),hasCover=new Set(current.keys());
+    // A timetable change and cover share a single teacher receipt. Unseen
+    // draft changes cannot satisfy it or invalidate the current release.
+    function combine(map,staff,item) {
+      if (item?.active) map.set(staff,JSON.stringify([map.get(staff),
+        item.material.signature,item.material.timetablePeriods]));
+    }
+    for (const [staff,origin] of saved.origins) combine(prior,staff,origin.morning);
+    if (notices) {
+      const changed=[];
+      for (const [staff,item] of notices) {
+        combine(current,staff,item);
+        if (item.active) changed.push(staff);
+      }
+      // Use the indexed personal link for each reader. Scanning every
+      // teacher's comparison for every visible date would expose extra
+      // data to the query and double the number of reads.
+      if (changed.length) sql.exec(`UPDATE roster_personal_links
+        SET detail=json_set(detail,'$.timetableChanged',json('true'))
+        WHERE publication=? AND staff IN (SELECT value FROM json_each(?))`,record.id,JSON.stringify(changed));
+    }
     const adjusted = changedHours(last?.rows,record.rows,earlierTimes,times);
     const outstanding = new Map([...saved.origins].filter(([,origin])=>origin.held));
     const receipts = new Set(last && (adjusted.size || outstanding.size) ? [...sql.exec(
@@ -193,7 +220,8 @@ export function carryAcknowledgements(sql, previous, next) {
             };
         }
       }
-      origins.push([staff,origin]);
+      const note=notices?.get(staff);
+      origins.push([staff,note ? {...origin,morning:note} : origin]);
     }
     // Carry a cancellation while the teacher still has no duties. A later
     // reassignment ends it, even if their cover is removed again afterwards.
@@ -201,6 +229,24 @@ export function carryAcknowledgements(sql, previous, next) {
       origins.push([staff,{id:record.id,at:record.at,cancelled:true}]);
     for (const [staff,origin] of saved.origins) if (origin.cancelled && !current.has(staff) && !prior.has(staff))
       origins.push([staff,origin]);
+    if (notices) for (const [staff,item] of notices) {
+      if (current.has(staff)) continue;
+      const cancelled=origins.find(entry=>entry[0]===staff);
+      if (cancelled) cancelled[1].morning=item;
+      else origins.push([staff,{id:record.id,at:record.at,cancelled:true,morning:item}]);
+    }
+    // Losing the final relief period and receiving a current timetable
+    // are independent facts. Preserve the release that cancelled cover,
+    // without turning a current timetable job into a cancelled duty.
+    for (const [staff,entry] of origins) {
+      if (hasCover.has(staff)) continue;
+      const previous=saved.origins.get(staff);
+      if (!entry.morning && !previous?.morning && !previous?.coverCancelledBy) continue;
+      const cancelled=hadCover.has(staff) ? record.id : previous?.coverCancelledBy ||
+        (previous?.cancelled && !previous.morning ? previous.id : undefined);
+      if (cancelled && sameDutyAccount(earlier,released,staff)) entry.coverCancelledBy=cancelled;
+      else delete entry.coverCancelledBy;
+    }
     sql.exec(
       'INSERT OR REPLACE INTO roster_duty_basis VALUES(?,?,?)',
       date,

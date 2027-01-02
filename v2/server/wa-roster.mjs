@@ -256,7 +256,7 @@ function context(o,resolve) {
       return;
     }
     if (privateDutyLink(detail)) {
-      const assigned = data.published?.[date]?.some(row=>row.coverStaffId===recipient.id);
+      const assigned = templateKey==='stapler_timetable' || data.published?.[date]?.some(row=>row.coverStaffId===recipient.id);
       const external = externalDuty(day,recipient,resolver) &&
         (!o.audience || o.audience.canUsePrivateLink(recipient.id,assigned));
       const reason = external ? privateDutyReason(assigned)
@@ -339,6 +339,13 @@ function publication(c, o) {
   const old = o.mode === 'resend' ? [] : previous.published?.[date] || previousRecord?.rows || [];
   const rows = data.published[date];
   const ids = new Set([...rows, ...old].map((r) => r.coverStaffId).filter(Boolean));
+  // A combined notice takes the place of the relief message, even when
+  // the teacher has no relief periods. The approved wording says today.
+  if (c.today===date) for (const [id,detail] of o.timetableNotices || []) {
+    ids.delete(id);
+    if (detail) emit('stapler_timetable',id,{change_details:detail,
+      private_timetable_url:currentDutiesLink(date,latest.id)},'publication:'+latest.id,{urgent:true});
+  }
   for (const id of ids) {
     const before = sorted(old.filter((r) => r.coverStaffId === id));
     const after = sorted(rows.filter((r) => r.coverStaffId === id));

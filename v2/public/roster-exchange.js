@@ -376,7 +376,7 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   const noticeWarning = !selected || noticePublication===current ? '' : current
     ? 'This message links to an earlier roster. Review the latest publication below.'
     : 'This notice cannot be verified for your account. Refresh or check with the duty officer.';
-  const dates = Object.keys(ctx.waDuties || {}).filter(day => ctx.waDuties[day]?.periods?.length).sort();
+  const dates = Object.keys(ctx.waDuties || {}).filter(day => ctx.waDuties[day]?.periods?.length || ctx.waDuties[day]?.timetableChanged).sort();
   const content = el('div', null, 'ops-page');
   const periods = day => {
     const duty=ctx.waDuties?.[day];
@@ -403,6 +403,12 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
   if (unavailableRequest) content.append(el('p','This request is unavailable. Check your current requests below.','ops-warning'));
   if (noticeWarning) content.append(el('p',noticeWarning,'ops-warning'));
   if (selected && cancellation) content.append(cancellationCard(date,cancellation));
+  if (selected && !periods(date).length && ctx.waDuties?.[date]?.timetableChanged) {
+    const review=el('section');
+    review.append(el('h3','Timetable update · '+date),el('p','Check the changed timetable below. There are no relief duties in this update.'));
+    personalDuties(date,review);
+    content.append(review);
+  }
   if (selected && periods(date).length) duties('Selected duties · '+date,'',[date]);
   const timetable = ctx.teacherPattern && (!selected || current) && el('div');
   if (selected && timetable) content.append(timetable);
@@ -419,7 +425,7 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     const label = el(pending ? 'h3' : 'span', title + ' · ' + days.length);
     label.style.display = 'inline';
     summary.append(label);
-    panel.append(summary, el('p','Only the latest visible duties for each date are listed. A receipt covers the duties in one publication.','hint'));
+    panel.append(summary, el('p','Each receipt covers one visible release, including its timetable changes and relief duties.','hint'));
     let offset = 0;
     const more = button('Show more dates', show);
     function show() {
@@ -427,7 +433,8 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
       for (const day of days.slice(offset,offset+30)) {
         const duty = ctx.waDuties[day], item = el('article');
         personalDuties(day, item, 'Review ' + day);
-        item.append(' · ' + periods(day).map(row => 'P' + row.period).join(', '),
+        item.append(' · ' + [duty.timetableChanged && 'Timetable update',
+          periods(day).map(row => 'P' + row.period).join(', ')].filter(Boolean).join(' · '),
           el('div', duty.acknowledged ? receiptText(duty) : publicationText(duty)));
         panel.append(item);
       }
@@ -441,7 +448,7 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     const updates = el('section',null,'ops-acknowledgements');
     const pending = dates.filter(day => !ctx.waDuties[day].acknowledged);
     if (!pending.length) updates.append(el('h3','Updates to acknowledge'),
-      el('p','No outstanding updates.'),el('p','Only visible V2 relief duties are included.','hint'));
+      el('p','No outstanding updates.'),el('p','Only visible V2 updates are included.','hint'));
     receipts(updates,'Updates to acknowledge', [...pending.filter(day => day >= today), ...pending.filter(day => day < today).reverse()],true);
     receipts(updates,'Acknowledgement history', dates.filter(day => ctx.waDuties[day].acknowledged).reverse());
     content.append(updates);
@@ -469,7 +476,7 @@ export function myReliefDuties({ ui, ctx, date, today, render, request, personal
     }));
     host.append(personalDutyTable(title, releases, personalDuties));
   }
-  const other = dates.filter(day=>day!==selected);
+  const other = dates.filter(day=>day!==selected && periods(day).length);
   const dated=el('div');
   content.append(dated);
   function renderDates() {
