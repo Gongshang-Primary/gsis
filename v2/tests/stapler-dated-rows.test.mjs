@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {prepareRows,checkWorksheet,instructionStatus} from '../public/stapler-dated-rows.js';
+const date='2027-01-04';
+const plan={
+  date,count:17,knownClasses:['1A','1B','4Rp'],
+  staff:[{id:'a',name:'Example One'},{id:'b',name:'Example Two'},{id:'c',name:'Example Three'}],
+  lessons:[
+    {id:'old',subject:'EL',className:'1A',venue:'Room 1',periods:'1,2,3',teachers:['a']},
+    {id:'rest',subject:'Recess',className:'1A',periods:'4',defaultPeriods:'4',recess:true,teachers:[]},
+    {id:'park',subject:'Art',className:'1B',periods:'2',pit:true,teachers:['c']},
+    {id:'mat',subject:'Event',className:'',mat:'teacher',periods:'5',suspended:true,teachers:['c']},
+  ],
+};
+const input=()=>({
+  format:'gsis-stapler-rows-v1',date,mode:'replace',notes:['Hall opens at 07:30'],
+  rows:[
+    {ref:'B6',subject:'Gate duty',classes:[],teachers:['Example One'],periods:[2],venue:'Side gate',instruction:'Meet visitors'},
+    {ref:'D7',subject:'Intro',classes:['1A','1B'],group:'Blue',teachers:['Example One','Example Two'],periods:[4,5]},
+    {ref:'F4',recess:true,classes:['1A'],periods:[6]},
+  ]
+});
+test('full dated rows preserve the snapshot, break origin, marker and Pit and keep instructions separate',()=>{
+  const before=structuredClone(plan);
+  const r=prepareRows(input(),plan);
+  assert.deepEqual(r.issues,[]);
+  assert.deepEqual(before,plan);
+  assert.equal(r.lessons.length,5);
+  for(const item of plan.lessons.slice(2))assert(r.lessons.includes(item));
+  assert.equal(r.lessons.find(l=>l.recess).defaultPeriods,'4');
+  assert.equal(r.lessons.find(l=>l.recess).periods,'6');
+  const duty=r.lessons.find(l=>l.subject==='Gate duty');
+  assert.equal(duty.className,'');
+  assert.equal(duty.venue,'Side gate');
+  assert(!('instruction' in duty));
+  const shared=r.lessons.find(l=>l.subject==='Intro');
+  assert.equal(shared.className,'1A, 1B · Blue');
+  assert.deepEqual(shared.teachers,['a','b']);
+  assert.deepEqual(r.worksheet.notes,['Hall opens at 07:30']);
+  assert.equal(r.worksheet.entries[0].instruction,'Meet visitors');
+  checkWorksheet(r.worksheet,date,r.lessons);
+  const changed=structuredClone(r.lessons);
+  changed.find(l=>l.subject==='Gate duty').teachers=['b'];
+  assert.throws(()=>checkWorksheet(r.worksheet,date,changed));
+  assert.deepEqual(instructionStatus(r.worksheet,changed),[false]);
+});
+test('overlay preserves all unlisted slots and classless TG and rejects partial team replacement',()=>{
+  const f=input(); f.mode='overlay';f.rows=f.rows.slice(0,1);f.rows[0].group='Duty A';
+  const result=prepareRows(f,plan);
+  assert.deepEqual(result.issues,[]);
+  assert.equal(result.lessons.find(l=>l.id==='old').periods,'1,3');
+  assert.equal(result.lessons.find(l=>l.groupOnly).className,'Duty A');
+  const prior=structuredClone(plan);prior.lessons[0].teachers.push('b');
+  assert.match(prepareRows(f,prior).issues.join(' '),/shared/i);
+});
+test('no partial result on unresolved teachers, class, duplicates, timing, hidden fields or linked cover',()=>{
+  for(const mutate of [
+    f=>f.date='2027-01-05',f=>f.mode='',f=>f.rows[0].teachers=['Missing'],
+    f=>f.rows[0].teachers=['Example One','Example One'],f=>f.rows[0].teachers=[],
+    f=>f.rows[0].classes=['4Rs'],f=>f.rows[1].classes=['1A','1A'],f=>f.rows[0].room='Hall',
+    f=>f.rows[0].periods=[1,3],f=>f.rows[0].periods=[17],f=>f.rows[0].periods=['2'],
+    f=>f.rows[0].periods=[5],f=>f.rows[1].ref='B6',f=>f.rows.pop(),f=>f.rows[0].venue='x'.repeat(501),
+    f=>f.rows[2].classes=['1B'],f=>f.rows[2].instruction='omit',f=>f.notes=[2],
+    (f,p)=>p.staff.push({id:'other',name:'Example One'}),(f,p)=>p.lessons[0].coverFor=['b'],
+  ]){
+    const f=input(),p=structuredClone(plan);mutate(f,p);
+    const r=prepareRows(f,p);
+    assert.ok(r.issues.length,String(mutate));assert.equal(r.lessons,undefined);
+  }
+});
+
+test('Classic teacher days replace only named days, even when an explicitly listed day is blank',()=>{
+  const p=structuredClone(plan);
+  for (const id of ['b','c']) p.lessons.push({...p.lessons[0],id:'old_'+id,teachers:[id]});
+  const f=input();f.mode='teachers';f.represented=['Example One','Example Two'];f.rows=f.rows.slice(0,1);
+  const got=prepareRows(f,p);
+  assert.deepEqual(got.issues,[]);
+  assert.deepEqual(got.lessons.filter(r=>r.subject==='EL').map(r=>r.teachers),[['c']]);
+  f.represented=['Example Two'];
+  assert.match(prepareRows(f,p).issues.join(' '),/represented/);
+});
+
+test('partial additions retain general notes and instructions outside the replaced periods',()=>{
+  const p=structuredClone(plan);
+  const f=input();
+  const first=prepareRows(f,p);
+  Object.assign(p,{lessons:first.lessons,worksheet:first.worksheet});
+  const g=input();g.mode='overlay';g.notes=['Use foyer'];g.rows=[{...g.rows[0],ref:'H3',periods:[1],instruction:'Unlock first'}];
+  const next=prepareRows(g,p);
+  assert.deepEqual(next.issues,[]);
+  assert.deepEqual(next.worksheet.notes,['Hall opens at 07:30','Use foyer']);
+  assert.deepEqual(next.worksheet.entries.map(e=>e.instruction),['Unlock first','Meet visitors']);
+  assert.throws(()=>checkWorksheet(next.worksheet,'2027-01-07',next.lessons));
+});

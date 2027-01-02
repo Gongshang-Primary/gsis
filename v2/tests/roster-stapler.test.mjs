@@ -2096,3 +2096,30 @@ test('Revoking a prior grant does not strand the new independent duty manager’
   assert.equal(f.call(author,'validate',{...command(manager),lessons:draft}).preview[0].subject,'Drama');
   assert.equal(f.call(author).lessons[0].subject,'Art');
 });
+
+test('Dated instructions follow the exact reviewed revision and never enter a working day',t=>{
+  const f=fixture(t), start=f.acquire(admin);
+  const first=start.lessons[0];
+  const worksheet={date,notes:['Plan team only'],entries:[{
+    ref:'A4',instruction:'Collect slips',className:first.className,subject:first.subject,venue:first.venue,
+    teachers:first.teachers,periods:'1',
+  }]};
+  const cmd={...command(start),lessons:start.lessons,worksheet};
+  for(const invalid of [{...worksheet,date:other},{...worksheet,notes:[{}]},
+    {...worksheet,entries:[{...worksheet.entries[0],teachers:[start.staff[1].id]}]},
+    {...worksheet,entries:[{...worksheet.entries[0],periods:'5'}]},
+    {...worksheet,entries:[...worksheet.entries,...worksheet.entries]}])
+    assert.throws(()=>f.call(admin,'save',{...cmd,worksheet:invalid}));
+  assert.equal(f.call(admin).version,0);
+  const preview=f.call(admin,'validate',cmd);
+  assert.deepEqual(preview.previewWorksheet,worksheet);
+  assert.equal(preview.worksheet,undefined);
+  const saved=f.call(admin,'save',cmd);
+  assert.deepEqual(saved.worksheet,worksheet);
+  assert.deepEqual(f.call(admin).worksheet,worksheet);
+  assert.throws(()=>f.call(admin,'save',cmd),conflict);
+  const confirmed=f.call(admin,'confirm',command(saved,start.token));
+  assert.deepEqual(confirmed.worksheet,worksheet);
+  const result=f.activate(admin,command(confirmed,start.token));
+  assert.doesNotMatch(JSON.stringify(result),/Plan team only|Collect slips|worksheet/);
+});

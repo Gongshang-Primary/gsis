@@ -58,7 +58,8 @@ const lessonFields=['id','className','groupOnly','subject','venue','periods','te
   'pit','mat','recess','defaultPeriods','coverFor','coverRefs','period','original','displaced'];
 const timing=['starts','ends','endOfDayMinutes'];
 const classes=['customClasses','emptyClasses'];
-const draftFields=['version','lessons',...lessonFields,'classImport','guests','name',...timing,...classes,
+const worksheetFields=['worksheet','date','notes','entries','ref','instruction',...lessonFields];
+const draftFields=['version','lessons',...worksheetFields,'classImport','guests','name',...timing,...classes,
   'setup','staff','guest','formLevels','level','classChanges','action','next'];
 const copy=draft=>JSON.parse(JSON.stringify(draft,draftFields));
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -122,6 +123,7 @@ export function matchesImport(expected,actual,previous={}) {
 
 export function matchesSavedDraft(draft,online) {
   return Array.isArray(draft?.lessons) &&
+    (!draft.worksheet || JSON.stringify(draft.worksheet,worksheetFields)===JSON.stringify(online.worksheet,worksheetFields)) &&
     JSON.stringify(draft.lessons,lessonFields)===JSON.stringify(online.lessons,lessonFields) &&
     matchesImport(draft.classImport,online);
 }
@@ -219,7 +221,7 @@ export function tabDraft(date,secret,actor={}) {
   }
 
   function record(draft,pending) {
-    const row=draft && copy({version:draft.version,lessons:draft.lessons,classImport:draft.classImport,setup:draft.setup});
+    const row=draft && copy({version:draft.version,lessons:draft.lessons,classImport:draft.classImport,setup:draft.setup,worksheet:draft.worksheet});
     return update(book=>{
       if (row) book.drafts=[row,...book.drafts.filter(other=>!same(row,other)).slice(0,4)];
       if (pending) book.pending=pending;

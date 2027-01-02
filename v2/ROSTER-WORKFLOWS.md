@@ -189,3 +189,34 @@ A plan manager can select **Refresh absences** for the open date. If you edit wh
 ## Before replacing a plan from JSON
 
 Check **Relief links and recess defaults**. A recess can stay at the same time but reset to a different period later. Check the period on each side of the arrow. When you remove a relief link, restoring the original teacher may leave a displaced lesson in Card Pit. Check the cover and the linked lesson. Cancel if the proposed changes are unintended.
+
+## Dated changes from a worksheet
+
+Use [Classic first](../roster-update/public/roster-stapler-ui.js#L152) for the official draft. Its [Offline plan reader](../roster-update/public/roster-stapler-model.js#L336) checks the date, weekday, week and uniform period length. One tile describes one teacher and one period. An administrator resolves uncertain identities for that import only. The [import](../roster-update/public/roster-stapler-model.js#L448) rebuilds from the original, clears mats, parks represented teachers’ baseline cards and replaces each of their whole days including blanks. Missing teachers revert to the original baseline. A conflicting break can move to Card Pit. Check all sheet names and weekdays. An ignored tile can still cause the teacher to count as represented. Preserve a recovery copy before importing. Review locally before saving. Keep the Classic draft unconfirmed.
+
+### V2 review
+
+1. Choose the date in Shared STAPLER and open the existing plan. For a new date, inspect the dated upload and choose Start from uploaded baseline once. Teacher counts can differ from Classic. Never transfer identifiers from a different plan.
+2. In Plan management choose Start editing, then Files and Import timetable rows. On a phone open Plan tools first. Choose a prepared JSON file or paste its contents. Original Excel sheets require transcription. This control does not interpret merged cells, room codes or source abbreviations.
+3. Use the exact ISO date, plan teacher names and class labels. Check merged blocks against Period times. Split gaps into separate references. For a shared lesson list all teachers together. For a classless duty use an empty classes array. Do not turn absence, course or time off notes into lessons.
+4. Choose Review rows. Resolve unknown labels explicitly and review again. Corrections affect only this import. Check unlisted teachers, withdrawn and retained lessons, recess, rooms and directions. No new contact, room or class is created.
+5. Acknowledge the details, then choose Use rows in local draft. Check the simultaneous grids, Card Pit and grey comparison. Use Undo in Plan management to return to the previous local state.
+6. Choose Preview draft and check the server review. Save draft creates a new version. Reopen and verify the version, duties, planning notes and rooms. Release the lock. Do not confirm, apply or publish during this exercise.
+
+The following example replaces one teacher’s entire day, including blank periods. The other teachers keep their current V2 lessons. Use mode `overlay` without `represented` to replace only listed teacher periods. Use mode `replace` without `represented` for the entire active date including teachers absent from the file. Linked relief must be reviewed first. Existing mats, suspended cards, parked cards and class breaks remain. To move an existing break include a separate row such as `{"ref":"D4","recess":true,"classes":["1A"],"periods":[3]}`.
+
+```json
+{
+  "format": "gsis-stapler-rows-v1",
+  "date": "2027-01-04",
+  "mode": "teachers",
+  "represented": ["Example One"],
+  "notes": ["Open the hall before assembly."],
+  "rows": [
+    {"ref":"A6","teachers":["Example One"],"periods":[0,1],"subject":"Welcome duty","classes":[],"venue":"North gate","instruction":"Collect passes."},
+    {"ref":"D6","teachers":["Example One"],"periods":[2],"subject":"Orientation","classes":["1A","1B"],"group":"Blue","venue":"Hall"}
+  ]
+}
+```
+
+Planning notes are private to people with plan access. They stay with the saved revision. Open Planning notes inside the planner or expand them in Plan management. A changed duty must be reviewed again. Recovery JSON and timetable exports do not include these notes. Retain the source file privately. A different date needs its own reviewed source.

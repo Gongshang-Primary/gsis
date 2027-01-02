@@ -1,4 +1,5 @@
 import {validFormLevels} from '../public/stapler-cohorts.js';
+import {checkWorksheet} from '../public/stapler-dated-rows.js';
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,checkMoveBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
@@ -282,6 +283,7 @@ function previewSetup(current,selected,manager) {
   const classChange=formChange || !same(current.customClasses || [],selected.customClasses || []) ||
     !same(current.emptyClasses || [],selected.emptyClasses || []);
   return {staff:selected.staff,starts:null,...timing(selected),staffChanged,timesChanged,
+    ...(selected.worksheet ? {worksheet:selected.worksheet} : {}),
     ...(changedLinks.length ? {changedLinks} : {}),
     ...(!current.members || !selected.members ? {linkReviewUnavailable:true} : {}),
     ...(formChange ? {formLevels:selected.formLevels ?? null} : {}),
@@ -342,6 +344,8 @@ function lifecycle(sql,user,body,now,data) {
       previewSetup:previewSetup(prior,plan,true)};
   }
   if (action==='movePlan') {
+    check(!plan.worksheet?.notes.length && !plan.worksheet?.entries.length,
+      'This plan has dated instructions. Keep the original and import a reviewed file on the new date.');
     checkUser(user,destination);
     const dest=noticeRoster(sql,destination,destination);
     guard(destination,dest);
@@ -364,6 +368,7 @@ function lifecycle(sql,user,body,now,data) {
   const kind=dateActions[action];
   if (removed(kind)) sql.exec("UPDATE stapler_requests SET status='expired',decidedAt=?,decidedBy=? WHERE day=? AND status IN ('pending','approved')",now,user.email,date);
   const next=action==='resetPlan' ? {...plan,lessons:[]} : plan;
+  if (action==='resetPlan') delete next.worksheet;
   if (requestId) next.dateReceipt={id:requestId,...(action==='movePlan' ? {destination} : {}),
     ...(recovering ? {targetVersion:target} : {})};
   save(sql,date,version+1,user.email,now,kind,version,next);
@@ -837,6 +842,7 @@ function reviewedClock(sql,expected) {
 export function stapler(sql,user,body,revision,now=Date.now()) {
   const {date,action}=body || {};
   checkUser(user,date);
+  check(body.worksheet===undefined || ['validate','save'].includes(action),'Only a dated draft accepts worksheet notes.');
   setup(sql);
   if (body.snapshot!==undefined) check(['read','absences'].includes(action) &&
     ['confirmed','applied'].includes(body.snapshot),'Choose a saved timetable to preview.');
@@ -1044,6 +1050,11 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         const rows=target || confirm ? selected.lessons : body.lessons;
         const setup=pinBreakClock(sql,proposedSetup || selected,rows);
         const lessons=validated(date,setup.staff,rows,setup);
+        if (body.worksheet!==undefined) {
+          try { checkWorksheet(body.worksheet,date,lessons); }
+          catch (error) { throw new Problem(error.message); }
+          if (action==='validate') output.previewWorksheet=body.worksheet;
+        }
         if (proposedSetup) {
           const catalogue=plannerClasses(lessons,[...setup.customClasses,...setup.emptyClasses]);
           check(validClasses(catalogue,1000),'Imported class names conflict with the timetable.');
@@ -1061,7 +1072,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           output.validated=true;
         } else {
           if (confirm) check(lessons.some(operationalLesson),'Save at least one lesson before confirming.');
-          plan={...setup,lessons};
+          plan={...setup,lessons,...(body.worksheet!==undefined ? {worksheet:body.worksheet} : {})};
           save(sql,date,state.version+1,user.email,now,action,target?body.targetVersion:null,plan);
           state=current(sql,date);
         }
@@ -1151,6 +1162,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     ...(initial && (initial.starts || initial.initialStarts) ?
       {initialTiming:initial.starts ? timing(initial) : {starts:initial.initialStarts}} : {}),
     ...timing(plan),initialised:!!initial,staff:plan.staff,startLessons:initial?.lessons || [],
+    ...(plan.worksheet ? {worksheet:plan.worksheet} : {}),
     lessons:plan.lessons,
   });
   return output;

@@ -1,0 +1,200 @@
+import {el,button} from './ui.js';
+import {instructionStatus,prepareRows} from './stapler-dated-rows.js';
+import {plannerClasses} from './roster-membership.js';
+import {planTime} from './stapler-times.js';
+import {maxRecoveryBytes} from './roster-stapler-native.js';
+
+function section(title,lines) {
+  const details=el('details');
+  details.append(el('summary',title+' ('+lines.length+')'));
+  const list=el('ol');
+  for(const line of lines) {
+    const item=el('li',line);
+    item.style.whiteSpace='pre-wrap';
+    item.style.overflowWrap='anywhere';
+    list.append(item);
+  }
+  details.append(list);
+  return details;
+}
+function describe(row,names) {
+  return ['P'+row.periods.split(',').join(', P'),row.teachers.map(id=>names.get(id) || 'Previous teacher').join(', '),
+    row.subject,row.className,row.venue].filter(Boolean).join(' · ');
+}
+
+export function planningNotes(sheet,lessons,names) {
+  if (!sheet || (!sheet.entries.length && !sheet.notes.length)) return;
+  const matches=instructionStatus(sheet,lessons);
+  const lines=sheet.entries.map((e,i)=>(matches[i]?'':'Original duty changed. Review before use. ')+
+    e.ref+' · '+describe(e,names)+'\n'+e.instruction);
+  const panel=section('Planning notes · '+sheet.date,[...sheet.notes,...lines]);
+  panel.firstChild.after(el('p','For planners only. These notes are separate from relief instructions, lesson exports and notifications. Keep the source file with your recovery copy.','hint'));
+  if(matches.includes(false)) {
+    panel.open=true;
+    panel.firstChild.after(el('p','Some duties changed. Review the original instructions below.','ops-warning'));
+  }
+  return panel;
+}
+
+export function worksheetControls(files,host,plan) {
+  const names=new Map(plan.staff.map(t=>[t.id,t.name]));
+  const notes=planningNotes(plan.worksheet,plan.lessons,names);
+  if(notes)host.append(notes);
+  if(!plan.editing)return;
+  files.append(button('Import timetable rows',()=>review(plan,names)));
+}
+
+// Choices last only for this file review. Do not create staff, rename
+// classes or carry an alias from one date to another.
+function mappings(file,plan,container,invalidate) {
+  const rows=file.rows;
+  const teachers=plan.staff.map(t=>t.name);
+  const uniqueNames=teachers.filter((name,i)=>teachers.indexOf(name)===i && teachers.lastIndexOf(name)===i);
+  const classes=plannerClasses(plan.lessons,plan.knownClasses);
+  const lists=(key)=>rows.map(row=>row?.[key]).filter(Array.isArray);
+  const groups=[
+    ['Teacher','teachers',uniqueNames,[...lists('teachers'),...(Array.isArray(file.represented)?[file.represented]:[])]],
+    ['Class','classes',classes,lists('classes')],
+  ];
+  const choices=[];
+  for(const [kind,key,options,arrays] of groups) {
+    const source=new Set(arrays.flat());
+    for(const value of source) {
+      if(typeof value!=='string' || !value.trim() || options.includes(value))continue;
+      const label=el('label',kind+' · '+value);
+      const select=el('select');
+      select.add(new Option('Choose a verified match',''));
+      for(const name of options) if(!source.has(name))select.add(new Option(name,name));
+      select.onchange=invalidate;
+      label.append(select);
+      container.append(label);
+      choices.push({value,select,key});
+    }
+  }
+  if(!choices.length)return;
+  container.prepend(el('p','Check each source label against this plan. No automatic matches. If a verified match is missing, correct the file or plan setup. Review rows again after choosing.','ops-warning'));
+  return ()=>{
+    const targets={teachers:new Map(),classes:new Map()};
+    for(const {value,select,key} of choices) {
+      if(!select.value || [...targets[key].values()].includes(select.value))throw Error('Check the match for '+value+'. Choose a different verified name for each source label.');
+      targets[key].set(value,select.value);
+    }
+    const next=structuredClone(file);
+    for(const row of next.rows) for(const key of ['teachers','classes'])
+      if(Array.isArray(row?.[key])) row[key]=row[key].map(name=>targets[key].get(name) ?? name);
+    if(Array.isArray(next.represented)) next.represented=next.represented.map(name=>targets.teachers.get(name) ?? name);
+    return next;
+  };
+}
+
+function review(plan,names) {
+  const d=plan.dialog('Import timetable rows',true);
+  const title=plan.date+' · Version '+plan.version;
+  const file=el('input'),paste=el('textarea'),result=el('div');
+  file.type='file';
+  file.accept='.json,application/json';
+  file.setAttribute('aria-label','Dated timetable JSON file');
+  paste.rows=5;
+  paste.style.width='100%';
+  paste.setAttribute('aria-label','Dated timetable JSON');
+  paste.spellcheck=false;
+  paste.placeholder='Paste gsis-stapler-rows-v1 JSON here or choose a file above.';
+  const consent=el('input');
+  consent.type='checkbox';
+  const choice=el('label',' I checked this date, the bell times, all changes and the unlisted teachers.');
+  choice.prepend(consent);
+  const labels=Array.from({length:plan.count},(_,p)=>'P'+p+' · '+planTime(p,plan.starts,plan.ends).join(' to '));
+  d.add(el('p',title),el('p','Use one file for this date. Review the rows locally. The upload and working timetable stay unchanged. This does not confirm or publish a plan.'),
+    section('Plan teachers',[...names.values()]),section('Plan classes',plannerClasses(plan.lessons,plan.knownClasses)),
+    section('Period times',labels),file,paste);
+  const mapping=el('div');
+  let reviewed,ticket=0,resolve;
+  const check=button('Review rows',()=>{
+    invalidate();
+    if(!plan.current()) return stale();
+    let payload;
+    try {payload=JSON.parse(paste.value);}
+    catch {d.error.textContent='Check the JSON. Use one complete dated document.';return;}
+    if (Array.isArray(payload?.rows) && payload.date===plan.date && payload.format==='gsis-stapler-rows-v1') {
+      if (!resolve) {
+        resolve=mappings(payload,plan,mapping,invalidate);
+        if(resolve)return;
+      } else {
+        try {payload=resolve();}
+        catch(error) {d.error.textContent=error.message;return;}
+      }
+    }
+    const ready=prepareRows(payload,plan);
+    if(ready.issues.length) {
+      const issues=section('Rows to correct',ready.issues);
+      issues.open=true;
+      result.append(issues);
+      d.error.textContent='Nothing imported. Correct the source and review again.';
+      return;
+    }
+    const {incoming,retained,removed,worksheet,moves,represented}=ready;
+    const covered=new Set(incoming.flatMap(({row})=>row.teachers));
+    const missing=plan.staff.filter(t=>!covered.has(t.id)).map(t=>t.name);
+    const replace=payload.mode==='replace';
+    result.append(el('h3',title+' · '+(replace?'Replace timetable':represented?'Replace selected teacher days':'Overlay named periods')),
+      el('p',replace?'All current active lessons will be replaced. Unlisted teachers will have no active lessons.':
+        represented?'Replace the entire day for each represented teacher, including blanks. Other teachers keep their current lessons.':
+        'Only the listed teacher periods change. Unlisted periods remain on this date.','ops-warning'),
+      el('p',incoming.length+' new rows · '+covered.size+' teachers · '+removed.length+
+        ' existing rows affected · '+retained.length+' rows kept in full or in part.'),
+      el('p','Check duties with no class, custom rooms and the periods against the source. Breaks, suspension markers and Card Pit stay with the plan.'),
+      section('Incoming rows',incoming.map(({ref,row})=>ref+' · '+describe(row,names))),
+      section('Teachers without incoming rows',missing),
+      section('Current rows affected',removed.map(row=>describe(row,names))),
+      section('Retained rows and breaks',retained.map(row=>describe(row,names))),
+      section('Recess changes',[...moves].map(([name,block])=>name+' · P'+block.split(',').join(', P'))));
+    if(represented) {
+      const cleared=[...represented].filter(id=>!covered.has(id)).map(id=>names.get(id));
+      result.append(section('Whole days replaced',[...represented].map(id=>names.get(id))));
+      if(cleared.length) result.append(el('p','Entire day cleared for '+cleared.join(', ')+'.','ops-warning'));
+    }
+    if(plan.dirty) result.append(el('p','This will change your unsaved draft. Download a recovery copy first. Undo is available in Plan management.','ops-warning'));
+    if(plan.worksheet) result.append(el('p',replace?'The new worksheet replaces earlier notes and duty instructions.':
+      'Replaced periods use the new instructions only. Other duty instructions and earlier general notes stay in this plan.','ops-warning'));
+    const guidance=planningNotes(worksheet,ready.lessons,names);
+    if(guidance){guidance.open=true;result.append(guidance);}
+    result.append(choice);
+    reviewed=ready;
+  });
+  d.add(mapping,check,result);
+  function stale(){d.error.textContent='The plan or editing lock changed. Close and reopen the current plan.';}
+  function reset(){
+    resolve=undefined;
+    mapping.replaceChildren();
+    invalidate();
+  }
+  function invalidate(){
+    ticket++;
+    reviewed=undefined;
+    consent.checked=false;
+    result.replaceChildren();
+    d.error.textContent='';
+    apply.disabled=true;
+  }
+  paste.oninput=()=>{file.value='';reset();};
+  file.onchange=async()=>{
+    reset();
+    paste.value='';
+    const selected=file.files[0],id=ticket;
+    if(!selected)return;
+    if(selected.size>maxRecoveryBytes) {d.error.textContent='This file exceeds the plan recovery size.';return;}
+    try {
+      const text=await selected.text();
+      if(id===ticket && file.isConnected)paste.value=text;
+    } catch {if(id===ticket)d.error.textContent='Could not read the file. Choose it again.';}
+  };
+  consent.onchange=()=>{apply.disabled=!consent.checked;};
+  const apply=button('Use rows in local draft',()=>{
+    if(!reviewed || !consent.checked)return;
+    if(!plan.current() || !plan.accept(reviewed.lessons,reviewed.worksheet))return stale();
+    d.close();
+  },'primary');
+  apply.disabled=true;
+  d.actions.append(apply);
+  d.show();
+}

@@ -3833,3 +3833,90 @@ test('A displaced lesson stays beside its own class when the cohort moves',async
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+
+test('Dated timetable rows preview, undo and save separate instructions without replacing the upload',async({page})=>{
+  const model=school([],true);
+  try {
+    const original=model.read(), requests=[];
+    page.on('request',r=>{
+      if(r.url().endsWith('/api/stapler'))requests.push(r.postDataJSON().action);
+    });
+    const {click}=await open(page,model,admin);
+    await startInManagement(page);
+    await page.getByText('Files',{exact:true}).click();
+    await click('Import timetable rows');
+    const d=page.getByRole('dialog',{name:'Import timetable rows'});
+    const input=d.getByLabel('Dated timetable JSON',{exact:true});
+    const apply=d.getByRole('button',{name:'Use rows in local draft'});
+    const review=d.getByRole('button',{name:'Review rows'});
+    const data={format:'gsis-stapler-rows-v1',date,mode:'replace',notes:['Open hall first'],rows:[
+      {ref:'A1',subject:'Gate duty',classes:[],periods:[0,1],teachers:['Alex'],venue:'North gate',instruction:'Collect passes'},
+      {ref:'B4',subject:'Welcome',classes:['4A'],group:'Red',periods:[2],teachers:['Alex','Beta'],venue:'Foyer'},
+    ]};
+    await input.fill(JSON.stringify({...data,date:'2099-01-06'}));
+    await review.click();
+    await expect(d).toContainText('Wrong date');
+    await expect(apply).toBeDisabled();
+    const uncertain=structuredClone(data);
+    uncertain.rows[0].teachers=['Example A'];
+    uncertain.rows[1].teachers=['Example A'];
+    uncertain.rows[1].classes=['Example Class'];
+    await input.fill(JSON.stringify(uncertain));
+    await review.click();
+    await expect(d.getByLabel('Teacher · Example A')).toHaveValue('');
+    await d.getByLabel('Teacher · Example A').selectOption('Alex');
+    await d.getByLabel('Class · Example Class').selectOption('4A');
+    await review.click();
+    await expect(d).toContainText('Alex · Gate duty');
+    await d.getByRole('checkbox').check();
+    await d.getByLabel('Teacher · Example A').selectOption('Beta');
+    await expect(apply).toBeDisabled();
+    await review.click();
+    await expect(d).toContainText('Beta · Gate duty');
+    await expect(d).not.toContainText('Alex · Gate duty');
+    await d.getByLabel('Dated timetable JSON file').setInputFiles({name:'day.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+    await expect(input).toHaveValue(JSON.stringify(data));
+    await review.click();
+    await expect(d).toContainText('2 new rows');
+    await expect(d).toContainText('Collect passes');
+    await expect(apply).toBeDisabled();
+    await d.getByRole('checkbox').check();
+    await input.fill(JSON.stringify(data)+' ');
+    await expect(apply).toBeDisabled();
+    await review.click();
+    await d.getByRole('checkbox').check();
+    await apply.click();
+    const main=page.locator('main');
+    await expect(main).toContainText('North gate');
+    await expect(main).toContainText('Open hall first');
+    await click('Undo');
+    await expect(main).not.toContainText('Open hall first');
+    await click('Redo');
+    await expect(main).toContainText('Collect passes');
+    expect(requests).not.toContain('save');
+    await click('Preview draft');
+    await click('Save draft');
+    await expect(main).toContainText('Saved draft · Version 1');
+    const saved=model.request(admin,'stapler',{date,action:'read'});
+    expect(saved.version).toBe(1);
+    expect(saved.confirmedVersion).toBeFalsy();
+    expect(saved.worksheet.notes).toEqual(data.notes);
+    expect(saved.worksheet.entries[0].instruction).toBe('Collect passes');
+    expect(saved.lessons).toHaveLength(2);
+    expect(saved.startLessons[0].subject).toBe('Math');
+    expect(saved.lessons[0].venue).toBe('North gate');
+    expect(saved.lessons[0].className).toBe('');
+    expect(saved.lessons[1].className).toBe('4A · Red');
+    expect(requests.filter(x=>x==='save')).toHaveLength(1);
+    expect(requests).not.toContain('confirm');
+    expect(model.read()).toEqual(original);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-scroll=teacher]')).toContainText('North gate');
+    await expect(frame.locator('[data-scroll=class]')).toContainText('Foyer');
+    await expect(frame.locator('[data-scroll=class]')).toContainText('Math');
+    await frame.getByRole('button',{name:'Planning notes'}).click();
+    await expect(frame.getByRole('dialog')).toContainText('Collect passes');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

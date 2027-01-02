@@ -607,3 +607,11 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 1. Open the [original editor fixture](tests/roster-stapler.spec.js). Edit the first lesson and press Escape. The card dialog closes. Select the lesson, then press Escape. Only the selection clears.
 2. Move the lesson from P0 to P2. Delay the scheduled lock renewal. Press Escape to clear the moved card selection even after the grid redraw. Press Escape again. The editor should ask you to wait. Repeat with **Plan management**.
 3. Complete the renewal. Return to Plan management when prompted. Reopen the editor. The lesson remains at P2 with no save, confirmation or application.
+
+### Dated rows and Classic parity · SRC 291 and 292
+
+1. Run [four Classic dates](tests/stapler-classic-dated.test.mjs). Verify explicit name resolution, blank periods, unrelated staff, two periods of duty, a custom venue and the starting comparison.
+2. Run [V2 row checks](tests/stapler-dated-rows.test.mjs). Reject missing labels, duplicate assignments, partial teams, unknown fields, wrong dates and recess conflicts before changing the local draft. Verify all three replacement scopes.
+3. Use [the browser case](tests/roster-stapler.spec.js) to check correction of names and classes, fresh consent, Undo, Redo, independent preview, a single saved version, original grids and planning notes. No school records in fixtures.
+4. Check [server isolation](tests/roster-stapler.test.mjs) and [tab recovery](tests/stapler-tab.test.mjs). No planning instructions in the working day or staff messages. The roster remains unchanged by a draft save.
+5. Follow [the dated worksheet guide](ROSTER-WORKFLOWS.md#dated-changes-from-a-worksheet). Verify Classic source rows and exception counts before comparing V2. Confirming, applying and publishing are outside this task.

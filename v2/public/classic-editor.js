@@ -6,6 +6,7 @@ import {classicComparison} from './classic-comparison.js';
 import {reviewCover} from './stapler-review.js';
 import {modal} from './ui.js';
 import {classicFiles} from './classic-files.js';
+import {planningNotes} from './stapler-worksheet.js';
 
 // A fresh document isolates legacy layout, keyboard handling and drag state.
 // All assets come from the authenticated V2 origin. Nothing goes in a URL.
@@ -142,6 +143,12 @@ export function editor(options) {
     const container=doc.querySelector('main');
     controls=markerControls(ready,model);
     ui.render({container,files,controls,checkWorkload,checkEdit,draft,leave,status:()=>{},
+      planningNotes() {
+        const state=ready(), local=options.pending();
+        const staff=[...state.staff,...(local?.classImport?.guests || [])];
+        return planningNotes(local?.worksheet ?? state.worksheet,local?.lessons ?? state.lessons,
+          new Map(staff.map(t=>[t.id,t.name])));
+      },
       relief(plan,replace) {
         const state=ready();
         const {lessons,setup}=fromClassic(plan,state,model);

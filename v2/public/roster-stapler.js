@@ -15,6 +15,7 @@ import {planStaff} from './stapler-staff.js';
 import {originalSlots,cardStatus,alignIntervals,comparisonLabels,lessonKey,rosterChanges} from './stapler-comparison.js';
 import {workspace,recessDialog} from './stapler-workspace.js';
 import {lessonFields} from './stapler-lesson.js';
+import {worksheetControls,planningNotes} from './stapler-worksheet.js';
 import {clock,planCount,planTime} from './stapler-times.js';
 import {planPeriods,fillEmpty} from './stapler-board.js';
 import {standaloneSetup,schoolStarts,usesSchoolDay,schoolTimingIssue} from './stapler-timing-editor.js';
@@ -185,6 +186,10 @@ function reviewRevision(host,current,lessons,setup,title) {
     throw Error('Refresh to compare the complete saved plan before restoring.');
   const {changes,names,restored}=revisionTeachers(current.staff,setup);
   setupPreview(host,setup,changes);
+  const notes=planningNotes(setup.worksheet,lessons,restored);
+  if(notes)host.append(el('p','Saved revision instructions'),notes);
+  else if(current.worksheet?.entries.length || current.worksheet?.notes.length)
+    host.append(el('p','This revision has no planning notes. Restoring it removes the current notes from the new draft.','ops-warning'));
   const cards=n=>n+(n===1?' card':' cards');
   host.append(el('p','Current plan · '+cards(current.lessons.length)+' · Saved revision · '+cards(lessons.length)));
   revisionBrowser(host,lessons,{customClasses:current.customClasses,emptyClasses:current.emptyClasses,...setup},table);
@@ -897,7 +902,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           if (prior.clean) {
             clearDraft(true);
             tell('');
-          } else put(prior.lessons,prior.classImport,false);
+          } else put(prior.lessons,prior.classImport,false,prior.worksheet);
           undo=history;
           entry=undefined;
           return recoveryIssue;
@@ -1041,10 +1046,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   function resetReview() {
     checked = restore = null;
   }
-  const snapshot=()=>({lessons:current(),classImport:cache.get(key)?.classImport,clean:!changed()});
-  function put(lessons,classImport,redraw=true) {
+  const snapshot=()=>({lessons:current(),classImport:cache.get(key)?.classImport,worksheet:cache.get(key)?.worksheet,clean:!changed()});
+  function put(lessons,classImport,redraw=true,worksheet=cache.get(key)?.worksheet) {
     resetReview();
-    const draft={lessons,version:state.version,classImport,owner:recovery || tab,
+    const draft={lessons,version:state.version,classImport,worksheet,owner:recovery || tab,
       setup:draftSetup(state,classImport,schoolStarts(ctx))};
     outcome=undefined;
     cache.set(key,draft);
@@ -1063,12 +1068,12 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     tell('Unsaved changes. Preview before saving.');
     if (redraw) draw();
   }
-  function edit(lessons,classImport=cache.get(key)?.classImport) {
+  function edit(lessons,classImport=cache.get(key)?.classImport,worksheet=cache.get(key)?.worksheet) {
     if (!live() || !mine() || busy || (classImport && !state.canApply)) return false;
     undo.push(snapshot());
     if (undo.length > 30) undo.shift();
     redo = [];
-    put(lessons,classImport);
+    put(lessons,classImport,true,worksheet);
     return true;
   }
   function clearDraft(keepHistory=false) {
@@ -1160,6 +1165,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   // Every saved or confirmed version must be acknowledged by the server.
   async function call(action,extra={}) {
     if (!live() || busy) return;
+    if (['validate','save'].includes(action) && cache.get(key)?.worksheet)
+      extra={...extra,worksheet:cache.get(key).worksheet};
     const locked = ['configure','rename','save','validate','preview','revert','confirm','apply','renew','release'].includes(action);
     if (locked && !mine()) return lostLock();
     const request=busy={action};
@@ -1170,7 +1177,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     try {
       if (tracked) {
         const version=state.version;
-        const draft=action==='save' ? {version,lessons:extra.lessons,classImport:extra.classImport,
+        const draft=action==='save' ? {version,lessons:extra.lessons,classImport:extra.classImport,worksheet:extra.worksheet,
           setup:cache.get(key)?.setup} : undefined;
         interrupted={action,version,draft};
         markPlanPending(date,true);
@@ -1228,6 +1235,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       }
       if (action === 'validate' && (result.validated !== true || !Array.isArray(result.preview)))
         throw Error('Preview unavailable.');
+      if (action==='validate' && extra.worksheet && JSON.stringify(result.previewWorksheet)!==JSON.stringify(extra.worksheet))
+        throw Error('Dated instructions could not be verified. Check the file and refresh.');
       if (action==='validate' && !matchesImport(extra.classImport,result.previewSetup,result))
         throw Error('Imported staff, classes or times could not be verified. Refresh before retrying.');
       if (action === 'preview' && !Array.isArray(result.preview)) throw Error('Version unavailable.');
@@ -1652,7 +1661,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         else if (collisions || pending.lessons.some(row=>[...row.teachers,...(row.coverFor || [])].some(id=>!draftNames.has(id))))
           host.append(el('p','The teacher list has changed. These edits cannot be applied to this plan.','ops-warning'));
         else if (mine()) {
-          if (pending.version<version && pending.setup && !pending.classImport) {
+          if (pending.version<version && pending.setup && !pending.classImport && !pending.worksheet) {
             const merge=button('Merge changes',async()=>{
               if (busy || !live() || !mine() || pending!==cache.get(key)) return;
               const check=guarded();
@@ -1678,7 +1687,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
             if (!mine() || state.version!==version || pending!==cache.get(key))
               throw Error('Refresh the plan and review this draft again.');
             undo=[]; redo=[];
-            put(pending.lessons,pending.classImport);
+            put(pending.lessons,pending.classImport,true,pending.worksheet);
           })));
         }
       }
@@ -1721,6 +1730,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     const cohorts={customClasses,formLevels};
     const knownClasses=[...customClasses,...emptyClasses];
     const files=el('div',null,'toolbar stapler-files');
+    if (state.initialised) worksheetControls(files,host,{
+      date,version,dialog,staff,lessons,count,starts,ends,knownClasses:[...knownClasses,...(formLevels || []).map(f=>f.name)],
+      worksheet:!conflict && pending?.worksheet || state.worksheet,
+      editing,dirty:!!pending,
+      current:()=>live() && state?.version===version && cache.get(key)===pending && current()===lessons && mine() && !busy,
+      accept:(rows,worksheet)=>edit(rows,classImport,worksheet),
+    });
     const namedList=knownClasses.some(name=>/[;/]/.test(name));
     if (namedList) host.append(el('p','A saved class contains a slash or semicolon. Download recovery JSON. Ask a manager to rename the class in Plan classes before editing the grid.','ops-warning'));
     const placed=lessons.filter(l=>!l.pit);
@@ -1783,7 +1799,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           to.push(snapshot());
           const draft=from.pop();
           if (draft.clean) { clearDraft(true); tell(''); draw(); }
-          else put(draft.lessons,draft.classImport);
+          else put(draft.lessons,draft.classImport,true,draft.worksheet ?? null);
         });
         control.disabled = !from.length;
         return control;
