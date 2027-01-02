@@ -45,7 +45,9 @@ test('Require exact, unique staff names and reject absent teacher identities eve
   file.teacherSuspensions=[{teacher:'Three',from:1,to:2}];
   assert.throws(()=>restoreClassic(file,context),/suspended teacher/);
   file.addedTeachers=['Three'];
-  assert.deepEqual(restoreClassic(file,context).represented,['p0','p1','p2']);
+  assert.throws(()=>restoreClassic(file,context),/planning teacher/);
+  const reviewed={...context,canConfigure:true,canMapTeachers:true,teacherMapping:new Map([['classic:3','p2']])};
+  assert.deepEqual(restoreClassic(file,reviewed).represented,['p0','p1','p2']);
   file.addedTeachers=['Three','Ｔｈｒｅｅ'];
   assert.throws(()=>restoreClassic(file,context),/unique/);
   delete file.addedTeachers;

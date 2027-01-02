@@ -542,7 +542,8 @@ export function applicationSetupIssue(plan,starts=plan.starts) {
     return 'Custom times differ from Roster. Use school times before applying this plan.';
   const guests=new Set(plan.staff.filter(p=>p.guest).map(p=>p.id));
   for (const member of plan.members || []) if (member.guest) guests.add(member.alias);
-  if (plan.lessons.some(l=>operationalLesson(l) && l.teachers.some(id=>guests.has(id))))
+  if (plan.lessons.some(l=>operationalLesson(l) &&
+    (l.teachers.some(id=>guests.has(id)) || l.coverFor?.some(id=>guests.has(id)))))
     return 'Link custom teachers to Deploy or reassign their lessons before applying.';
   return '';
 }

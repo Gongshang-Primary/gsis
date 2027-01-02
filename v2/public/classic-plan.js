@@ -300,7 +300,7 @@ function projection(data,model) {
     p.start=clock(p.startMinutes);
     p.end=clock(p.endMinutes);
   }
-  plan.baseline={...plan.baseline,parity:plan.parity,teachers:clone(plan.teachers),
+  plan.baseline={...plan.baseline,parity:plan.parity,teachers:clone(plan.teachers.filter(t=>!t.adhoc)),
     classes:clone(plan.classes.filter(c=>!c.adhoc))};
   if (plan.v2Recesses?.length || plan.v2Mats?.length) {
     plan.v2Supplementary=true;
@@ -363,7 +363,7 @@ function reviewed(data,{lessons,setup}) {
   check(Object.keys(setup).every(key=>['customClasses','emptyClasses','formLevels','classChanges','guests','starts','ends','endOfDayMinutes'].includes(key)) &&
     Array.isArray(guests) && guests.every(g=>guestId(g.id) && typeof g.name==='string' && g.name.trim() &&
     g.name.length<=100 && Object.keys(g).every(k=>k==='id'||k==='name')) && data.staff.length+guests.length<=400,setupIssue);
-  return {...data,...setup,lessons,staff:[...data.staff,...guests]};
+  return {...data,...setup,lessons,staff:[...data.staff,...guests.map(g=>({...g,guest:true}))]};
 }
 
 // Only the locally reviewed V2 interchange candidate is attached to the

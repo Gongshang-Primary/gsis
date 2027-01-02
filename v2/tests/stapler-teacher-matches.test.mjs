@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { teacherMatches, checkTeacherMatches, suggestedTeachers } from '../public/stapler-teacher-matches.js';
-import { nativePlan, restorePlan, compactFormat, nativePeriods } from '../public/roster-stapler-native.js';
+import { nativePlan, recoveryPlan, restorePlan, compactFormat, nativePeriods } from '../public/roster-stapler-native.js';
 import { inspectNativeSetup, nativeScope } from '../public/stapler-native-setup.js';
 import { classicPlan, restoreClassic } from '../public/roster-stapler-classic.js';
 import { resolveRelief } from '../public/roster-stapler-relief.js';
@@ -156,4 +156,25 @@ test('Classic keeps reviewed teacher matches through P39 and refuses unrepresent
   assert.throws(()=>classicPlan({...plan,endOfDayMinutes:1035,
     starts:timing.starts.map((t,i)=>i===39?'17:00':t),
     ends:timing.ends.map((t,i)=>i===39?'17:15':t)}),/gaps/);
+});
+test('A guest stays outside the baseline and requires review across all recovery formats',()=>{
+  const source={date,starts,lessons:[lesson],staff:[{id:'file0',name:'Alpha',guest:true}]};
+  const native=nativePlan(source), classic=classicPlan(source);
+  const {plan:compact}=recoveryPlan({...source,emptyClasses:['Choir/Band']});
+  assert.equal(native.teachers[0].adhoc,true);
+  assert.deepEqual(native.baseline.teachers,[]);
+  assert.deepEqual(classic.addedTeachers,['Alpha']);
+  assert.deepEqual(compact.guestRows,[0]);
+  for (const file of [native,classic,compact]) {
+    const restore=file===classic?restoreClassic:restorePlan;
+    const [row]=teacherMatches(file,options);
+    assert.equal(row.automatic,undefined);
+    assert.throws(()=>restore(file,options),/planning teacher/);
+    const choice={...options,teacherMapping:new Map([[row.ref,'plan0']])};
+    assert.deepEqual(restore(file,choice).lessons[0].teachers,['plan0']);
+    assert.throws(()=>restore(file,{...choice,canMapTeachers:false}),/administrator/);
+    assert.equal(teacherMatches(file,options)[0].automatic,undefined);
+  }
+  for (const guestRows of [[0,0],[-1],['0'],[1],null])
+    assert.throws(()=>restorePlan({...compact,guestRows},options),/planning teacher rows/);
 });

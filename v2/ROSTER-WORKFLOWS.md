@@ -421,3 +421,8 @@ A rejected summary may have one authorised retry. The history keeps both records
 ### Receiving a duty edit
 
 When you leave the period or press Enter, wait for Duty saved and its revision before choosing another teacher. Other officers can see the new choice while your receipt is on the way. New choices in this editor remain unavailable until the receipt arrives. For an uncertain result, use Retry decision to check the same request. The original period and revision stay attached.
+### STAPLER added teachers during import
+
+An added teacher in a Classic or V2 file is a planning identity. A matching school name alone cannot link that person. An administrator managing the date must review a collision in Review teacher matches. The choice applies only to the current file and date. It grants no new school access or relief eligibility. If the people differ, keep them separate. For older files without an added teacher marker, verify the names against the original before replacing a draft.
+
+Check teachers with blank workbook rows before merging. Check the original teacher as well as the replacement before converting relief. An unresolved original teacher blocks Apply even if the replacement has a verified link. The official timetable and starting comparison stay unchanged during import.

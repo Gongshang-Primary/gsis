@@ -1,6 +1,6 @@
 // These choices belong to one local import. File ids identify rows in that
 // file only. The existing plan supplies every destination id and authority.
-import { nativeName, compactFormat } from './roster-stapler-native.js';
+import { nativeName, compactFormat, compactGuests } from './roster-stapler-native.js';
 import { privateText } from './roster-stapler-relief.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { button, el } from './ui.js';
@@ -11,20 +11,25 @@ function sourceRows(file, date, workbook) {
     const added = file.addedTeachers ?? [];
     if (file.selectedDate !== date || !Array.isArray(names) || names.length > 500 ||
         !Array.isArray(added) || added.length > 500) return [];
-    return [...new Set([...names,...added])].map((name,i) => ({ref:'classic:'+i,name}));
+    const relief=file.adHocTeachers ?? [];
+    if (!Array.isArray(relief) || relief.length>500) return [];
+    const planning=new Set([...added,...relief]);
+    return [...new Set([...names,...planning])].map((name,i) => ({ref:'classic:'+i,name,planning:planning.has(name)}));
   }
   if (file?.format === 'gsis-stapler/2') {
     const day = file.data?.days?.[date];
     if (day?.date !== date || !Array.isArray(day.staff) || day.staff.length > 512) return [];
-    return day.staff.map(p => ({ref:p?.id,name:p?.name}));
+    return day.staff.map(p => ({ref:p?.id,name:p?.name,planning:p?.guest}));
   }
-  if (file?.format === compactFormat)
-    return file.date === date && Array.isArray(file.names) && file.names.length <= 512
-      ? file.names.map((name,ref) => ({ref,name})) : [];
+  if (file?.format === compactFormat) {
+    if (file.date!==date || !Array.isArray(file.names) || file.names.length>512) return [];
+    const guests=compactGuests(file);
+    return file.names.map((name,ref)=>({ref,name,planning:guests.has(ref)}));
+  }
   const plan = file?.schema === 2 ? file.plan : file;
   if (plan?.schema !== 1 || plan.date !== date || (file.date && file.date !== date) ||
       !Array.isArray(plan.teachers) || plan.teachers.length > 500) return [];
-  return plan.teachers.map(t => ({ref:t?.staffId,name:t?.timetableName,alias:t?.name}));
+  return plan.teachers.map(t => ({ref:t?.staffId,name:t?.timetableName,alias:t?.name,planning:t?.adhoc}));
 }
 
 export function teacherMatches(file, {staff,date}, workbook) {
@@ -43,12 +48,14 @@ export function teacherMatches(file, {staff,date}, workbook) {
     r.keys = new Set([key(r.name),key(r.alias || r.name)]);
     for (const k of r.keys) counts.set(k,(counts.get(k) || 0)+1);
   }
-  const plan = staff.map(p => ({id:p.id,key:key(p.name)}));
-  return rows.map(({ref,name,alias,keys},index) => {
-    const matches = plan.filter(p => keys.has(p.key)).map(p => p.id);
-    const ambiguous = matches.length > 1 || [...keys].some(k => counts.get(k) > 1);
+  const plan = staff.map(p => ({id:p.id,key:key(p.name),guest:p.guest}));
+  return rows.map(({ref,name,alias,keys,planning},index) => {
+    const candidates = plan.filter(p => keys.has(p.key));
+    const matches = candidates.map(p=>p.id);
+    const conflict = !!planning && candidates.some(p=>!p.guest);
+    const ambiguous = conflict || matches.length > 1 || [...keys].some(k => counts.get(k) > 1);
     const label = name + (alias && name !== alias ? ' (' + alias + ')' : '');
-    return {ref,index,label,keys,matches,ambiguous,automatic:ambiguous ? undefined : matches[0]};
+    return {ref,index,label,keys,matches,ambiguous,...(planning && {planning:true,conflict}),automatic:ambiguous ? undefined : matches[0]};
   });
 }
 
@@ -61,6 +68,7 @@ export function checkTeacherMatches(rows, mapping, options) {
     throw Error('The teacher list changed. Review the file again.');
   for (const row of rows) {
     const id = mapping.get(row.ref) ?? row.automatic;
+    if (row.conflict && !id) throw Error(row.label+' is a planning teacher. Review this match before assigning a school teacher.');
     if (row.ambiguous && !id) throw Error('No unique current match for '+row.label+
       '. A Roster administrator must review the teacher names.');
     if (!id) continue; // Native setup can add planning guests. Card readers reject missing links.
@@ -136,7 +144,8 @@ export function reviewTeacherMatches(host, rows, state, options, change) {
         plan.add(new Option(p.name+(p.guest?' · Planning teacher':'')+' · Row '+(i+1)+
           (possible && !row.automatic?' · Possible match':''),String(i)));
       plan.value = mapping.has(row.ref) ? String(staff.findIndex(p=>p.id===mapping.get(row.ref))) : '';
-      note.textContent = row.ambiguous ? 'More than one possible identity. Check both names and the file row.' :
+      note.textContent = row.conflict ? 'The file marks this as an added teacher. Verify the person before choosing a school teacher with the same name.' :
+        row.ambiguous ? 'More than one possible identity. Check both names and the file row.' :
         row.automatic ? 'Only change a match after verifying the source.' :
         'Choose a current teacher or review the import scope. Only compatible native setup can add a planning teacher.';
     };

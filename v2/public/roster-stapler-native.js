@@ -20,6 +20,21 @@ function label(value,limit=classListLimit,field='the subject, class and venue') 
 function timing(starts,ends,endOfDayMinutes) {
   return planTiming({starts,ends,endOfDayMinutes}).periods;
 }
+// File origins constrain automatic matches. Only the current plan or a
+// reviewed administrator choice can supply an identity.
+export function checkPlanningMatch(planning, matches, reviewed) {
+  check(planning===undefined || typeof planning==='boolean','Check the planning teacher marker.');
+  if (planning && !reviewed && matches.some(person=>!person.guest))
+    throw Error('No unique current match for a planning teacher. Review the file row before assigning a school teacher.');
+}
+export function compactGuests(file) {
+  const rows=file.guestRows===undefined ? [] : file.guestRows;
+  check(Array.isArray(rows) && rows.length<=file.names.length &&
+    rows.every(i=>Number.isInteger(i) && i>=0 && i<file.names.length) &&
+    new Set(rows).size===rows.length,'Check the planning teacher rows.');
+  return new Set(rows);
+}
+
 // Manual matches are scoped to the reviewed file and the current staff list.
 // They must not follow an export or enter the saved plan.
 export function checkedMapping({teacherMapping,staff,canConfigure,canMapTeachers},sources) {
@@ -119,7 +134,7 @@ export function nativePlan(options,{separateIncomplete=false,individualLevels}={
   check(lessons.length || customClasses.length || emptyClasses.length || options.ends || staff.some(p=>p.guest),'Add a lesson or class before downloading recovery JSON.');
   const {periods:slots,endOfDayMinutes}=planTiming(options);
   validateRows(lessons,staff,slots.length,slots);
-  const teachers=staff.map(({name},i)=>({staffId:'v2:'+i,name,timetableName:name}));
+  const teachers=staff.map(({name,guest},i)=>({staffId:'v2:'+i,name,timetableName:name,...(guest ? {adhoc:true} : {})}));
   check(teachers.length<=500 && teachers.every(p=>p.name?.trim()) &&
     new Set(teachers.map(t=>key(t.name))).size===teachers.length,'Native recovery needs up to 500 unique timetable names.');
   const ids=new Map(staff.map((p,i)=>[p.id,teachers[i].staffId]));
@@ -220,9 +235,9 @@ export function nativePlan(options,{separateIncomplete=false,individualLevels}={
   }
   const names=classes.map(c=>legacyClassKey(c.name));
   check(classes.length<=1000 && new Set(names).size===names.length,'Native recovery requires distinct class names. Check for aliases such as 4A and P4A.');
-  const baseline={tiles:[],teachers,classes:classes.filter(c=>!c.adhoc),periods:slots,venues:[...new Set(lessons.map(l=>l.venue).filter(Boolean))],
+  const baseline={tiles:[],teachers:teachers.filter(t=>!t.adhoc),classes:classes.filter(c=>!c.adhoc),periods:slots,venues:[...new Set(lessons.map(l=>l.venue).filter(Boolean))],
     endOfDayMinutes,parity:null,recessDefaults,subjectCategories:{}};
-  return {...baseline,classes,schema:1,date,baselineId:'v2:'+date,id:'stapler:'+date,revision:0,nextId:1,
+  return {...baseline,teachers,classes,schema:1,date,baselineId:'v2:'+date,id:'stapler:'+date,revision:0,nextId:1,
     ...(formRows ? {v2FormRows:formRows} : {}),
     ...(emptyClasses.length ? {v2ClassRows:emptyClasses.map(name=>classIds.get(name))} : {}),
     status:'draft',baseline,tiles,mats,warnings:[],v2Groups:groups,...(v2Mats.length ? {v2Mats} : {}),...(v2Recesses.length ? {v2Recesses} : {})};
@@ -361,6 +376,7 @@ function restoreOffline(payload,options) {
   const teacherIds=new Map(), taken=new Set();
   for (const person of day.staff) {
     const matches=staff.filter(p=>mapping.has(person.id) ? p.id===mapping.get(person.id) : key(p.name)===key(person.name));
+    checkPlanningMatch(person.guest,matches,mapping.has(person.id));
     if (mapping.size && matches.length===1) check(!taken.has(matches[0].id),'Choose a unique current teacher for each match.');
     if (matches.length===1 && !taken.has(matches[0].id)) {
       teacherIds.set(person.id,matches[0].id);
@@ -441,7 +457,9 @@ export function recoveryPlan(options) {
   const times=planTiming(options);
   validateRows(lessons,staff,times.periods.length,times.periods);
   const positions=new Map(staff.map(({id},i)=>[id,i]));
+  const guestRows=staff.flatMap((p,i)=>p.guest ? [i] : []);
   const plan={format:compactFormat,date,...times,names:staff.map(p=>p.name),
+    ...(guestRows.length ? {guestRows} : {}),
     lessons:lessons.map(row=>mapTeam(row,id=>positions.get(id))),customClasses,emptyClasses,
     ...(options.formLevels!==undefined ? {formLevels:options.formLevels} : {})};
   restoreCompact(plan,{...options,teacherMapping:undefined});
@@ -464,10 +482,11 @@ function restoreCompact(file,options) {
       'Check the V2 form levels.');
   }
   const exact=name=>name.trim().toLowerCase();
-  const mapping=checkedMapping(options,names.keys());
+  const mapping=checkedMapping(options,names.keys()), guests=compactGuests(file);
   const refs=names.map((name,i)=>{
     if (mapping.has(i)) return mapping.get(i);
     const matches=staff.filter(p=>exact(p.name)===exact(name));
+    checkPlanningMatch(guests.has(i),matches,false);
     return matches.length===1 ? matches[0].id : undefined;
   });
   check(new Set(names.map(exact)).size===names.length,'V2 recovery needs unique teacher names.');
@@ -545,6 +564,7 @@ export function restorePlan(payload,options) {
       'Every teacher needs a timetable name.');
     const matches=staff.filter(p=>mapping.has(t.staffId) ? p.id===mapping.get(t.staffId) :
       key(p.name)===key(t.timetableName) || key(p.name)===key(t.name));
+    checkPlanningMatch(t.adhoc,matches,mapping.has(t.staffId));
     if (mapping.size && matches.length===1) check(!used.has(matches[0].id),'Choose a unique current teacher for each match.');
     if (matches.length!==1 || used.has(matches[0].id)) {
       check(!assigned.has(t.staffId),'No unique current match for '+t.timetableName+'. Check the plan staff first.');

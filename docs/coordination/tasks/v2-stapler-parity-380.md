@@ -399,3 +399,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Duty summary times
 
 [Review and save the Duty SMC check times safely](v2-duty-summary-slots-537.md)
+
+### 3 January 2027 · STAPLER planning teachers
+
+[Keep guest identity through STAPLER import and Apply review](v2-stapler-guest-identity-538.md)
