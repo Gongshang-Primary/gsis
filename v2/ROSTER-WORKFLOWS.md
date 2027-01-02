@@ -285,3 +285,9 @@ The calculation requires actual working periods and verified or estimated remain
 Check the actual duty roster, configured school day, current templates and dispatch settings. The first evening summary for a saved teaching day can be planned at 16:00 Singapore time. The next stored day used by messaging can differ from the calendar day checked by the scheduler. A successful check can have no gaps and no automatic run. The duty summary, publication and any notices to covering teachers are separate operations.
 
 Review later changes per recipient and roster date. A new officer gets a first status. Replacing the absent teacher, accepting peer cover or moving a duty can require an update even when totals stay constant. A private note edit or a sort does not. Compare the latest recorded submission across routine evening and morning checks. An unresolved outcome stops another automatic summary for that date and recipient. The 06:29 final allocation and 06:30 outcome are separate. Check receipts before relying on delivery.
+
+### Colleague cover and notices
+
+Before accepting, check the lesson time and the recorded venue. When a peer arrangement changes, open My Relief Duties for the current periods. A partial cancellation lists the cancelled lessons and the remaining duties. Check long lists in Roster.
+
+In Daily Notify, review delivery for the teacher and roster date. A provider acceptance is separate from a teacher acknowledgement. Do not resend an accepted notice for the same assignment. Changing or releasing the duties again cannot settle an earlier submission whose outcome is unknown. Resolve it in dispatch history before reviewing the current duties.

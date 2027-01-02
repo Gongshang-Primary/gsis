@@ -618,7 +618,7 @@ export function exchangeEvents(data, previous, starts, now, publishedStarts) {
       recipientId: r.to,
       requesterId: r.from,
       status: r.status,
-      summary: r.label,
+      summary: [r.label,r.time,requestedVenue(r)].filter(Boolean).join(' · '),
       expiresAt: r.expiresAt,
       linkToken: 'Requests',
     });

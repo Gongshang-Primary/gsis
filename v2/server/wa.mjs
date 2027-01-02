@@ -28,7 +28,7 @@ import { setupConnection, connectionState, checkConnection } from './wa-connecti
 import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher, startFor, reminderPeriod,
   instructionForNotice, currentDutiesLink,
   reportDeadline, accountWarning, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
-import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary, automaticKey } from './wa-publication.mjs';
+import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary, automaticKey, heldDutyNotices } from './wa-publication.mjs';
 import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
 import { approvalFields, approvalOwners, cancellationFields, notifiedOwners, noticeRoom, venueMembers, venueNotices } from './wa-venues.mjs';
 
@@ -336,6 +336,7 @@ function enqueue(sql, jobs, data, actor) {
   const { enabled, timing } = preferences(sql);
   const byDate = new Map();
   const timingApprovals = new Map();
+  const held=new Map();
   for (const job of jobs) {
     if (!enabled.includes(job.ruleKey || job.templateKey)) continue;
     const { key, date, templateKey, recipient, bookingId } = job;
@@ -352,6 +353,8 @@ function enqueue(sql, jobs, data, actor) {
     } else if (forTeacher.has(templateKey) || job.ackStaffId) {
       job.publication = latest(data, date);
       if (!job.ackStaffId && forTeacher.has(templateKey)) {
+        if (!held.has(date)) held.set(date,heldDutyNotices(sql,date));
+        if (held.get(date).has(recipient.id)) continue;
         if (!byDate.has(date)) byDate.set(date,noticeOrigins(sql,date,job.publication));
         const origin = byDate.get(date).get(recipient.id);
         job.ackStaffId = recipient.id;
@@ -1150,6 +1153,7 @@ async function dailyNotices(school, user, body, now) {
     }
   }
   const messages = [], batch = [], reviews = [];
+  const held=heldDutyNotices(sql,date);
   for (const row of groups.values()) {
     if (row.carried) {
       messages.push({...row,...priorJobs.get(row.id),summary:'Cover cancelled in an earlier release',
@@ -1179,12 +1183,12 @@ async function dailyNotices(school, user, body, now) {
         problem = e.message;
       }
     }
-    const status = manual?.status || prior?.status || 'No send recorded';
+    const status = held.get(row.id) || manual?.status || prior?.status || 'No send recorded';
     const canSend =
       !problem &&
       !manual &&
       !acknowledged &&
-      !['queued', 'sending', 'uncertain', 'rejected'].includes(status);
+      ['No send recorded','cancelled','blocked','failed'].includes(status);
     const recipient = job ? masked(job.recipient.mobile) : '';
     const summary = noticeSummary(job);
     const reviewId = canSend ? reviewKey(school,user.email,publication,job,now,prefs.revision) : null;
