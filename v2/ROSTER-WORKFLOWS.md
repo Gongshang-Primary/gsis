@@ -307,6 +307,12 @@ A retained choice keeps its original run. Counts cover recorded checks at select
 Configure the verified staff group as reader. The daily log uses a separate folder from the published relief report. A domain reader alone is insufficient. Do not grant public access. An administrator must connect Drive in Roster. The browser checks the folder and saves a reservation for the date before writing. It checks the resulting file and records a receipt for each publication it contains. Earlier individual receipts do not change.
 
 A later release can extend only the exact earlier text. An independent edit, unexpected access or missing file version stops the update. After a lost response, use Retry pending with an administrator tab connected. If the bytes already match, the tab records the pending receipts. If replacement is unresolved, verify the remote version and contents with the administrator. Do not delete the reservation, force a second upload or replace an earlier file manually. Closing the tab stops retries. Hiding a date does not revoke downloaded or shared copies.
+### Select periods for cover
+
+In **System config** open **System rules** and select **Periods requiring relief**. The general default is P0 through P12 inclusive. Unticked lessons stay on the timetable and count as occupied. Existing duties remain protected until reviewed. New assignments and publication use the configured periods. Clear an affected decision or restore the period before release.
+
+The grid follows the dated upload, lessons and bells. A shorter day retains settings for later periods. Check **Use these rules for new dates too** before saving. Other saved dates keep their own rules. Employment exclusions can narrow the selected periods. They cannot widen them.
+
 ### Regular teachers and daily ad hoc staff
 
 Use the actual date. Roster checks the saved baseline or applied STAPLER timetable, current Deploy and Contacts links, absences, prior commitments, positive remaining R and configured limits. A blank lesson period alone does not authorise a duty. Roster counts teaching and relief together for consecutive limits. The configured break subject patterns still apply. FAJT and SRE cannot take P0 or a slot ending after 13:30, even if the bells move.

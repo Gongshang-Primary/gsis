@@ -30,6 +30,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
    window.start=(user,data)=>{
      mounted?.destroy();history.replaceState(null,'',location.pathname);
      const ctx={data,user,staff:[],quotaInputs:{weeklyGivenByDate:{},headcount:1,average:10,demand:10,staff:[{id:'t1',name:'Sensitive teacher',employment:'Full time',offload:0,teaching:10,form:2,pd:2,duties:0,other:0}]},save:async data=>{ctx.data=await window.store(data,user)},status:text=>document.querySelector('#status').textContent=text};
+     ctx.rosterPeriodLimits={'2099-09-09':18};
      mounted=mount(root,ctx);
    };
    window.start({email:'roster@gsps.edu.sg',role:'admin'},{});
@@ -74,6 +75,13 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await field('Daily capacity').uncheck();
   await click('Move Daily capacity down');
   await click('System rules');
+  const required=dialog.getByRole('group',{name:'Relief periods'});
+  assert.equal(await required.getByRole('checkbox').count(),17);
+  assert.equal(await required.getByLabel('P0',{exact:true}).isChecked(),true);
+  assert.equal(await required.getByLabel('P12',{exact:true}).isChecked(),true);
+  assert.equal(await required.getByLabel('P13',{exact:true}).isChecked(),false);
+  assert.equal(await dialog.getByLabel('P39',{exact:true}).count(),0);
+  await required.getByLabel('P8',{exact:true}).uncheck();
   await field('Combine cover with a present co-teacher').uncheck();
   await field('Wildcard pattern').fill('CSV*');
   await click('Add exclusion pattern');
@@ -81,6 +89,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await dialog.locator('.roster-rule').last().getByLabel('P8', { exact: true }).check();
   await confirm();
   const { policy } = doc;
+  assert.deepEqual(policy.reliefPeriods,[0,1,2,3,4,5,6,7,9,10,11,12]);
   assert.deepEqual(policy.layers[3].groups, ['HOD']);
   assert.ok(policy.layers[1].groups.includes('UT'));
   assert.equal(policy.layers[0].maxTotal, 9);
@@ -98,7 +107,13 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   assert.equal(await count.inputValue(), '4');
   assert.equal(await field('Ranking within each layer').inputValue(), 'capacity');
   await count.selectOption('1');
+  await click('System rules');
+  assert.equal(await required.getByRole('checkbox').count(),19);
+  await required.getByLabel('P18',{exact:true}).check();
+  await dialog.locator('.roster-rule').last().getByLabel('P18',{exact:true}).check();
   await confirm();
+  assert.ok(doc.policy.reliefPeriods.includes(18));
+  assert.ok(doc.policy.employmentRestrictedPeriods.EO.includes(18));
   assert.equal(doc.days['2099-09-09'].staff.length, 0);
   assert.equal(doc.policy.layers.length, 1);
   assert.equal(doc.policy.layers[0].groups.length, 11);
@@ -111,6 +126,15 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await click('Hide roster');
   await confirm('Hide roster');
   assert.deepEqual(view(doc, viewer).published, {});
+  await page.getByLabel('Roster date').fill('2099-09-10');
+  await click('Settings');
+  await click('System rules');
+  assert.equal(await required.getByRole('checkbox').count(),17);
+  assert.equal(await dialog.getByText('Saved outside this timetable · P18',{exact:true}).count(),2);
+  await required.getByLabel('P7',{exact:true}).uncheck();
+  await confirm();
+  assert.ok(doc.policy.reliefPeriods.includes(18));
+  assert.ok(doc.policy.employmentRestrictedPeriods.EO.includes(18));
   await page.evaluate(([user, data]) => window.start(user, data), [viewer, view(doc, viewer)]);
   await click('Relief calculations');
   assert.doesNotMatch(

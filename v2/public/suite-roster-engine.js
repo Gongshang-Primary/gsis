@@ -152,6 +152,9 @@ export function validatePolicy(value) {
     )
   )
     fail('Invalid employment restrictions.');
+  if (p.reliefPeriods!==undefined && (!Array.isArray(p.reliefPeriods) ||
+      p.reliefPeriods.length>40 || p.reliefPeriods.some(n=>!integer(n,0,39)) ||
+      new Set(p.reliefPeriods).size!==p.reliefPeriods.length)) fail('Invalid relief periods.');
   if (!integer(p.maxComparisons, 1, 1000000)) fail('Invalid search budget.');
   return p;
 }

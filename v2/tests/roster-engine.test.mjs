@@ -588,6 +588,7 @@ test('A bounded review distinguishes unchecked members from rejected checks',()=
 
 test('Earlier layer restrictions stay separate from the winning layer and later layers are unchecked',()=>{
   const day=emptyDay(date);
+  day.policy.reliefPeriods=[2,13];
   day.staff=['A','B','C'].map(id=>({id,name:'Person '+id,group:id==='B'?'FAJT':'EO',quota:'6',available:'0-16'}));
   day.lessons=[{id:'one',subject:'Math',className:'1T',teachers:['A'],periods:'2,13'}];
   day.absences=[{id:'abs',staff:'A',periods:'2,13'}];

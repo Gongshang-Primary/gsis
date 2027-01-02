@@ -29,6 +29,8 @@ function morning(t, later = false, needed = '3', available = '0-16') {
   const suite = new Suite(sql, { ADMIN_EMAILS: admin.email + ',second@gsps.edu.sg' });
   db.exec("CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT); INSERT INTO suite_documents VALUES ('roster',0,'{}')");
   const day = emptyDay(date);
+  // The extended day cases exercise explicitly enabled duties up to P39.
+  day.policy.reliefPeriods=Array.from({length:40},(_,p)=>p);
   for (const [id, person] of [['A', a], ['B', b]]) {
     const name = 'Teacher ' + id;
     sql.exec('INSERT INTO contact_profiles VALUES(?,?)', id, JSON.stringify({ directoryName: name, email: person.email }));

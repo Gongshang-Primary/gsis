@@ -11,7 +11,7 @@ import {
 } from './suite-roster-engine.js';
 import { decisionReview } from './roster-allocation-review.js';
 import { classNames, validMembership, lessonTextLimit, combinedLabelLimit, classListLimit } from './roster-membership.js';
-import { periods } from './roster-periods.js';
+import { periods,reliefPeriods } from './roster-periods.js';
 import { recessSlots, validateRecess } from './roster-rules.js';
 export { periods };
 export const groups = [
@@ -84,6 +84,7 @@ function defaultPeriods(day,p,evidence) {
 export function excludedFromRelief(day,id,period) {
   if (!id) return false;
   if (day.reliefExclusions?.includes(id)) return true;
+  if (period!=null && !reliefPeriods(day.policy).includes(period)) return true;
   const person=day.staff?.find(p=>p.id===id);
   if (period!=null && person && needsEvidence(day,person)) {
     const proof=day.reliefDefaults?.find(row=>row.id===id);
@@ -111,6 +112,7 @@ export function snapshot(day, runId = 'preview') {
     'Invalid or duplicate records.',
   );
   validatePolicy(policy);
+  const window=new Set(reliefPeriods(policy));
   requireThat(
     policy.layers.every((l) => Object.keys(l.continuity).every(key=>textFits(key,lessonTextLimit))),
     'Invalid continuity subjects.',
@@ -197,7 +199,7 @@ export function snapshot(day, runId = 'preview') {
       occupied: occupied
         .get(p.id)
         .map((o) => ({ ...o, occupied: !absentPeriods.get(p.id)?.has(o.period) })),
-      available: needsEvidence(day,p) ? defaultPeriods(day,p,match) : periods(p.available),
+      available: (needsEvidence(day,p) ? defaultPeriods(day,p,match) : periods(p.available)).filter(n=>window.has(n)),
       subjects: occupied.get(p.id).map((o) => o.subject).filter(Boolean),
       levels: [...levels.get(p.id)],
     };
@@ -292,7 +294,15 @@ export function snapshot(day, runId = 'preview') {
       });
     }
   }
-  const demandIds = new Set(demands.map((d) => d.id));
+  // A changed window cannot silently release a commitment or a deliberate
+  // no cover decision. Keep it visible and protected until explicitly cleared.
+  const required=demands.filter(d=>{
+    if (window.has(d.period)) return true;
+    if (!decisions.has(d.id)) return false;
+    d.retainedOnly=true;
+    return true;
+  });
+  const demandIds = new Set(required.map((d) => d.id));
   requireThat(new Set(manualNoCover).size === manualNoCover.length &&
     manualNoCover.every((id) => demandIds.has(id)), 'Check the periods marked No relief.');
   const peerReservations = day.peerReservations ?? [];
@@ -311,7 +321,7 @@ export function snapshot(day, runId = 'preview') {
     manualNoCover,
     peerReservations,
     absences: unavail,
-    demands: demands.sort((a, b) => a.period - b.period),
+    demands: required.sort((a, b) => a.period - b.period),
     assignments: [],
     startedPeriods: periods(day.started),
   };
@@ -332,6 +342,7 @@ export function schedule(day, runId) {
   const demand = new Map(s.demands.map((d) => [d.id, d]));
   const persons = new Map(s.staff.map((p) => [p.staffId, p]));
   const regular = new Set(day.staff.filter(regularStaff).map(p=>p.id));
+  const original = new Map(day.staff.map(p=>[p.id,p]));
   const skipped = new Set(s.manualNoCover);
   const used = new Set();
   const booked = new Set();
@@ -360,7 +371,8 @@ export function schedule(day, runId) {
         // Raw history has no derived eligibility. A later change in the
         // dated source must not erase an accepted commitment. Save and
         // publication recheck the current evidence for each new decision.
-        (p.available.includes(d.period) || (regular.has(a.staffId) && d.period<=16)) &&
+        (p.available.includes(d.period) || (regular.has(a.staffId) && d.period<=16) ||
+          (d.retainedOnly && periods(original.get(a.staffId).available).includes(d.period))) &&
         (combined || !base) &&
         !s.absences.some((u) => u.staffId === a.staffId && u.periods.includes(d.period)) &&
         !booked.has(key),

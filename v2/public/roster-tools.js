@@ -1,3 +1,4 @@
+import { reliefPeriods } from './roster-periods.js';
 import { dutyCaption, dutyDates, dutyRange, lineUpDuty, periodDates } from './roster-duty-periods.js';
 export { dutyDates, dutyRange };
 import { el, button, modal } from './ui.js';
@@ -550,6 +551,7 @@ function appliedRules(policy) {
     return item.value + (item.value.includes('*') && item.type !== 'wildcard' ? ' (exact)' : '');
   }).join(', ') || 'none';
   return [
+    'Periods requiring relief · '+(reliefPeriods(policy).map(n=>'P'+n).join(', ') || 'none')+'.',
     'Employment restrictions: ' + (restrictions.join(' | ') || 'none') + '.',
     'Subjects that break consecutive periods: ' + list(policy.consecutiveBreakSubjects) + '.',
     'Search limit: ' + policy.maxComparisons + ' comparisons. A stopped search does not prove no other choice was possible.',

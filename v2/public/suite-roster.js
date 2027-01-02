@@ -1251,7 +1251,7 @@ export function mount(root, ctx) {
       return editSetting(
         dayAt(),
         admin ? (current, defaults) => save(current, null, false, defaults) : null,
-        !canPublish(),
+        !canPublish(),ctx,
       );
     forgetReport();
     tab = key;
@@ -2018,9 +2018,9 @@ export function mount(root, ctx) {
       ui.tools.append(
         admin
           ? button('Settings', () =>
-              editSetting(day, (current, defaults) => save(current, null, false, defaults)),
+              editSetting(day, (current, defaults) => save(current, null, false, defaults),false,ctx),
             )
-          : button('System config', () => editSetting(day, null)),
+          : button('System config', () => editSetting(day, null,false,ctx)),
         button('Started periods', () =>
           form(
             'Exclude started periods',

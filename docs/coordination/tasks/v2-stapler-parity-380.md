@@ -243,3 +243,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Regular staff and actual duties
 
 [Use actual timetable gaps instead of regular Staff period overrides](v2-verified-relief-498.md)
+
+### 2 January 2027 · School relief window
+
+[Separate the school relief window from actual timetable periods](v2-relief-window-499.md)

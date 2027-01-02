@@ -11,9 +11,14 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   let doc = {};
+  // A standalone UI fixture supplies the same dated eligibility response
+  // that the Suite service derives from an import and matched contacts.
+  const project=day=>({...day,reliefDefaults:day.staff.filter(p=>p.baseline!==false &&
+    /^Sample (Alpha|Beta|Gamma)$/.test(p.name)).map(({id,group})=>({id,group}))});
   await page.exposeFunction('store', (data) => {
-    validate(data, doc, { role: 'admin' });
+    validate(data, doc, { role: 'admin' },undefined,project);
     doc = data;
+    return Object.fromEntries(Object.entries(data.days).map(([key,d])=>[key,project(d).reliefDefaults]));
   });
   await page.route('https://roster.test/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -22,7 +27,7 @@ test('Roster UI creates a baseline, allocates, overrides, fills, publishes and d
         contentType: 'text/html',
         body: `<link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
    import {mount} from './suite-roster.js';
-   const ctx={data:{},user:{email:'test@example.org',role:'admin'},staff:[],save:async data=>{await window.store(data);ctx.data=data},status:text=>document.querySelector('#status').textContent=text};
+   const ctx={data:{},user:{email:'test@example.org',role:'admin'},staff:[],save:async data=>{ctx.reliefDefaults=await window.store(data);ctx.data=data},status:text=>document.querySelector('#status').textContent=text};
    // This fixture enters working lessons by hand. It does not import a
    // dated staff timetable or apply a suspended timetable.
    ctx.readTimetable=async()=>({day:null});
