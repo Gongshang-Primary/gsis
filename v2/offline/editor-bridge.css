@@ -40,6 +40,28 @@ main { padding:8px 14px; }
   .planner-heading .planner-pills button { padding:6px 3px; }
   .planner-comparison, .planner-absence-status { padding:8px; font-size:14px; }
 }
+/* A baseline card shares the lesson column. Keep its caption in flow
+   so the teacher, subject, class and venue stay legible in narrow cells. */
+.planner-grid .planner-tile.ghost {
+  height:auto;
+  max-height:none;
+  font-size:10px;
+  line-height:1.25;
+  color:#465363;
+  opacity:1;
+}
+.planner-grid .planner-tile.ghost strong { font-size:inherit; }
+.planner-grid .planner-tile.ghost :is(span,small):empty { display:none; }
+.planner-grid .planner-tile.ghost em {
+  position:static;
+  display:block;
+  margin-top:3px;
+  padding-top:2px;
+  border-top:1px solid #b9bfc6;
+  font-size:inherit;
+  font-style:normal;
+  overflow-wrap:anywhere;
+}
 /* Place the three checks side by side on laptops. An expanded review
    receives its own row and remains part of the normal scroll order. */
 @media (min-width:1024px) {

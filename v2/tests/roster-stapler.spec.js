@@ -2004,7 +2004,15 @@ test('Original STAPLER moves the same card through both grids and the Pit and co
     await tile('teacher',0).click();
     await cell('teacher',2).click();
     await expect(tile('class',2)).toContainText('Math');
-    await expect(cell('teacher',0).locator('.ghost')).toHaveCount(1);
+    for (const pane of ['teacher','class']) {
+      const ghost=cell(pane,0).locator('.ghost');
+      await expect(ghost).toHaveCount(1);
+      expect(await ghost.evaluate(card=>{
+        const labels=[...card.children].filter(node=>node.textContent).map(node=>node.getBoundingClientRect());
+        return labels.every((rect,i)=>rect.bottom<=card.getBoundingClientRect().bottom+1 &&
+          (!i || rect.top>=labels[i-1].bottom-1));
+      })).toBe(true);
+    }
     await action('Undo');
     await expect(tile('class',0)).toContainText('Math');
     await action('Redo');

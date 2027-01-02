@@ -17,3 +17,9 @@ Model: Codex. Continuing the same V2 Roster task on codex/v2-roster-logcheck-415
 PR 415 passed all GitHub groups after a V1 browser retry. V2 version 178 serves all traffic. Of 824 local browser checks 821 passed on the first run and Calendar and Teachers passed on a fresh local Worker. Local browser policy blocked the offline manual file. GitHub passed all 824. All 1918 local service tests passed. Dot 381A remains open.
 
 On 2 January at 08:44 Singapore, the isolated service run passed all 200 checks using node --test --test-concurrency=1 with roster-personal-day, roster-exchange, roster-allocation-log and roster-recovery under v2/tests. Eleven local browser checks in roster-personal-day passed during development. GitHub and release evidence will follow on the PR. No authenticated school screenshots.
+
+## SRC 280 · Full workspace review
+
+Model: Codex. 2 January 2027 at 09:34 Singapore. Continue the same V2 task on codex/v2-stapler-frame-416 from 32f2fcb4f66c96f6d3418e95226265f0eaf701b8. PR 416 serves all V2 traffic as version 179. Its synthetic full Worker test retained 480 cards across 100 teachers and 40 classes. One move, file review, save, confirmation and an independent preview kept the upload unchanged. Recovery JSON preserved recess. Classic 4.3 was offered only for a compatible plan.
+
+Investigate and correct the width and height reserved by the surrounding shell and overlapping baseline captions. A 1920 by 1080 local Worker page gave the editor only 1843 by 865 pixels. A moved lesson showed overlapping lines at P0. No data changes. Keep ordinary dialogs and reports unchanged. Test the production shell and the fixture independently. Revert only these presentation changes if needed. Verification and exact release status follow in the PR.
