@@ -130,6 +130,16 @@ export function createInactive(dialog,state,configure) {
   const {source:contact,edition}=state.contactChoices;
   const d=dialog('Create inactive teacher');
   d.add(el('p','This creates a permanent record in Contacts and adds the teacher to the draft for '+state.date+' only. An administrator completes the profile later.'));
+  const guests=state.staff.filter(p=>p.guest);
+  const target=el('select');
+  if (guests.length) {
+    const label=el('label','Planning teacher to link');
+    target.add(new Option('Add a separate teacher',''));
+    for (const guest of guests) target.add(new Option(guest.name,guest.id));
+    label.append(target);
+    d.add(label);
+    enhanceStaffSelect(target);
+  }
   const name=d.field('Basic name'), mobile=d.field('Mobile number','','tel');
   const modifier=d.field('Employment modifier','SRE');
   for (const [input,limit] of [[name,80],[mobile,40],[modifier,32]]) {
@@ -148,28 +158,56 @@ export function createInactive(dialog,state,configure) {
   confirm.hidden=true;
   d.add(el('p','Inactive staff can only be used for planning. No relief eligibility, R or notification is added.'),confirm);
   let pending;
-  const controls=[name,mobile,modifier,distinct];
-  const labels=new Set([...state.staff.map(p=>p.name),...state.contactChoices.people.map(p=>p.name)]);
+  const controls=[name,mobile,modifier,distinct,target];
+  const link=el('label');
+  const checked=el('input'), explanation=el('span');
+  checked.type='checkbox';
+  link.append(checked,explanation);
+  link.hidden=true;
+  d.add(link);
+  controls.push(checked);
+
   function reviewName() {
     const display=staffName(name.value,modifier.value);
+    const guest=guests.find(g=>g.id===target.value);
+    const labels=new Set([...state.staff.filter(p=>p!==guest).map(p=>p.name),...state.contactChoices.people.map(p=>p.name)]);
+    link.hidden=!guest;
+    checked.checked=false;
+    if (guest) {
+      const cards=state.lessons.filter(row=>row.teachers.includes(guest.id) || row.coverFor?.includes(guest.id));
+      const notes=state.worksheet?.entries.filter(e=>e.teachers.includes(guest.id)).length;
+      explanation.textContent='I verified that '+guest.name+' and '+(display || 'this new Contact')+
+        ' are the same person. Keep all '+cards.length+' related cards, including '+cards.filter(c=>c.pit).length+
+        ' in the Card Pit.'+(notes ? ' Set aside '+notes+' related instructions under the original name for review.' : '');
+    }
     const matches=display ? [...labels].filter(value=>similar(name.value,value) || key(value)===key(display)) : [];
     preview.textContent=display ? 'TTb name · '+display+(matches.length ? '. Review similar entries.' : '') : '';
     list.replaceChildren(...matches.map(value=>el('li',value)));
     list.hidden=!matches.length;
   }
   reviewName();
+  target.onchange=()=>{
+    reviewName();
+    confirm.hidden=true;
+    distinct.checked=false;
+    d.error.textContent='';
+  };
   for(const field of [name,mobile,modifier]) field.oninput=()=>{
+    checked.checked=false;
     if (field!==mobile) reviewName();
     distinct.checked=false;
     confirm.hidden=true;
     d.error.textContent='';
   };
   const send=d.submit('Create inactive teacher',async()=>{
-    pending??={name:name.value.trim(),mobile:mobile.value.trim(),modifier:modifier.value.trim(),
-      requestId:crypto.randomUUID(),confirmDistinct:distinct.checked};
+    if (target.value && !checked.checked)
+      throw Error('Verify the planning teacher and new Contact are the same person.');
+    pending??={contact,edition,...(target.value ? {guestAlias:target.value} : {}),
+      provisional:{name:name.value.trim(),mobile:mobile.value.trim(),modifier:modifier.value.trim(),
+        requestId:crypto.randomUUID(),confirmDistinct:distinct.checked}};
     for(const control of controls) control.disabled=true;
     try {
-      await configure({contact,edition,provisional:pending});
+      await configure(pending);
     } catch(error) {
       if (error.status>=400 && error.status<500) {
         pending=undefined;

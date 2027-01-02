@@ -66,7 +66,8 @@ export function editor(options) {
       savedVersion:state.savedVersion ?? state.version,confirmedVersion:state.confirmedVersion,
       staffChoices:state.staffChoices,contactChoices:state.contactChoices?.people,confirmed:state.confirmedVersion===state.version,
       hasGuests:guests.size>0,
-      guestLessons:state.lessons.some(row=>!row.pit && !row.mat && !row.recess && row.teachers.some(id=>guests.has(id))),
+      guestLessons:state.lessons.some(row=>!row.pit && !row.mat && !row.recess &&
+        (row.teachers.some(id=>guests.has(id)) || row.coverFor?.some(id=>guests.has(id)))),
       published:state.appliedVersion ? {revision:state.appliedVersion} : null,
       ...classicAbsences(state,plan)};
   }

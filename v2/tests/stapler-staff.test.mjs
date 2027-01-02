@@ -349,3 +349,21 @@ test('A changed directory or lost lease prevents provisional creation',t=>{
   assert.throws(()=>f.create(),/Refresh/);
   assert.equal(f.sql.exec('SELECT * FROM contact_receipts').length,0);
 });
+for (const old of ['Trial Helper (SRE)','Guest artist']) test('A new inactive Contact keeps the reviewed guest alias · '+old,t=>{
+  const f=creating(t);
+  const guestAlias=f.run('configure',{teacher:old}).staff[0].id;
+  const lessons=[{...lesson(guestAlias),className:''}];
+  const draft=f.run('save',{lessons});
+  assert.throws(()=>f.create({guestAlias}),/Open Create/);
+  assert.throws(()=>f.create({},{guestAlias:'unverified'}));
+  const linked=f.create({},{guestAlias});
+  assert.deepEqual(linked.staff,[{id:guestAlias,name:'Trial Helper (SRE)'}]);
+  assert.deepEqual(linked.lessons,draft.lessons);
+  const replay=f.create({},{guestAlias,version:draft.version});
+  assert.equal(replay.version,linked.version);
+  assert.throws(()=>f.create({},{version:draft.version}),/already been used/);
+  assert.throws(()=>f.create({},{guestAlias:crypto.randomUUID(),version:draft.version}),/already been used/);
+  assert.equal(f.sql.exec('SELECT * FROM contact_receipts').length,1);
+  assert.match(f.run('confirm').blocked,/active Contacts/);
+  assert.throws(()=>f.apply({reviewedSupport:true}),/active Contacts/);
+});

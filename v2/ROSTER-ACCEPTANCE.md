@@ -838,3 +838,6 @@ Run the two session Worker case in tests/roster-live.spec.js. Hold only the HTTP
 ### Guest identity in STAPLER files
 
 Use a planning teacher and a school teacher with the same name. Test a real Classic added row, native and compact V2 recovery, a Classic 4.3 weekday and a workbook. Include an alias, blank teacher, suspension, Pit card, ad hoc relief and original teacher on a covered card. Check that the guest stays out of the baseline, and that no school identifier is exported. Reject automatic matches to school staff and repeat the review after upload. Only a date manager with Roster administrator permission can resolve a collision. Confirm that Apply blocks a guest who appears only as the original teacher.
+### Convert an existing guest when creating a Contact
+
+With synthetic records only, create an inactive teacher for an existing guest with an exact name and with a changed suffix. Check that altering a field resets the identity review. Save, reopen and verify one dated row with the same cards and the original private instructions set aside. Test a denied planner, stale directory, lost reply, changed guest on retry and rollback after a failed revision. Check that Apply cannot use the inactive person or grant relief eligibility.
