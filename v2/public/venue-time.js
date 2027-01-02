@@ -1,3 +1,5 @@
+import { unitKey } from './venue-fields.js';
+
 // Singapore calendar dates have fixed 24 hour days. Compare at minute
 // resolution so a room's turnaround can extend into the adjacent date.
 export const dayMinutes = 1440;
@@ -8,8 +10,14 @@ export function interval(room, date, from, to) {
 export function linkedRooms(a, b) {
   return a.id === b.id || a.link === b.id || b.link === a.id;
 }
-export function venueConflict(a, b) {
-  if (!linkedRooms(a.room, b.room)) return false;
+// A closed record can still hold a booking at a reused unit. Include it
+// when checking availability, without transferring ownership or widening
+// automatic timetable cancellations to a different room identity.
+export function sameSpace(a,b) {
+  return linkedRooms(a,b) || !!(a.unit && b.unit && unitKey(a.unit)===unitKey(b.unit));
+}
+export function venueConflict(a, b, matches=linkedRooms) {
+  if (!matches(a.room, b.room)) return false;
   const buffer = Math.max(a.room.buffer || 0, b.room.buffer || 0);
   return a.start < b.end + buffer && a.end + buffer > b.start;
 }

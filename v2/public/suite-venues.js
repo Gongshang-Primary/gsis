@@ -8,7 +8,7 @@ import {
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { unitKey } from './venue-fields.js';
-import { firstOccurrences, interval, linkedRooms, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
+import { firstOccurrences, interval, sameSpace, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
   today,
@@ -155,11 +155,12 @@ export function mount(root, ctx) {
     query = '',
     repeating = false,
     count = 2;
-  const linked = (r, b) => linkedRooms(r, room(b.room));
+  const linked = (r, b) => sameSpace(r, room(b.room));
   const overlaps = (r, b, start, end, when = date) =>
     venueConflict(
       interval(r, when, mins(start), mins(end)),
       interval(room(b.room), b.date, mins(b.from), mins(b.to)),
+      sameSpace,
     );
   const timetable = (start, end = start) =>
     timetableRows(ctx.occupancy || [], start, end).filter((b) => room(b.room));
@@ -256,6 +257,19 @@ export function mount(root, ctx) {
       'danger',
     );
   }
+  function removeRetiredLink(row,close) {
+    const prior=room(row.link);
+    if (!admin || !published() || deployed(row.id) || deployed(row.link) || !prior ||
+      row.enabled || prior.enabled || prior.link!==row.id ||
+      ctx.data.bookings?.some(b=>active(b) && [row.id,prior.id].includes(b.room))) return null;
+    return button('Remove shared space',()=>confirmAction(
+      'Remove shared space?',
+      'Remove the link from '+roomLabel(row)+' to '+roomLabel(prior)+
+        '. Both rooms stay closed. The other link and reservation history remain until you review them separately.',
+      'Remove link',()=>save(data=>{
+        data.rooms.find(r=>r.id===row.id).link='';
+      },'Shared space link removed.',close)));
+  }
   function editRoom(row) {
     const fixed = !!row && deployed(row.id);
     const spaces = roomOptions().filter(([id]) => id !== row?.id);
@@ -314,7 +328,8 @@ export function mount(root, ctx) {
           if (!row) data.rooms.push(target);
         }, 'Venue settings saved.'),
       'Save changes',
-      row ? (dialog) => deleteRoom(row, dialog.close) || document.createDocumentFragment() : undefined,
+      row ? (dialog) => deleteRoom(row,dialog.close) || removeRetiredLink(row,dialog.close) ||
+        document.createDocumentFragment() : undefined,
     );
     if (row && published() && !fixed) {
       for (const input of Object.values(inputs)) input.disabled = true;
@@ -405,8 +420,11 @@ export function mount(root, ctx) {
       if (b && !choices.some(([value]) => value === b[key])) choices.unshift(['', 'Choose a period']);
       return choices;
     };
+    const optionsForBooking=roomOptions().filter(([id])=>!regular || room(id).enabled || id===b?.room);
+    if (!regular && b && room(b.room) && !optionsForBooking.some(([id])=>id===b.room))
+      optionsForBooking.push([b.room,roomLabel(room(b.room))+' (closed)']);
     const fields = [
-      ['room', 'Venue', roomOptions().filter(([id]) => !regular || room(id).enabled || id === b?.room)],
+      ['room', 'Venue', [['','Choose a venue'],...optionsForBooking]],
       ['date', 'Date', 'date', { required: true }],
       ['from', 'Start', times('from'), { required: true }],
       ['to', 'End', times('to'), { required: true }],
@@ -441,6 +459,7 @@ export function mount(root, ctx) {
           throw Error('Use 1 to 52 weekly occurrences.');
         if (v.from >= v.to) throw Error('Choose an end period at or after the start period.');
         const target = room(v.room);
+        if (!target) throw Error('Choose a venue.');
         for (let i = 0; i < occurrences; i++) {
           const when = plusDays(v.date, i * 7);
           if (regular && timetable(when).some((item) => overlaps(target, item, v.from, v.to, when)))
@@ -1309,18 +1328,22 @@ export function mount(root, ctx) {
       return;
     }
     if (tab === 'My bookings') {
-      const start = dateControl('From date', mineFrom, () => {});
-      const end = dateControl('To date', mineTo, () => {});
-      start.onchange = () => {
-        mineFrom = start.value;
-        draw();
-      };
-      end.onchange = () => {
-        mineTo = end.value;
-        draw();
-      };
-      if (mineFrom) end.min = mineFrom;
-      if (mineTo) start.max = mineTo;
+      function filterDate(label,value,min,max,commit) {
+        const field=dateControl(label,value,()=>{});
+        field.min=min || '2000-01-01';
+        field.max=max || '2099-12-31';
+        // Chromium fires change on every year digit. Keep the native
+        // control mounted until the date is complete or explicitly cleared.
+        field.onchange=()=>{
+          if (!field.validity.valid || field.value===value) return;
+          commit(field.value);
+          draw();
+        };
+        field.onblur=()=>{if (!field.validity.valid) field.value=value;};
+        return field;
+      }
+      const start=filterDate('From date',mineFrom,'',mineTo,v=>{mineFrom=v;});
+      const end=filterDate('To date',mineTo,mineFrom,'',v=>{mineTo=v;});
       tools.append(
         field(
           'Show',

@@ -530,7 +530,7 @@ const venues = {
       ]),
     chapter('venue-history', 'Amend or cancel a booking', staff, 'Venues › My bookings',
       'Decide whether to change one date or cancel the rest of a series.', [
-        'Use Show to select the status. Set From date and To date, or choose Clear filters if the entry is missing.',
+        'Use Show to select the status. Set From date and To date. Type all four digits of the year. You can leave either date blank. Choose Clear filters if the entry is missing.',
         'After a change to the baseline or applied suspended timetable, refresh My bookings and check Cancelled bookings. A new clash cancels the affected confirmed booking unless it has already ended. Shared spaces and buffers count. Other dates in a series stay booked if they do not clash.',
         'Look for “Cancelled · Baseline timetable conflict” or “Cancelled · Suspended timetable conflict”. Book another available room. Email and WhatsApp notices explain which timetable changed. Check the website even if no notice arrives.',
         'A pending date in a series still needs approval after an amendment. Keep the first occurrence before the others. To change the order, review the affected bookings with the room owner first.',
@@ -554,6 +554,7 @@ const venues = {
     chapter('venue-setup', 'Open a room and set booking rules', admin, 'Venues › Room settings',
       'Deploy supplies the published room register. Keep special rooms such as Science Labs, Music Rooms and Art Rooms closed until an Admin assigns a current owner. Ordinary rooms do not require an owner.', [
         'Check the unit and room name. Change published units and names in Deploy. If no register is published, use Add venue to create a local room.',
+        'When Deploy reuses a unit, check its existing bookings before reopening it. An earlier reservation can still block the same space. If the previous room is unclear, check capacity, owners and links on the closed room before you open it.',
         'After a rename, update Roster before you reuse an old room label. A current match takes priority. If a label is missing, Venues checks the previous eight Deploy publications and accepts only the same room in the same plan. Check the affected periods on Room dashboard.',
         'Under Users, give each intended owner the Power User role. Return to Room settings, select Edit and tick the people under Room owners.',
         'For an ordinary room, set Always require approval to No for immediate booking when free. For a special room, select Yes under Special venue and assign at least one current Power User.',
@@ -565,6 +566,7 @@ const venues = {
         'For a special room, check that at least one current room owner is selected. Set Open for bookings to Yes and save. Check the room and any linked room on Room dashboard.'
       ], [
         'For Excel changes, match the unit number and use Yes or No for Open. Check owners and approval rules in Edit. Omitted rooms remain.',
+        'If two retired rooms still link to each other, resolve open bookings and blocks on both. Choose Edit, Remove shared space and check both names before removing the link.',
         'Close a published room to stop new bookings. Only local rooms can be deleted. Resolve open bookings and blocks and remove links first. Choose Delete venue, check the room name and select Delete permanently. Cancelled and declined bookings remain in history.'
       ]),
     chapter('venue-blocks', 'Reserve timetable use or close a room', admin, 'Venues › Room dashboard',

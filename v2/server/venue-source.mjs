@@ -12,10 +12,23 @@ export function register(previous, source) {
   if (!source) return { rooms:saved, bookings:previous.bookings || [] };
   const ids = new Set(source.map(r => r.id));
   const byId = new Map(saved.map(r => [r.id,r]));
-  const byUnit = new Map(saved.filter(r => !ids.has(r.id)).map(r => [unitKey(r.unit), r]));
+  // Older closed records may share a unit with the last published room.
+  // Array order does not establish which settings, owners or holds to move.
+  const byUnit = new Map();
+  for (const room of saved) if (!ids.has(room.id)) {
+    const key=unitKey(room.unit);
+    if (!byUnit.has(key)) byUnit.set(key,[]);
+    byUnit.get(key).push(room);
+  }
+  function priorRoom(unit) {
+    const candidates=byUnit.get(unitKey(unit)) || [];
+    if (candidates.length<=1) return candidates[0];
+    const open=candidates.filter(r=>r.enabled);
+    return open.length===1 ? open[0] : undefined;
+  }
   const replaced = new Map();
   const rooms = source.map(({id,unit,name,capacity}) => {
-    const existing = byId.get(id) || byUnit.get(unitKey(unit));
+    const existing = byId.get(id) || priorRoom(unit);
     if (existing) {
       replaced.set(existing.id,id);
       return { ...existing, id, unit, name };

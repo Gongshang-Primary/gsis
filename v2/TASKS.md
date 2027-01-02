@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 282 · Venues register and date filters · 2 January 2027 SGT
+
+Model: Codex. Dot 417B confirmed the year filter lost focus after the first digit. Both date fields now keep native input through the full year. A local reproduction also allowed a duplicate booking after Deploy replaced a room identifier. Use the same ID first, a unique unit or one previously open candidate second. Leave an ambiguous replacement closed without borrowing owners. Test active holds, cancellation with an empty register, old closures and reciprocal links. See the [Venues handoff](../docs/coordination/tasks/v2-venue-identity-418.md). No production bookings changed.
+
 ## SRC 282 · Roster acceptance and original planner repairs · 2 January 2027 SGT
 
 Model: Codex. The [acceptance matrix](ROSTER-ACCEPTANCE.md) records the hosted limits on version 180. Local testing found period misalignment after changing views, hidden controls at extreme divider positions, missing class comparisons under recess and a stalled renewal blocking recovery. Version 180 also dropped an independent duty manager’s lock after an old sponsorship ended.

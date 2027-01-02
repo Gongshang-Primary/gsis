@@ -1384,3 +1384,76 @@ test('Room settings Excel keeps a retired shared space when Deploy reuses its un
     deployedIds,powerUsers:[person('power').email],
   })).toThrow(/unavailable.*linked rooms/i);
 });
+
+test('My bookings retains focus for all four year digits in both optional date filters',async({page})=>{
+  const {read}=await fixture(page,'admin');
+  const before=structuredClone(read());
+  await button(page,'My bookings').click();
+  for(const name of ['From date','To date']) {
+    const date=page.getByLabel(name,{exact:true});
+    await date.fill('2027-02-12');
+    await date.focus();
+    await date.press('ArrowRight');
+    await date.press('ArrowRight');
+    await date.evaluate(field=>{
+      window.typedYears=[];
+      field.addEventListener('input',()=>window.typedYears.push(field.value.slice(0,4)));
+    });
+    await page.keyboard.type('2028');
+    expect(await page.evaluate(()=>window.typedYears)).toEqual(['0002','0020','0202','2028']);
+    await expect(date).toHaveValue('2028-02-12');
+    await expect(page.getByText('Private meeting')).toHaveCount(name==='From date' ? 0 : 1);
+    await date.fill('');
+    await expect(page.getByText('Private meeting')).toBeVisible();
+    await expect(date).toHaveValue('');
+  }
+  expect(read()).toEqual(before);
+});
+
+test('An earlier closure keeps its retired room when its reason changes',async({page})=>{
+  const {hall,read,other,linked}=await fixture(page,'admin',[],{deployed:true,retiredLink:true});
+  linked.enabled=false;
+  const closure={...other,id:randomUUID(),room:hall.id,kind:'Closure',from:'10:00',to:'11:00',size:0,purpose:'Old closure'};
+  read().bookings.push(closure);
+  await page.reload();
+  await button(page,'All bookings').click();
+  await button(page.getByRole('row').filter({hasText:'Old closure'}),'Amend').click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByLabel('Venue',{exact:true})).toHaveValue(hall.id);
+  await dialog.getByLabel('Reason',{exact:true}).fill('Corrected closure');
+  await button(dialog,'Save').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings.at(-1)).toEqual({...closure,purpose:'Corrected closure'});
+  await button(page,'Room dashboard').click();
+  await button(page,'Add closure').click();
+  await expect(dialog.getByLabel('Venue',{exact:true}).locator('option[value="'+hall.id+'"]')).toHaveCount(0);
+  await dialog.getByLabel('Reason',{exact:true}).fill('Missing room');
+  await button(dialog,'Save').click();
+  await expect(dialog.getByRole('alert')).toContainText('Choose a venue');
+  expect(read().bookings).toHaveLength(2);
+});
+
+test('Separate two retired linked rooms only after resolving all their open reservations',async({page})=>{
+  const {hall,read,other,linked}=await fixture(page,'admin',[],{deployed:true});
+  Object.assign(hall,{enabled:false,link:linked.id});
+  linked.enabled=false;
+  const history=structuredClone(other);
+  const dialog=page.getByRole('dialog');
+  const edit=async()=>{
+    await page.reload();
+    await button(page,'Room settings').click();
+    await button(page.getByRole('row').filter({has:page.getByRole('cell',{name:'Hall',exact:true})}),'Edit').click();
+  };
+  await edit();
+  await expect(button(dialog,'Remove shared space')).toHaveCount(0);
+  await button(dialog,'Cancel').click();
+  other.status='Cancelled';
+  await edit();
+  await button(dialog,'Remove shared space').click();
+  const confirm=page.getByRole('dialog',{name:'Remove shared space?'});
+  await expect(confirm).toContainText('Annex');
+  await button(confirm,'Remove link').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().rooms.find(r=>r.id===hall.id)).toMatchObject({link:'',enabled:false});
+  expect(read().bookings).toEqual([{...history,status:'Cancelled'}]);
+});
