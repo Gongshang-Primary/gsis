@@ -111,18 +111,14 @@ function breakHtml(s,card,parked) {
   return '<button type="button" class="individual-break" draggable="true" data-individual-break="'+esc(card.id)+
     '" aria-label="'+esc((parked?'Place':'Move')+' recess for '+name)+'">'+content+'</button>';
 }
-// A cohort occupies one merged cell. Show each original lesson once,
-// even if it was shared by several of the visible classes.
-function recessComparison(s,group,oldCells) {
-  const seen=new Set(),cards=[];
-  for(const period of group.periods) for(const row of group.visibleRows) {
-    for(const tile of oldCells.get(row.id+'|'+period) || []) {
-      if(seen.has(tile)) continue;
-      seen.add(tile);
-      cards.push('<small>P'+period+'</small>'+tileHtml(s,tile,true));
-    }
-  }
-  return cards.join('');
+function recessComparison(s,group,id,oldCells) {
+  if(!group.splitRows) return '';
+  return group.periods.map(p=>{
+    const originals=oldCells.get(id+'|'+p);
+    if(!originals) return '';
+    const period=group.periods.length>1 ? '<small>P'+p+'</small>' : '';
+    return period+originals.map(tile=>tileHtml(s,tile,true)).join('');
+  }).join('');
 }
 function addMarkers(s,type,cells,put) {
   const {mats,breaks}=s.ctx.controls.markers(s.plan);
