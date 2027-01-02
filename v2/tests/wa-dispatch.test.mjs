@@ -826,3 +826,28 @@ for (const scenario of ['current','revoked','unassigned','cancelled','approval m
       ? [['6580000020','gsis_venue_owner_v1','B2 · Science','one']] : []);
   });
 }
+test('Dispatch history distinguishes officer duty dates from delivery times and protects job identities',async t=>{
+  const {sql,call}=fixture(t);
+  const at=Date.parse('2027-01-01T16:30+08:00');
+  const monday='2027-01-04',name='gsis_relief_evening_v2';
+  const entries=[
+    ['roster:'+monday+':evening%3A1%20open%3Aok:PRIVATE',name,'read',monday],
+    ['roster:'+monday+':morning%3A1%20open%3Aok:PRIVATE','gsis_relief_morning_v1','delivered',monday],
+    ['duty-summary:'+monday+':PRIVATE:'+('a'.repeat(64))+':'+at,'relief_evening','queued',monday],
+    [JSON.stringify(['blocked',monday,'relief_evening',null,null,'No duty SMC scheduled.']),'relief_evening','blocked',monday],
+    ['test:PRIVATE',name,'accepted',undefined],
+    ['roster:2027-02-29:evening%3A1:PRIVATE',name,'accepted',undefined],
+    ['roster:'+monday+':evening%3A2:PRIVATE','relief_morning','accepted',undefined],
+    ['roster:'+monday+':teacher:PRIVATE',name,'accepted',undefined],
+    ['duty-summary:'+monday+':PRIVATE:other','venue_booking','accepted',undefined],
+  ];
+  for(const [id,template,status] of entries)
+    sql.exec("INSERT INTO wa_jobs(id,at,actor,name,recipient,status,detail,due) VALUES(?,?,'Roster',?,'***1234',?,'2027-01-02 · text alone is insufficient',?)",
+      id,at,template,status,at);
+  for(const actor of [power,admin]){
+    const {history}=await call(actor,'state');
+    assert.deepEqual(history.map(r=>r.dutyDate),entries.map(row=>row[3]).reverse());
+    assert.doesNotMatch(JSON.stringify(history),/PRIVATE|summary:|roster:|prefix/i);
+    assert.ok(history.every(r=>!r.retryable && r.at===at && r.due===at && !r.id));
+  }
+});

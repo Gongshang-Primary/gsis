@@ -421,3 +421,13 @@ test('a Saturday school day with lessons can receive its own Friday evening stat
   assert.deepEqual(sent,['65'+f.contacts[4].mobile]);
   assert.deepEqual(targets(await f.tick('16:00')),['65'+f.contacts[3].mobile]);
 });
+for (const changed of [false,true]) test('Earlier version already sent a Monday summary on Friday, changed = '+changed,async t=>{
+  const f=setup(t);
+  const [job]=rosterNotices({date,now:at('16:30'),contacts:f.contacts,mode:'scheduled',data:f.data});
+  const friday=at('16:30','2027-01-01');
+  f.sql.exec("INSERT INTO wa_jobs(id,at,actor,name,status,due,payload) VALUES(?,?,'Roster','gsis_relief_evening_v2','read',?,NULL)",
+    job.key,friday,friday);
+  if(changed) f.assign(null);
+  assert.deepEqual(targets(await f.tick('16:00')),changed?['6580000003']:[]);
+  assert.deepEqual(targets(await f.tick('16:30')),[]);
+});

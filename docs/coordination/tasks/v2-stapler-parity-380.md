@@ -235,3 +235,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Regular relief policy
 
 [Restore Classic relief eligibility for verified regular staff](v2-regular-default-495.md)
+
+### 2 January 2027 · Duty summary dates
+
+[Distinguish duty date from delivery time in officer history](v2-notice-target-497.md)
