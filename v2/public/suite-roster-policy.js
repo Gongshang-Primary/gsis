@@ -480,6 +480,23 @@ export function freezeStarted(day, starts, now = Date.now()) {
   return {...day,started:[...fixed].sort((a,b)=>a-b).join(',')};
 }
 
+// Group rule failures without disclosing whose timetable, absence or
+// employment status removed a candidate. One check can fail several rules.
+function selectionChecks(checks) {
+  if (!checks) return 'Eligibility counts not recorded for this choice';
+  const groups=new Set();
+  for (const rule of Object.keys(checks.rules)) {
+    if (rule==='schedule conflict' || rule==='missing baseline') groups.add('timetable');
+    else if (rule==='continuity requirement') groups.add('continuity');
+    else if (rule.includes('period')) groups.add('period restrictions');
+    else groups.add('workload or allowance');
+  }
+  const failures=checks.rejected ? checks.rejected+(checks.rejected===1 ? ' check' : ' checks')+
+    ' failed the eligibility rules in this layer ('+[...groups].join(', ')+')' : 'No failed checks recorded in this layer';
+  return failures+(checks.unchecked ? ' · '+checks.unchecked+(checks.heldPeriods ?
+    ' outside the comparison to keep consecutive lessons together' : ' unchecked') : '');
+}
+
 export function run(day, id, mode, at, countsForDate) {
   const s = schedule(day, id);
   // Fill gaps may replace a future automatic proposal after a late report.
@@ -616,10 +633,15 @@ export function run(day, id, mode, at, countsForDate) {
           c.blockJump + ' period(s)',
           ...(tie ? ['tie with next candidate decided by ' + tie] : []),
         ].join(' | ');
+    // Only aggregate counts and the limits at selection are for staff.
+    // Candidate identities and individual checks stay in the editor review.
+    const checks = !moved.has(demandId) && c?.pool?.checks;
+    const limits = [rule.maxTotal,rule.maxRelief,rule.maxConsecutive].map(n=>n ?? 'none');
     return {
       demandId, staffId,
       why: ENGINE_VERSION + ' | priority ' + (policy.layers.indexOf(rule) + 1) +
-        ' (' + rule.groups.join(', ') + ') | ' + why,
+        ' (' + rule.groups.join(', ') + ') | ' + why +
+        ' | Limits (total, relief, consecutive) ' + limits.join(', ') + ' | ' + selectionChecks(checks),
     };
   });
   const review = decisionReview(day,s.demands,result,picks,policy);

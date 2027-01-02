@@ -1,6 +1,7 @@
 import {retainedReview} from './report-review.js';
 import { lessonLabel } from './roster-arrangements.js';
 import { publicationLabel } from './roster-publication-label.js';
+import { dailyAllocationLog } from './roster-daily-log.js';
 import {draftStatus} from './roster-draft-time.js';
 import { physicalVenue } from './suite-roster-engine.js';
 import {groupReview} from './roster-notify-groups.js';
@@ -75,11 +76,11 @@ const asList = (value) =>
     .split(',')
     .map((x) => x.trim())
     .filter(Boolean);
-function download(r) {
+function download(r,filename) {
   const url = URL.createObjectURL(new Blob([r.text], { type: 'text/plain;charset=utf-8' }));
   const a = el('a');
   a.href = url;
-  a.download = 'Auto relief ' + r.date + ' ' + r.id + '.txt';
+  a.download = filename || 'Auto relief ' + r.date + ' ' + r.id + '.txt';
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
@@ -1662,6 +1663,10 @@ export function mount(root, ctx) {
       );
       if (!logs.length)
         ui.tools.append(el('span', 'No published allocation log for this date.'));
+      else ui.tools.append(button('Download daily log',()=>{
+        const daily=dailyAllocationLog(logs,date);
+        if (daily) download(daily,daily.name);
+      }));
       ui.render('Allocation log', [
         ...logs.map(log => ({ ...log, source: publicationLabel(log), published: true })),
         ...raw.map(run => ({ ...run, source: run.mode + ' · Editors only · ' +

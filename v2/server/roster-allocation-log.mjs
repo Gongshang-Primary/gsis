@@ -1,7 +1,7 @@
 // The browser can propose a cover, never the editor identity or decision history.
 // These records share the roster revision transaction but stay out of submitted data.
 import { contacts } from './wa-directory.mjs';
-import { publicationTimes } from './roster-duty-times.mjs';
+import { publicationTimes, readInterval } from './roster-duty-times.mjs';
 import { display, periods, schedule } from '../public/suite-roster-policy.js';
 export function setupAllocationLogs(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_edits(
@@ -143,7 +143,9 @@ function explain(sql, data, record) {
     if (edit.run) {
       for (const {id,status} of edit.rows) {
         if (status !== 'selected' && status !== 'reopened') continue;
-        selected.set(id,runs.get(edit.run)?.get(id));
+        const choice=runs.get(edit.run)?.get(id);
+        if (choice && status==='selected') selected.set(id,{...choice,actor:edit.actor});
+        else selected.delete(id);
         edits.delete(id);
       }
     } else {
@@ -165,7 +167,8 @@ function explain(sql, data, record) {
     const lines = [];
     if (choice && (row.origin === 'automatic' ? choice.staffId === row.coverStaffId : edits.has(row.id))) {
       const { run } = choice;
-      lines.push('Automatic selection | ' + run.mode + ' | Run ' + run.id + ' | ' + clean(choice.why));
+      lines.push('Automatic selection | ' + run.mode + ' | Run ' + run.id + ' | ' + clean(choice.why),
+        choice.actor ? 'Run by '+clean(choice.actor) : 'Run operator not recorded.');
     }
     const edit = edits.get(row.id);
     if (edit) lines.push(edit.text);
@@ -255,7 +258,7 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
     const header = (release ? 'Cover released by ' : 'Published by ') + actor;
     sql.exec('INSERT INTO roster_logs VALUES(?,0,?)', record.id, JSON.stringify({
       header, decisions, assignedBy, revision, release, accountLinks, publishedAt, periodTimes,
-      staffVisible:visible(data,record.date),
+      staffVisible:visible(data,record.date), showIntervals:true,
     }));
     markVisible(sql, data, record);
   }
@@ -350,7 +353,7 @@ function reviewerTrail(sql, data, user) {
   return trail;
 }
 
-export function allocationView(sql, data, user) {
+export function allocationView(sql, data, user, currentDecisions) {
   const current = latest(data);
   const allocationLogs = [];
   const shared = new Map();
@@ -361,11 +364,19 @@ export function allocationView(sql, data, user) {
     const { id, date, at, rows } = record;
     if (!visible(data, date)) continue;
     if (!shared.has(id) && current.get(date) !== record) continue;
-    const { header, decisions, publishedAt } = shared.has(id) ? (JSON.parse(shared.get(id)) ?? {}) : legacy(record);
+    const { header, decisions, publishedAt, periodTimes, showIntervals } = shared.has(id) ? (JSON.parse(shared.get(id)) ?? {}) : legacy(record);
     const lines = ['GSiS Roster | ' + date + ' | Publication ' + id, publicationHeading(header)];
     const aligned = alignedDecisions(rows,decisions);
+    // Reuse the already authorised snapshot on the full Duties screen.
+    // The brief homepage and the message queue need no decision history.
+    if (currentDecisions && aligned && current.get(date)===record)
+      currentDecisions.set(id,{rows,decisions,header:publicationHeading(header)});
     if (!aligned) lines.push('Limited evidence. The saved reasons cannot be matched to these lessons.');
-    for (const [i, row] of rows.entries()) lines.push('', line(row), aligned ? decisions[i] : '');
+    for (const [i, row] of rows.entries()) {
+      // Leave the bytes of historical exports alone. Never substitute today's bell.
+      const interval=showIntervals && readInterval(periodTimes?.[row.period]);
+      lines.push('', line(row)+(showIntervals ? ' | '+(interval || 'Time unverified') : ''), aligned ? decisions[i] : '');
+    }
     allocationLogs.push({ id, date, at, ...(publishedAt && {publishedAt}), text: lines.join('\n') + '\n', file: data.allocationDrive?.[id]?.file || '' });
   }
   return { allocationLogs: allocationLogs.reverse(), allocationFolderId: data.allocationFolderId || '',

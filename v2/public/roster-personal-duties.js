@@ -1,4 +1,4 @@
-import { el } from './ui.js';
+import { button, el, modal } from './ui.js';
 import { installTableScroll } from './table.js';
 import { dateLabel } from './roster-personal-timetable.js';
 
@@ -23,6 +23,20 @@ function lessonCell(cell, row) {
   if (!row.venue) cell.append(el('small', 'Venue not recorded', 'hint'));
 }
 
+export function assignmentDetails(row) {
+  const author=row.author || row.assignedBy;
+  if (!row.decision) return el('span',author);
+  const host=el('div',author);
+  host.append(el('br'),button('Why this duty?',()=>{
+    const dialog=modal('P'+row.period+' · '+[row.className,row.subject].filter(Boolean).join(' · '));
+    dialog.add(el('strong',[row.time,row.venue].filter(Boolean).join(' · ')));
+    for (const line of row.decision.split('\n'))
+      dialog.add(el('p',line,'allocation-log'));
+    dialog.show();
+  }));
+  return host;
+}
+
 export function personalDutyTable(title, days, personalDuties) {
   const wrap = el('div', null, 'table-scroll');
   const table = el('table', null, 'ops-duty-table');
@@ -43,7 +57,9 @@ export function personalDutyTable(title, days, personalDuties) {
       tr.insertCell().append(day);
       periodCell(tr.insertCell(), row);
       lessonCell(tr.insertCell(), row);
-      tr.insertCell().textContent = row.author;
+      const assigned=tr.insertCell();
+      if (row.decision) assigned.append(assignmentDetails(row));
+      else assigned.textContent=row.author || row.assignedBy || '';
       const text = tr.insertCell();
       text.className = 'ops-text';
       if (row.instruction) text.textContent = row.instruction;

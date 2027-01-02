@@ -220,6 +220,16 @@ test('Saved day rules and the same publication reference survive an earlier hidd
   const label=publicationLabel(suite.run('roster','state',admin).allocationLogs.find(r=>r.id===visible));
   await expect(page.locator('main')).toContainText(label);
   await expect(page.locator('main')).not.toContainText(hidden);
+  const ready=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download daily log',exact:true}).click();
+  const file=await ready;
+  expect(file.suggestedFilename()).toBe('2099 01Jan 05 - log.txt');
+  const stream=await file.createReadStream();
+  let text='';
+  for await (const bytes of stream) text+=bytes.toString();
+  expect(text).toContain(visible);
+  expect(text).not.toContain(hidden);
+  expect(text).not.toContain(tuesday);
   await page.getByRole('button',{name:'View log'}).click();
   await expect(page.getByRole('dialog')).toContainText(label);
   await page.goto(root+'?date='+monday+'#Archive');
