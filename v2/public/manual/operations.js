@@ -319,11 +319,12 @@ const roster = {
         'Check My Relief Duties after publication. The duty officer can still change a peer arrangement before release.'
       ], ['The assigned relief teacher can read your instructions and may receive them by WhatsApp. Leave out personal details.']),
     chapter('assign', 'Assign relief and fill gaps', duty, 'Roster › Assign Relief',
-      'Protect completed work first. Fill gaps keeps every existing assignment. Auto relief can replace automatic choices.', [
+      'Protect completed work first. Fill gaps keeps existing choices unless a new absence removes automatic cover. Auto relief can replace automatic choices.', [
         'Choose the absent teacher and period. A confirmed absence needs an active lesson to generate a duty. A recess duty can appear without an absent teacher. Check the class, room and any cover already in place. Use All teachers or All periods to widen the view.',
         'Review the candidate’s day and choose Assign. Confirm the details. Use Combine only if the classes can be taught together. Record the reason.',
         'Use No relief needed when a lesson deliberately requires no cover. Use Resume cover to reopen it. Choose Return to auto to release a protected choice where offered.',
         'Open Scheduled drafts to check planned times in Singapore. Check the saved run separately. Use Started periods to protect periods already under way. Choose Fill gaps or Auto relief, then review every unfilled period and any clashes in Class view.',
+        'A backfill can move several new automatic assignments to cover an extra lesson. Each move must leave the previous lesson covered. Check the moves in Allocation log. An unfilled period still needs review.',
         'Check proposals for each affected lesson. Open the linked period, check the colleague and decide whether to combine the classes. A proposal leaves the decision with the duty officer.',
         'If a save is interrupted, compare your choice with the online duty. Retry only the reviewed assignment. If the timetable changed, refresh and check the date again.',
         'Open Allocation log to see what the run considered. Review the saved rules, rejected choices and earlier duties that held a block together. A ranking score estimates capacity. Weekly and consecutive limits still apply. Counts can overlap. Earlier runs may show only a sample. Recheck changes on Daily Notify before publishing.'

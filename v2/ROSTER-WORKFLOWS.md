@@ -273,3 +273,9 @@ Check **Teaching groups without a class**, **Other duties without a class** and 
 Open the saved version in plan management as the administrator or officer on duty. Review the count beside the plan stages before confirming, even if a staff link still needs work. The count is for new conflicts with confirmed bookings on that date. It uses the same room aliases, linked spaces, buffers and bell times as Apply. It excludes the Pit, suspension markers and breaks. Save any local edits and review again.
 
 Check affected bookings in Venues. Confirm records agreement only. In Apply to Roster, recheck the count and date and approve cancellations only with authority. If a booking or room change invalidates that review, refresh the plan. A failed Apply preserves the timetable, bookings and editing lease. A successful Apply can cancel conflicting bookings and trigger the normal Venues notices. Daily Notify remains separate.
+
+### Automatic cover and exchanges
+
+The V2 allocation engine version 8 takes open lessons in period and demand order, including during backfill. Changing the order of lessons in a file must not decide which class loses cover. An exchange can move a sequence of new automatic choices when each displaced period can be covered. Check the movement in Allocation log. A manual, peer, published, started or otherwise protected duty stays in place. If the check cannot complete, the exchange does not take effect.
+
+The calculation requires actual working periods and verified or estimated remaining R for regular teachers. Blank periods do not mean available. A completed search does not prove every possible combination was tried. Review remaining gaps and capacity before any release.

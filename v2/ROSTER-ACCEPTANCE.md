@@ -705,3 +705,7 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 ### STAPLER booking review
 
 Using synthetic records, move a lesson into a booked room. Verify the saved draft count as the dated manager without acquiring the lease. Verify no booking details in the response and no booking change at Confirm. Reject missing, stale, wrong date and wrong version cancellation reviews. Check rollback across the lease, timetable, bookings and publication. Test an acknowledged cancellation and a date with no conflicts on a phone. Keep unrelated room and other date records intact.
+
+### Deterministic automatic cover
+
+Reverse lesson order on two competing P2 lessons. Check the same teacher and class remain paired. Then give A availability P1 and P2, B availability P2 and P3, C availability P1 only and each R of one. Expect C, A and B in period order. Reserve C, protect an assignment or interrupt the search before an exchange completes. The engine must leave affected decisions intact. Test a FORM pair followed by an independent singleton and a later layer where moving that singleton would split an anchored block. Review intermediate moves together in the log. Never use school data to force these cases.
