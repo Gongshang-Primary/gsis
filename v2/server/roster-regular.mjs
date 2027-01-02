@@ -86,7 +86,10 @@ export function regularDefaults(sql,context={}) {
       const source=day.staplerDate===date ? null : staffBaseline(sql,date,false,review?.get(date));
       if (context.rosterPeriodLimits && Number.isInteger(source?.maxPeriod))
         context.rosterPeriodLimits[date]=source.maxPeriod;
-      sources.set(date,day.staplerDate===date ? appliedMembers(sql,date) ?? new Set() :
+      // During Apply the proposed, verified plan has not yet been recorded.
+      // The server may pass its exact membership for this date only.
+      const members=context.proposed?.date===date ? context.proposed.members : undefined;
+      sources.set(date,day.staplerDate===date ? members ?? appliedMembers(sql,date) ?? new Set() :
         new Set(source?.day.staff.map(p=>p.id)));
     }
     if (day.verified===false || day.schoolDay===false || !day.lessons?.some(l=>!l.suspended)) return [];

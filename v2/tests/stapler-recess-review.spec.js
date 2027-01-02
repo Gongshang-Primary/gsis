@@ -38,6 +38,7 @@ async function open(page,role) {
     const state={date,revision:4,version:3,confirmedVersion:3,initialised:true,canEdit:role!=='guest',
       canApply:role==='manager',venueImpact:role==='manager' ? venueImpact : undefined,lessons,startLessons:operational,operational,
       staff:[{id:'a',name:'One'}],history:[],requests:[],recessReview,
+      reliefImpact:{kept:6,reopened:2,ended:1,removedHolds:0,unfilled:3},
       currentAbsences:{date,version:3,revision:4,records:[],checkedAt:new Date().toISOString()}};
     const ctx={user,revision:4,status(){},save:window.saveForTest,stapler:async({action})=>action==='acquire'
       ? {...state,token:'lease',lock:{owner:user.email,expiresAt:Date.now()+120000}} : state};
@@ -66,6 +67,8 @@ test('duty officer reviews the same recess changes on the Changes tab and before
   await click(page,'Apply to Roster');
   const dialog=page.getByRole('dialog',{name:'Apply to Roster'});
   await checkReview(dialog);
+  await expect(dialog).toContainText('6 kept · 2 reopened · 1 no longer needed · 0 decisions removed · 3 unfilled');
+  await expect(dialog).toContainText('Reopened periods are available for Auto or manual assignment.');
   await click(dialog,'Cancel');
   expect(writes).toEqual([]);
   await click(page,'Apply to Roster');
@@ -81,6 +84,7 @@ for (const role of ['sponsored','guest']) test(role+' cannot see officer recess 
     await click(page,'Changes');
   } else await expect(page.getByRole('button',{name:'Changes'})).toHaveCount(0);
   await expect(table(page)).toHaveCount(0);
+  await expect(page.getByText(/Relief after Apply/)).toHaveCount(0);
   await expect(page.getByText('Applied STAPLER v3',{exact:false})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Apply to Roster'})).toHaveCount(0);
   expect(writes).toEqual([]);

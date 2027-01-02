@@ -367,3 +367,8 @@ The date, teacher and period identify unavailable time. A partial clock interval
 1. Start with the timetable for the selected date. New copies remember the original teaching rows, form classes, form rooms and recess defaults. A later baseline change cannot add a class or supply a missing recess time. Earlier plans without this class record continue to use their existing class and recess checks.
 2. Reopen the plan to compare it with the original. Review the current absences. If the original teacher, class, subject and period still match on the same school clock, Roster can request cover for that lesson even when it has since disappeared from the baseline. A different date or a new assignment needs its own check.
 3. Apply uses the saved teacher labels. Roster still checks current identities, availability, absences and R. To change an applied teaching row, edit the dated plan. Applying a plan does not change the baseline or release relief.
+### Check relief before Apply
+
+On a future, unreleased date, a duty officer can see the number kept, reopened, ended and unfilled. A room change by itself keeps the existing decision. If the assigned teacher now has another lesson or has reported an absence, the period reopens for manual assignment or Fill gaps. A lesson that no longer needs relief disappears from the count.
+
+A deliberate manual blank still counts as unfilled. Auto leaves it alone. No relief keeps its reason and stays outside the unfilled count. Both decisions expire if their lesson disappears. The audit records the totals for the applied version. Check the resulting duties before Daily Notify. Applying the timetable does not send a teacher relief notice.

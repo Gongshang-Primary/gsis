@@ -1,5 +1,5 @@
 import { checkDecision, decisionReceipt, visibleAction } from './roster-decision.mjs';
-import { requireCellLock,committedCell,guardLockedDraft } from './roster-cell-locks.mjs';
+import { requireCellLock,committedCell,guardLockedDraft,guardAppliedCells } from './roster-cell-locks.mjs';
 import { manualCommit } from './roster-manual.mjs';
 import {inReview,validReview} from '../public/roster-review-scope.js';
 import { instructionReview } from './roster-instruction-review.mjs';
@@ -7,6 +7,7 @@ import {arrangementPreview} from './roster-arrangements.mjs';
 import { rosterCalendar } from './roster-holidays.mjs';
 import { rosterMailConnected } from './roster-mail.mjs';
 import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
+import { reliefAudit } from './stapler-relief.mjs';
 import { stapler, applyStapler, guardStapler, retireDutyRequests, retireMemberRequests } from './roster-stapler.mjs';
 import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
 import { saveTimetable, operationalTimetable, teacherPattern, dailyTimetable } from './roster-public-timetable.mjs';
@@ -371,7 +372,7 @@ export class Suite {
     );
     sql.exec('CREATE INDEX IF NOT EXISTS suite_history_revisions ON suite_history(module,revision)');
   }
-  run(app, action, user, body, checkLock) {
+  run(app, action, user, body, checkLock, checkApplied) {
     if (app==='roster') user=reportReader(this.sql,user);
     const directory = this.members.get(app),
       { role, email } = user;
@@ -513,7 +514,7 @@ export class Suite {
       if (!data || typeof data !== 'object' || Array.isArray(data))
         throw new Problem('Invalid data.');
       const receipt=app==='roster' ? decisionReceipt(this.sql,user,body) : '';
-      let profiles, opening, openingAction;
+      let profiles, opening, openingAction, reliefImpact;
       try {
         if (app==='roster' && Object.hasOwn(data,'workingPeriods')) {
           throw new Problem('This Staff form has been retired. Refresh to use the dated timetable.',409);
@@ -526,7 +527,10 @@ export class Suite {
           data=roster.apply(prepared.next,previous,user,preferences(this.sql).timing.periodStarts,project);
         } else if (app === 'roster' && Object.hasOwn(data, 'applyStapler')) {
           if (Object.keys(data).length !== 1) throw new Problem('Apply one confirmed plan at a time.');
-          const effective = applyStapler(this.sql,previous,user,data.applyStapler,revision);
+          const effective = applyStapler(this.sql,previous,user,data.applyStapler,revision,Date.now(),
+            impact=>{reliefImpact=impact;});
+          const date=data.applyStapler.date;
+          checkApplied?.(previous.days?.[date],effective.days[date]);
           data = {runs:[],published:{},...effective};
           // Only the server rebuild above can authorise this date. No
           // browser supplied roster, editor role or publishing right.
@@ -635,7 +639,9 @@ export class Suite {
             (next,prior,rev)=>changeNotices(this.sql,'venues',next,prior,email,rev,now,this.env),body.data.applyStapler);
         }
       }
-      changeNotices(this.sql, app, data, previous, email, revision + 1, Date.now(), this.env);
+      // A changed draft is not a new teacher release. Venue conflicts
+      // are handled independently above, in the same transaction.
+      if (!reliefImpact) changeNotices(this.sql, app, data, previous, email, revision + 1, Date.now(), this.env);
       const raw = app === 'roster' ? '{}' : JSON.stringify(data);
       if (new TextEncoder().encode(raw).length > 1800000)
         throw new Problem('Module data exceeds storage capacity. Contact an administrator.');
@@ -656,7 +662,7 @@ export class Suite {
         : app === 'roster' && Object.keys(body.data).length===1 && (body.data.dutyPeriod || body.data.onDuty)
           ? dutyAction(previous,data,body.data.dutyPeriod)
         : app === 'roster' && body.data.applyStapler
-          ? 'Applied shared STAPLER ' + body.data.applyStapler.date + ' · version ' + body.data.applyStapler.version
+          ? 'Applied shared STAPLER ' + body.data.applyStapler.date + ' · version ' + body.data.applyStapler.version + reliefAudit(reliefImpact)
         : app === 'roster' && body.data.reuseBaseline
           ? 'Reused timetable ' + body.data.reuseBaseline.id + ' · ' + body.data.reuseBaseline.links.map(item=>item.date).join(', ') + parityAudit(body.data.reuseBaseline)
         : app === 'roster' && body.data.importBaseline
@@ -793,7 +799,7 @@ export async function suiteRequest(school, request, identity, app, action) {
       if (app==='roster' && action==='save') guardLockedDraft(school,body?.data?.days);
       return school.suite.run(app,action,user,body,command=>{
         cellSocket=requireCellLock(school,identity,command);
-      });
+      },(before,after)=>guardAppliedCells(school,before,after));
     });
     // Recovery expires with this authenticated session. A tab never stores this
     // date-specific key, sign-in material, or an editing token in web storage.

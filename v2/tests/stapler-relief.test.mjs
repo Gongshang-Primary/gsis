@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {defaultSchool,date,admin,duty,provider,absent,colleague} from './roster-default-school.mjs';
+import {reconcileRelief} from '../server/stapler-relief.mjs';
+import {schedule,display} from '../public/suite-roster-policy.js';
+const sender={role:'user',email:'absent@gsps.edu.sg'};
+function fixture(t,options) {
+ const f=defaultSchool(t,options);
+ const day=()=>f.read().days[date];
+ const call=(action,body={})=>f.suite.run('roster','stapler',admin,{expectedActor:admin.email,expectedRole:admin.role,date,action,revision:f.state().revision,...body});
+ function draft(change) {
+   const {initialised,version}=call('read');
+   const start=call('acquire',{version,...(!initialised?{copyLessons:true}:{})});
+   const {token}=start,lessons=structuredClone(start.lessons);
+   change?.(lessons,start);
+   const saved=call('save',{token,version,lessons});
+   const confirmed=call('confirm',{token,version:saved.version});
+   const apply=()=>f.send({applyStapler:{token,date,version:confirmed.version,revision:f.state().revision,reviewedStarts:confirmed.schoolPeriodStarts,venueReview:confirmed.venueImpact}});
+   return {start,confirmed,apply};
+ }
+ const ids=()=>schedule(day()).demands.map(d=>d.id);
+ function manual(action,index=0,staffId=(action==='assign'||action==='combine')?provider:null) {
+   const cmd={manualCell:{date,action,staffId,demandId:ids()[index],id:crypto.randomUUID()}};
+   const ctx=f.state(duty);
+   const run=()=>f.send(cmd,ctx);
+   const receipt=run().manualReceipt;
+   return {receipt,run,cmd};
+ }
+ function peer(){
+   const block=f.state(sender).exchange[date].blocks[0];
+   f.send({lessonAction:{date,id:block.id,action:'ask',recipientId:provider}},f.state(sender));
+   const request=f.read().exchange.requests.at(-1);
+   f.send({lessonAction:{date,id:request.id,action:'accept'}},f.state(colleague));
+ }
+return {...f,day,draft,manual,ids,call,peer};
+}
+
+const mixed=t=>{
+  const f=fixture(t,{stapler:true,required:'1-4',busy:5});
+  const receipt=f.manual('assign',0);
+  f.manual('clear',1);
+  f.manual('skip',2);
+  f.allocate();
+  assert.deepEqual(display(f.day()).map(r=>r.origin),['smc','Manual blank','No relief','automatic']);
+  return {...f,receipt};
+};
+
+test('A venue move keeps the officer receipt, automatic selection, holds and reasons',t=>{
+  const f=mixed(t), before=f.read();
+  const {apply,confirmed}=f.draft(rows=>rows[0].venue='Garden');
+  assert.equal(confirmed.blocked,'');
+  assert.deepEqual(confirmed.reliefImpact,{kept:2,reopened:0,ended:0,removedHolds:0,unfilled:1});
+  apply();
+  const old=before.days[date], updated=f.day();
+  assert.equal(updated.lessons[0].venue,'Garden');
+  for (const field of ['assignments','manualBlank','manualNoCover','noCoverReasons','absences'])
+    assert.deepEqual(updated[field],old[field]);
+  assert.deepEqual(f.read().runs,before.runs);
+  assert.deepEqual(f.receipt.run().manualReceipt,f.receipt.receipt);
+  assert.throws(apply,/latest confirmed|changed|Refresh/);
+  assert.deepEqual(f.day(),updated);
+});
+
+test('A clash frees only the affected period and leaves it eligible for Auto',t=>{
+  const f=mixed(t);
+  const previous=f.day();
+  const first=f.ids()[0];
+  const {apply,confirmed}=f.draft(rows=>rows[1].periods='1');
+  assert.equal(confirmed.blocked,'');
+  assert.deepEqual(confirmed.reliefImpact,{kept:1,reopened:1,ended:0,removedHolds:0,unfilled:2});
+  apply();
+  assert.deepEqual(f.day().assignments,previous.assignments.filter(a=>a.demandId!==first));
+  assert.deepEqual(f.day().manualBlank,previous.manualBlank);
+  assert.equal(f.day().manualBlank.includes(first),false);
+  assert.deepEqual(f.receipt.run().manualReceipt,f.receipt.receipt);
+  assert.equal(f.day().assignments.some(a=>a.demandId===first),false);
+  f.draft(rows=>rows[1].periods='5').apply();
+  f.allocate(duty,'fill-only');
+  assert.equal(f.day().assignments.find(a=>a.demandId===first).origin,'automatic');
+  assert.deepEqual(f.day().manualBlank,previous.manualBlank);
+});
+
+test('A changed subject with reused IDs retires only the obsolete decisions',t=>{
+  const f=mixed(t);
+  const {apply,confirmed}=f.draft(rows=>rows[0].subject='Art');
+  // A placement check independently prevents a new commitment during
+  // an absence. Test demand identity even if that outer check passed.
+  assert.match(confirmed.blocked,/Reassign new lessons/);
+  assert.throws(apply,/Reassign new lessons/);
+  const before=f.day();
+  const proposed={...before,lessons:before.lessons.map((l,i)=>i ? l : {...l,subject:'Art'})};
+  const {day,impact}=reconcileRelief(f.sql,before,proposed);
+  assert.deepEqual(impact,{kept:0,reopened:2,ended:0,removedHolds:2,unfilled:4});
+  for (const field of ['assignments','manualBlank','manualNoCover']) assert.deepEqual(day[field],[]);
+  assert.deepEqual(day.noCoverReasons,{});
+  assert.equal(f.sql.exec('SELECT COUNT(*) n FROM roster_manual_receipts')[0].n,3);
+});
+
+test('Suspending a lesson removes the demand instead of reporting a gap',t=>{
+  const f=mixed(t);
+  const {apply,confirmed}=f.draft(rows=>rows[0].suspended=true);
+  assert.equal(confirmed.blocked,'');
+  assert.deepEqual(confirmed.reliefImpact,{kept:0,reopened:0,ended:2,removedHolds:2,unfilled:0});
+  apply();
+  assert.deepEqual(f.ids(),[]);
+  assert.deepEqual(f.day().assignments,[]);
+});
+
+test('A later report removes invalid Auto cover on first Apply over a baseline',t=>{
+  const f=fixture(t);
+  f.allocate();
+  assert.equal(f.day().assignments.length,1);
+  f.report();
+  const {apply,confirmed}=f.draft();
+  assert.equal(confirmed.blocked,'');
+  assert.equal(confirmed.reliefImpact.reopened,1);
+  apply();
+  assert.deepEqual(f.day().assignments,[]);
+  assert.equal(f.ids().length,1);
+});
+test('Combined cover keeps a zero charge on a room move and reopens if its base lesson vanishes',t=>{
+  const f=fixture(t,{stapler:true,required:2,busy:2});
+  const manual=f.manual('combine');
+  const prior=f.day().assignments;
+  assert.equal(prior[0].charge,0);
+  f.draft(rows=>rows[1].venue='New room').apply();
+  assert.deepEqual(f.day().assignments,prior);
+  const second=f.draft(rows=>rows[1].suspended=true);
+  assert.equal(second.confirmed.reliefImpact.reopened,1);
+  second.apply();
+  assert.deepEqual(f.day().assignments,[]);
+  assert.deepEqual(manual.run().manualReceipt,manual.receipt);
+});
+
+test('Apply rolls back a failed audit and repeats once with the original review',t=>{
+  const f=mixed(t);
+  const {apply}=f.draft(rows=>rows[1].periods='1');
+  const old=f.read();
+  f.sql.exec("CREATE TRIGGER fail_review BEFORE INSERT ON suite_history WHEN NEW.module='roster' BEGIN SELECT RAISE(ABORT,'review interrupted'); END");
+  assert.throws(apply,/review interrupted/);
+  assert.deepEqual(f.read(),old);
+  f.sql.exec("DROP TRIGGER fail_review");
+  apply();
+  const audit=f.sql.exec("SELECT action FROM suite_history WHERE module='roster' ORDER BY rowid DESC")[0];
+  assert.match(audit.action,/Relief kept 1 .*Reopened 1 .*Ended 0 .*Holds removed 0 .*Unfilled 2/);
+  const edit=JSON.parse(f.sql.exec('SELECT detail FROM roster_edits ORDER BY rowid DESC')[0].detail);
+  assert.match(edit.heading,/STAPLER relief review/);
+  assert.equal(edit.reset,true);
+  assert.equal(edit.text,undefined);
+  assert.deepEqual(f.read().archive,old.archive);
+  assert.deepEqual(f.read().published,old.published);
+});
+
+test('A stale relief preview cannot discard a decision made before Apply',t=>{
+  const f=fixture(t,{stapler:true});
+  f.allocate();
+  const {confirmed,start}=f.draft(rows=>rows[1].periods='2');
+  f.manual('skip');
+  const changed=f.read();
+  assert.throws(()=>f.send({applyStapler:{date,revision:confirmed.revision,token:start.token,
+    version:confirmed.version,reviewedStarts:confirmed.schoolPeriodStarts,venueReview:confirmed.venueImpact}}),
+    /latest confirmed|changed|Refresh/);
+  assert.deepEqual(f.read(),changed);
+});
+
+test('A real published decision keeps its Auto selection evidence after a room change before release',t=>{
+  const f=fixture(t);
+  f.allocate();
+  const previous=f.day().assignments;
+  f.draft(rows=>rows[0].venue='Another room').apply();
+  assert.deepEqual(f.day().assignments,previous);
+  f.publish();
+  const record=f.read().archive.at(-1);
+  assert.equal(record.rows[0].venue,'Another room');
+  assert.equal(record.rows[0].coverStaffId,provider);
+  assert.match(JSON.stringify(f.state().allocationLogs),/Automatic selection/);
+});

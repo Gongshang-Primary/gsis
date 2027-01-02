@@ -17,6 +17,7 @@ import {legacyClassKey,plannerClasses,validMembership} from '../public/roster-me
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
 // promote the saved, confirmed version, through the normal audited save path.
+import { reliefReview } from './stapler-relief.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { noticeRoster, staplerIndex } from './suite-roster-storage.mjs';
 import { emptyDay, freezeStarted, periods, schedule } from '../public/suite-roster-policy.js';
@@ -284,13 +285,14 @@ function validated(date,staff,rows,plan={}) {
   catch (error) { throw new Problem(error.message); }
   return lessons;
 }
-function blocked(sql,data,date,now) {
+function blocked(sql,data,date,now,applying=false) {
   const day=data.days?.[date] || emptyDay(date);
   if (day.schoolDay===false) return 'This date is marked closed.';
   if (day.verified===false) return 'Verify the school calendar and dated timetable before applying this plan.';
   if (Object.hasOwn(data.published || {},date) || data.archive?.some(r=>r.date===date))
     return 'This date already has a publication.';
-  if (day.assignments.length || day.manualNoCover?.length || day.manualBlank?.length || day.peerReservations?.length ||
+  if ((!applying && (day.assignments.length || day.manualNoCover?.length || day.manualBlank?.length)) ||
+      day.assignments.some(a=>a.origin==='peer') || day.peerReservations?.length ||
       data.exchange?.requests?.some(r=>r.date===date && ['pending','accepted'].includes(r.status)) ||
       data.exchange?.notes?.some(r=>r.date===date))
     return 'Resolve existing cover, peer requests or instructions first.';
@@ -1214,7 +1216,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     try {
       const members=reviewedMembers(plan.members,original);
       const reviewDay=day || {...emptyDay(date),recess:data.recess};
-      output.blocked=blocked(sql,data,date,now) || setupIssue(sql,plan) || '';
+      output.blocked=blocked(sql,data,date,now,true) || setupIssue(sql,plan) || '';
       if (!output.blocked && (staffIssue({...plan,members},reviewDay,published,operationalLesson) ||
           placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,
             currentAbsences(sql,date,revision,state.version,now,plan,day),originalPlacements(state,original,plan,starts)) ||
@@ -1279,13 +1281,23 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         catch { /* Keep planning guests available without exposing a partial list. */ }
       }
     }
-    output.blocked=blocked(sql,data,date,now) || setupIssue(sql,proposed) || staffBlock || output.recessReview?.issues[0] || '';
+    output.blocked=blocked(sql,data,date,now,true) || setupIssue(sql,proposed) || staffBlock || output.recessReview?.issues[0] || '';
     const starting=originalPlacements(state,initial,proposed,output.schoolPeriodStarts);
     if (starting.length) output.canCheckOriginalPlacement=true;
     if (!output.blocked) {
       output.blocked=placementIssue(proposed.lessons,
         operational.lessons,proposed.staff,output.currentAbsences,starting);
       if (output.blocked) output.placementBlocked=true;
+      else if (initial && state.version && state.confirmedVersion===state.version &&
+          state.appliedVersion!==state.version && !body.snapshot && action!=='validate') {
+        try {
+          const members=plan.members ? reviewedMembers(plan.members,initial) :
+            [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
+          output.reliefImpact=reviewedDay(sql,reviewDay,plan,initial,members,published,state,output.schoolPeriodStarts).impact;
+        } catch (error) {
+          output.blocked=error instanceof Problem ? error.message : 'Review existing relief before applying.';
+        }
+      }
     }
   }
   if (initial && state.version>=0 && !(rights.planStart>0))
@@ -1317,55 +1329,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   return output;
 }
 
-const sponsoredReview='This timetable needs review by the duty officer before Apply.';
-export function applyStapler(sql,previous,user,command,revision,now=Date.now()) {
-  const {date}=command || {};
-  checkUser(user,date);
-  setup(sql);
-  const sponsored=!manages(user,previous,date);
-  if (sponsored) {
-    const rights=access(sql,user,date,previous,now);
-    check(rights.canApplyPlan && command.planGrant===rights.planGrant,
-      'Approval to apply this dated plan is required.',403);
-    check(Object.keys(command).every(k=>['date','version','revision','token','reviewedStarts','planGrant','venueReview'].includes(k)),
-      'Apply only this reviewed plan.');
-    check(command.venueReview?.date===date && command.venueReview.version===command.version &&
-      Number.isSafeInteger(command.venueReview.count) && command.venueReview.count>=0,
-      'Refresh this plan and review the booking impact.',409);
-  }
-  check(date>=new Date(now+8*3600000).toISOString().slice(0,10),'This date has passed.',409);
-  const state=current(sql,date);
-  check(state.version && command.revision===revision && command.version===state.version &&
-    state.version===state.confirmedVersion && state.version!==state.appliedVersion,
-    'Choose the latest confirmed plan and review it again.',409);
-  requireLock(held(sql,date,now),user,command);
-  // A tab opened before clock review cannot show which bells the editor
-  // checked. Keep its confirmed version and ask the editor to refresh.
-  check(Array.isArray(command.reviewedStarts),'Refresh Roster and review the school times before applying.',409);
-  const starts=reviewedClock(sql,command.reviewedStarts);
-  const reason=blocked(sql,previous,date,now);
-  check(!reason,reason,409);
-  const day=previous.days?.[date] || {
-    ...emptyDay(date),...(previous.policy ? {policy:previous.policy} : {}),
-    ...(previous.recess ? {recess:previous.recess} : {}),
-  };
-  const plan=read(sql,date,state.version);
-  const issue=setupIssue(sql,plan);
-  check(!issue,issue,409);
-  const initial=initialPlan(sql,date,state);
-  const members=plan.members ? reviewedMembers(plan.members,initial) :
-    [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
-  const published=staffDirectory(sql,day);
-  const staffBlock=staffIssue({...plan,members},day,published,operationalLesson);
-  check(!staffBlock,sponsored ? sponsoredReview : staffBlock,409);
-  // Recheck inside the applying transaction. A saved version, an earlier
-  // preview and even the user's editing lease are not availability evidence.
-  let availability;
-  try { availability=currentAbsences(sql,date,revision,state.version,now,plan,day); }
-  catch { throw new Problem('Current absences are unavailable. Refresh the plan before applying.',503); }
-  const conflict=placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,availability,
-    originalPlacements(state,initial,plan,starts));
-  check(!conflict,sponsored ? sponsoredReview : conflict,409);
+function reviewedDay(sql,day,plan,initial,members,published,state,starts) {
+  const {date}=day;
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
   const lessons=operationalLessons(validated(date,plan.staff,plan.lessons,plan)).map(row=>({...row,teachers:row.teachers.map(id=>{
     check(teachers.has(id),'Check teacher links before applying this version.',409);
@@ -1391,8 +1356,66 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
     'A planned teacher is now marked daily ad hoc. Review the staff list.',409);
   const updated={...day,staff,lessons,staplerDate:date,appliedRecess:appliedBreaks(day,plan,state.version,initial)};
   if (updated.recess) checkBreaks(updated,starts);
-  try { schedule(updated); }
-  catch (e) { throw new Problem(e.message); }
+  return reliefReview(sql,day,updated,new Set(labels.keys()));
+}
+
+const sponsoredReview='This timetable needs review by the duty officer before Apply.';
+export function applyStapler(sql,previous,user,command,revision,now=Date.now(),onImpact) {
+  const {date}=command || {};
+  checkUser(user,date);
+  setup(sql);
+  const sponsored=!manages(user,previous,date);
+  if (sponsored) {
+    const rights=access(sql,user,date,previous,now);
+    check(rights.canApplyPlan && command.planGrant===rights.planGrant,
+      'Approval to apply this dated plan is required.',403);
+    check(Object.keys(command).every(k=>['date','version','revision','token','reviewedStarts','planGrant','venueReview'].includes(k)),
+      'Apply only this reviewed plan.');
+    check(command.venueReview?.date===date && command.venueReview.version===command.version &&
+      Number.isSafeInteger(command.venueReview.count) && command.venueReview.count>=0,
+      'Refresh this plan and review the booking impact.',409);
+  }
+  check(date>=new Date(now+8*3600000).toISOString().slice(0,10),'This date has passed.',409);
+  const state=current(sql,date);
+  check(state.version && command.revision===revision && command.version===state.version &&
+    state.version===state.confirmedVersion && state.version!==state.appliedVersion,
+    'Choose the latest confirmed plan and review it again.',409);
+  requireLock(held(sql,date,now),user,command);
+  // A tab opened before clock review cannot show which bells the editor
+  // checked. Keep its confirmed version and ask the editor to refresh.
+  check(Array.isArray(command.reviewedStarts),'Refresh Roster and review the school times before applying.',409);
+  const starts=reviewedClock(sql,command.reviewedStarts);
+  const reason=blocked(sql,previous,date,now,true);
+  check(!reason,reason,409);
+  const day=previous.days?.[date] || {
+    ...emptyDay(date),...(previous.policy ? {policy:previous.policy} : {}),
+    ...(previous.recess ? {recess:previous.recess} : {}),
+  };
+  const plan=read(sql,date,state.version);
+  const issue=setupIssue(sql,plan);
+  check(!issue,issue,409);
+  const initial=initialPlan(sql,date,state);
+  const members=plan.members ? reviewedMembers(plan.members,initial) :
+    [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
+  const published=staffDirectory(sql,day);
+  const staffBlock=staffIssue({...plan,members},day,published,operationalLesson);
+  check(!staffBlock,sponsored ? sponsoredReview : staffBlock,409);
+  // Recheck inside the applying transaction. A saved version, an earlier
+  // preview and even the user's editing lease are not availability evidence.
+  let availability;
+  try { availability=currentAbsences(sql,date,revision,state.version,now,plan,day); }
+  catch { throw new Problem('Current absences are unavailable. Refresh the plan before applying.',503); }
+  const conflict=placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,availability,
+    originalPlacements(state,initial,plan,starts));
+  check(!conflict,sponsored ? sponsoredReview : conflict,409);
+  let result;
+  try { result=reviewedDay(sql,day,plan,initial,members,published,state,starts); }
+  catch (error) {
+    if (sponsored) throw new Problem(sponsoredReview,409);
+    throw error;
+  }
+  const {day:updated,impact}=result;
+  onImpact?.(impact);
   sql.exec('INSERT INTO stapler_applied VALUES(?,?,?,?)',date,state.version,user.email,now);
   const request=sponsored ? command.planGrant : first(sql,
     "SELECT request FROM stapler_sponsored_actions WHERE day=? AND version=? AND kind='confirm'",date,state.version)?.request;

@@ -148,3 +148,27 @@ test('a stale whole draft cannot alter a locked choice, including on the same ac
   assert.equal((await b.post(ctx.data,ctx.revision)).code,409);
   assert.equal(f.state().revision,ctx.revision);
 });
+test('STAPLER cannot retire a duty being edited but can change another lesson',async t=>{
+  const f=room(t), officer=f.connect(duty), manager=f.connect(admin);
+  const revision=f.state().revision;
+  const action=(action,body)=>f.suite.run('roster','stapler',admin,{
+    expectedActor:admin.email,expectedRole:admin.role,date,action,revision,...body});
+  const {token,lessons}=action('acquire',{version:0,copyLessons:true});
+  const apply=()=>{
+    const {version}=action('read',{});
+    const saved=action('save',{version,token,lessons});
+    const ready=action('confirm',{version:saved.version,token});
+    return manager.post({applyStapler:{date,version:ready.version,token,revision,
+      reviewedStarts:ready.schoolPeriodStarts,venueReview:ready.venueImpact}},revision);
+  };
+  await officer.lock();
+  const before=f.read();
+  lessons[0].suspended=true;
+  assert.equal((await apply()).code,409);
+  assert.deepEqual(f.read(),before);
+  assert.equal(action('read',{}).appliedVersion,null);
+  lessons[0].suspended=false;
+  lessons[1].venue='Another room';
+  assert.equal((await apply()).code,200);
+  assert.equal(f.read().days[date].lessons[1].venue,'Another room');
+});
