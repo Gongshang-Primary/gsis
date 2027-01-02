@@ -1,4 +1,5 @@
 import {toClassic,fromClassic,importClassic} from './classic-plan.js';
+import {classViewRows,teacherRows} from './stapler-order.js';
 import {markerControls} from './classic-marker-controls.js';
 import {classicAbsences} from './classic-absences.js';
 import {classicWorkload} from './classic-workload.js';
@@ -143,6 +144,11 @@ export function editor(options) {
     const container=doc.querySelector('main');
     controls=markerControls(ready,model);
     ui.render({container,files,controls,checkWorkload,checkEdit,draft,leave,status:()=>{},
+      displayRows(type,rows,tiles) {
+        const order=ready().rowOrder;
+        return type==='teacher' ? teacherRows(rows,order) :
+          classViewRows(rows,order,new Set(tiles.map(tile=>tile.group)));
+      },
       hasPlanningNotes() {
         const sheet=options.pending()?.worksheet ?? ready().worksheet;
         return !!(sheet?.notes.length || sheet?.entries.length);

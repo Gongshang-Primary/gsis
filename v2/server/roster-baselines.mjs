@@ -98,12 +98,12 @@ function readSource(sql,id,base) {
   } catch { /* Do not return unverified labels or private details. */ }
   throw new Problem('Complete source unavailable. The saved dates are separate.',409);
 }
-function legacyCount(sql,id) {
+export function baselineTeacherOrder(sql,id) {
   // Old imports write up to 400 validated IDs first, within the first chunk.
   // Avoid loading every term's lessons just to count those teachers.
   const [part]=sql.exec('SELECT content FROM roster_baseline_parts WHERE id=? AND seq=0',id);
   const ids=/^\{"staffIds":(\[[^\]]*\])/.exec(part?.content);
-  return ids ? JSON.parse(ids[1]).length : pattern(sql,id).staffIds.length;
+  return ids ? JSON.parse(ids[1]) : pattern(sql,id).staffIds;
 }
 // A week can be completely skipped even though it has a reviewed override.
 // Read the small header before the lessons, never all the saved terms.
@@ -124,7 +124,7 @@ function metadata(sql,id) {
     return {...row,sources,pruned:!!row.pruned,
       ...(sourceEvidence ? {sourceSlots:sourceEvidence.slots} : {}),
       ...(first && first!==row.originalStart && first!==nameDate ? {reviewNames:true} : {}),
-      ...(weekParity ? {weekParity} : {}),teachers:row.teachers ?? legacyCount(sql,row.id)};
+      ...(weekParity ? {weekParity} : {}),teachers:row.teachers ?? baselineTeacherOrder(sql,row.id).length};
   });
 }
 function reviewed(sql,id,revision) {

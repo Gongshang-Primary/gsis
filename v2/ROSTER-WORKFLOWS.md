@@ -256,7 +256,13 @@ Reopening a saved draft keeps the same checks. If a grid move changes a duty, re
 
 ### Compare the two grids after importing timetable rows
 
-Expand **Active lessons** during review or in Plan management after reopening. Teacher POV counts one active card per teacher and period. Class POV repeats each card for every listed class. Both counts exclude breaks, grey originals and the Card Pit.
+Expand **Active lessons** during review or in Plan management after reopening. Teacher POV counts one active card per teacher and period. Class POV repeats each card for every listed form class. Both counts exclude breaks, grey originals, extra TG views and the Card Pit.
+
+An independent plan without a linked baseline uses the aSc teacher sequence for that date when available. This affects display only. It cannot create a weekly workload link or change the starting comparison. If the source is unavailable, the saved plan sequence remains. When importing a Classic file, review the added forms and teaching groups on the grids before saving.
+
+Teacher rows use the saved aSc order. Unmatched teachers retain their plan order at the end. Classes and teaching groups follow the published Deploy Info list, level by level. Each level lists forms in school order followed by its teaching groups. A shared group can appear under each relevant level. Only rows represented in the plan or its comparison are shown. A TG row displays the original cards without becoming a new form, recess or class drop target. If an ordering source is unavailable, retain the dated rows.
+
+In each period show all active cards first and all grey comparisons below. With no active lesson, retain the original alone. The comparison uses the same saved starting cards after edits, Undo, refresh and reopening.
 
 Subtract teacher periods without a class from Teacher POV. Add the extra appearances of shared lessons. For example, 540 teacher periods with 34 classless periods and 146 extra appearances give 652 class appearances. The list headings count rows. A row can span several periods.
 

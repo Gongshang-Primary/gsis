@@ -26,6 +26,11 @@ export function rowName(plan, row) {
   const c = plan.classes.find((c) => c.id === row.classId);
   return c ? row.level.slice(1) + (c.short || c.name) : row.name || '';
 }
+// Deploy Info and Roster use the same order within each level.
+export function orderedTeachingGroups(rows) {
+  return [...rows].filter(row=>!row.classId)
+    .sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+}
 // A shared TG teaches one weekly load. Blank is distinct from a planned zero.
 export function tgLoad(plan, levels, subjectId, referenceLevel) {
   if (referenceLevel && levels.includes(referenceLevel)) levels = [referenceLevel];

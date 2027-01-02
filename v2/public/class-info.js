@@ -1,4 +1,4 @@
-import { classRows, rowName } from './ip-policy.js';
+import { classRows, rowName, orderedTeachingGroups } from './ip-policy.js';
 import { button, el, formClassLabel } from './ui.js';
 import { installTableScroll, sheet } from './table.js';
 import { excelExport } from './excel.js';
@@ -18,9 +18,7 @@ export function levelRows(plan) {
       .get(c.level)
       .push({ id: c.id, type: 'Form class', name, detail: source.name, source, level: c.level });
   }
-  const groups = [...saved.values()]
-    .filter((r) => !r.classId)
-    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+  const groups = orderedTeachingGroups(saved.values());
   for (const tg of groups) {
     const scope = tg.levels ?? [tg.level];
     const keys = new Set(tg.classKeys ?? tg.classIds.map((id) => tg.level + ':' + id));

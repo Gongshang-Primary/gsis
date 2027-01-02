@@ -163,3 +163,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Recovery for private instructions
 
 [Back up private notes separately and verify each restored duty](v2-stapler-private-recovery-477.md)
+
+### 2 January 2027 · Source order and active cards
+
+[Keep aSc teachers and Deploy forms and teaching groups in source order](v2-stapler-source-order-478.md)

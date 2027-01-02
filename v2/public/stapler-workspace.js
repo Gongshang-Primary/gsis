@@ -116,7 +116,7 @@ export function recessDialog(dialog,rows,edit,card,starts,extraClasses=[],ends,t
   d.show();
 }
 
-export function workspace(host,{dialog,recessEdit,editTools,compare,absences,rows,customClasses,names,view,edit,editCard,starts,ends,grid,bulk,statusOf,cohorts}) {
+export function workspace(host,{dialog,recessEdit,editTools,compare,absences,rows,customClasses,names,view,edit,editCard,starts,ends,grid,bulk,statusOf,cohorts,order}) {
   const board=el('section',null,'stapler-board'), panes=el('div',null,'stapler-panes');
   const tools=el('div',null,'toolbar stapler-selection'), status=el('span');
   const pit=el('div',null,'stapler-bin');
@@ -357,7 +357,7 @@ export function workspace(host,{dialog,recessEdit,editTools,compare,absences,row
     const pane=el('div',null,'stapler-pane');
     panes.append(pane);
     const filter=view[tab]??={tab,query:'',offset:0,top:0};
-    grid(pane,rows,names,filter,edit?editCard:null,starts,{bind,ends,bulk,status:statusOf,original:compare?.original,absences,customClasses,destination,scroll(box){
+    grid(pane,rows,names,filter,edit?editCard:null,starts,{order,bind,ends,bulk,status:statusOf,original:compare?.original,absences,customClasses,destination,scroll(box){
       box.scrollLeft=view.left || 0;
       box.scrollTop=filter.top;
       box.addEventListener('scroll',()=>{

@@ -3,6 +3,7 @@ import {checkWorksheet,instructionStatus,separateInstructions} from '../public/s
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,checkMoveBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
+import {plannerOrder} from './stapler-order.mjs';
 import {mySuspensions,teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
@@ -948,6 +949,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         ...(body.previewSource ? {retainedVersion:state.version} : {}),
         canEdit:false,canApply:false,canConfirm:false,uploadedWeek:upload.stamp.week,
         staff:grid.staff,lessons:grid.lessons,emptyClasses:grid.emptyClasses,formLevels:grid.formLevels,
+        rowOrder:plannerOrder(sql,grid,{weekBasis:upload.stamp}),
         schoolPeriodStarts:output.schoolPeriodStarts};
     }
   }
@@ -1166,6 +1168,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     if (output.startLinksVerified)
       output.initialClasses=[...(initial.customClasses || []),...(initial.emptyClasses || [])];
   }
+  output.rowOrder=plannerOrder(sql,plan,initial,date,!!initial && output.canEdit && lock?.owner===user.email);
   Object.assign(output,visible,{
     lock:lock ? {owner:lock.owner,expiresAt:lock.expiresAt} : null,
     name,canViewPast:past,
