@@ -82,5 +82,5 @@ export function openingProposal(text,date) {
     seen.add(r.staffId);
     return Object.assign([r.name,'',String(r.cumulativeDone),String(r.cumulativeQuota)],{rowId:r.staffId});
   });
-  return {matrix,source:'proposal',dated:true,reference:data.archive.id.trim(),caption:'Classic archive proposal · Through '+through+' · Matched by teacher ID and name. The file does not verify completion.'};
+  return {matrix,source:'proposal',dated:true,reference:data.archive.id.trim(),caption:'Classic archive proposal · Through '+through+' · Matched by teacher ID and name. Archive origin unverified. The file does not verify completion.'};
 }

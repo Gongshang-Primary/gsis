@@ -41,6 +41,8 @@ export function reviewOpening(day,edits,save,apply,warning) {
   const labels=new Map(day.staff.map(p=>[p.id,p.name]));
   dialog.add(el('p','Check balances through '+through+'. Only '+day.date+' changes. Existing duties stay in place.'),
     changes(reviewed,labels));
+  if (reviewed.some(e=>e.source==='proposal'))
+    dialog.add(el('p','Imported Classic proposal. Archive origin unverified. Check the source before saving.'));
   if (reviewed.some(e=>!['manual','workbook'].includes(e.source)))
     dialog.add(el('p','Imported figures do not verify completion or full archive coverage.'));
   if (!warning.hidden) dialog.add(el('p',warning.textContent,'ops-warning'));

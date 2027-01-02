@@ -1,5 +1,11 @@
 # Roster release acceptance
 
+## Identity in a Classic matrix · 2 January 2027 SGT
+
+1. Generate an original [two day matrix](tests/classic-history-fixture.mjs) with one named teacher. Give each day to a different teacher with the same name in V2. Expect Check identities on both days. Preserve the daily totals. Repeat with a different current name and the same published name.
+2. Use a single teacher ID for both days. Expect Same counts. A matrix cannot prove individual assignments.
+3. Reject a Classic opening proposal across a January boundary, with a missing day or a fractional amount. Inspect a valid local proposal and its final review for the archive warning. Cancel without saving.
+
 ## Review recess changes · 2 January 2027 SGT
 
 1. In [Recess Regression](tests/roster-recess.spec.js), extend a plan from a day with a moved STAPLER break across a closure into a baseline day. The final review must show each date, the source of the break and all added duties.

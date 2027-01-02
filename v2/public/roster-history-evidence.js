@@ -74,7 +74,7 @@ function compareSlots(classic,current) {
   return {rows,scope:'Teacher IDs, periods and relief type'};
 }
 
-function compareMatrix(classic,daily,duties) {
+function compareMatrix(classic,daily,duties,rangeNames) {
   const grouped=new Map(),changed=new Map(),matched=new Set();
   function index(id,name) {
     const k=key(name);
@@ -99,11 +99,14 @@ function compareMatrix(classic,daily,duties) {
     const covered=activity.reduce((sum,p)=>sum+p.relief,0);
     const both=activity.reduce((sum,p)=>sum+p.combined,0);
     if (!(covered || relief || combined)) continue;
+    const candidates=rangeNames.get(key(name))?.size || 0;
     const reason=ids.length>1 ? 'Ambiguous name' : !ids.length ? 'No matching name' :
+      candidates>1 ? 'Check identities across dates' :
       changed.has(ids[0]) ? 'Check published name' :
       covered!==relief+combined || both!==combined ? 'Teacher counts differ' : '';
     if (reason) rows.push({classic:name+' · '+amount(relief+combined,combined),
       v2:ids.length>1 ? ids.length+' possible staff IDs' : !ids.length ? 'Unavailable' :
+        candidates>1 ? candidates+' possible staff IDs across dates · '+amount(covered,both) :
         (changed.has(ids[0]) ? names(ids[0])+' · ' : '')+amount(covered,both),reason});
   }
   for (const [id,p] of daily.activity) {
@@ -125,10 +128,24 @@ export function comparisonEvidence(source,summary) {
     byDate.get(date).push({staff,name,publishedName,period:Number(row.slots),kind:row.type==='Relief'?'relief':'combine',
       className,subject,venue});
   }
+  // A matrix has one row per name, even if a different person with the
+  // same name worked on each date. Keep counts local to the individual day.
+  const rangeNames=new Map();
+  function remember(id,name) {
+    const k=key(name);
+    if (!k) return;
+    if (!rangeNames.has(k)) rangeNames.set(k,new Set());
+    rangeNames.get(k).add(id);
+  }
+  for (const day of summary.details) {
+    if (!details?.get(day.date)?.matrix) continue;
+    for (const [id,name] of day.labels || []) remember(id,name);
+    for (const duty of byDate.get(day.date) || []) remember(duty.staff,duty.publishedName);
+  }
   return day=>{
     const proof=details?.get(day.date);
     if (!proof) return {scope:'Date totals only. Teacher IDs and periods unavailable.',rows:[]};
     const duties=byDate.get(day.date) || [];
-    return proof.slots ? compareSlots(proof.slots,duties) : compareMatrix(proof.matrix,day,duties);
+    return proof.slots ? compareSlots(proof.slots,duties) : compareMatrix(proof.matrix,day,duties,rangeNames);
   };
 }

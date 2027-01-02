@@ -140,6 +140,7 @@ test('Classic opening proposals require matching IDs and leave weekly R untouche
   await expect(page.getByLabel('Excluded · Weekly R left')).toHaveCount(0);
   await button(page,'Paste balances').click();
   const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('previous calendar day in the same year');
   const file=page.getByLabel(/Open a CSV/);
   for (const staffId of ['other','T']) {
     const proposal={ok:true,data:{proposed:true,archive:{readOnly:true,id:'sample',throughDate:row.asOfDate},rows:[{...row,staffId}]}};
@@ -150,6 +151,7 @@ test('Classic opening proposals require matching IDs and leave weekly R untouche
     }
   }
   await expect(dialog).toContainText('1 eligible teacher without a match');
+  await expect(dialog).toContainText('Archive origin unverified');
   await button(page,'Apply to draft').click();
   await expect(page.getByLabel('Example A · Annual R given')).toHaveValue('0');
   await expect(page.getByLabel('Example A · Weekly R left')).toHaveValue('9');

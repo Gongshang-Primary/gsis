@@ -302,7 +302,9 @@ export function openingBalances(ui, day, save, readCsv, readHistory) {
     const text = el('textarea'), preview = el('div',null,'opening-preview');
     text.setAttribute('aria-label','Pasted balances');
     text.rows = 5;
-    dialog.add(text,el('strong','Local file'));
+    dialog.add(text,el('strong','Local file'),el('p',through.slice(0,4)===day.date.slice(0,4)
+      ? 'Classic JSON must cover the previous calendar day in the same year. Check the archive source and use whole periods.'
+      : 'Classic JSON cannot carry balances across 1 January. Review the accounting year first.','hint'));
     const file = dialog.field('Open a CSV or tab separated file, or a Classic opening proposal (JSON)','','file');
     file.accept='.csv,.tsv,.txt,.json';
     dialog.add(preview);

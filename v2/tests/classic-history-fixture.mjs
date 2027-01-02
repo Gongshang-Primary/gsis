@@ -7,6 +7,14 @@ const require=createRequire(import.meta.url);
 const stats=require('../../shared/roster-statistics.js');
 const operations=require('../../shared/roster-operations.js');
 export const date='2026-10-30';
+export function twoDates() {
+  const from='2026-10-29', person={id:'T1',name:'Sam Lee',active:true};
+  const state=operations.initial();
+  const ctx={today:date,minute:660,iso:date+'T03:00:00.000Z',user:{admin:true},people:[person]};
+  Object.assign(state,{revision:1,statisticsTrackingFrom:from,accountingYears:{2026:{verified:true}},
+    assignments:[from,date].map((day,i)=>({date:day,id:'d'+i,staffId:person.id,name:person.name,period:1,status:'published'}))});
+  return {payload:stats.project(state,ctx,{from,to:date}),fairness:stats.fairness(state,ctx)};
+}
 export function classic() {
   const state=operations.initial();
   const ctx={today:date,minute:660,iso:date+'T03:00:00.000Z',user:{admin:true},
