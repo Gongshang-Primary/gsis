@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const date='2027-01-04';
-async function open(page,role) {
+async function open(page,role,{applied=true,quota='4'}={}) {
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.setViewportSize({width:360,height:760});
@@ -19,7 +19,7 @@ async function open(page,role) {
     return route.fulfill({path:fileURLToPath(new URL('../public'+url.pathname,import.meta.url))});
   });
   await page.goto('https://roster.test/?date='+date+'#checkAvailability');
-  await page.evaluate(async({date,role})=>{
+  await page.evaluate(async({date,role,applied,quota})=>{
     const {mount}=await import('/suite-roster.js');
     const {emptyDay}=await import('/suite-roster-policy.js');
     const staff=[{id:'a',name:'Alex'},{id:'b',name:'Blair'}];
@@ -30,8 +30,8 @@ async function open(page,role) {
     const baseline={date,staff:[{id:'old',name:'Alex'}],lessons:[
       {...lessons[0],teachers:['old'],suspended:false},
     ]};
-    const day={...emptyDay(date),lessons,staplerDate:date,
-      staff:staff.map(p=>({...p,group:'EO',available:'0-16',quota:'4'})),
+    const day={...emptyDay(date),lessons,...(applied && {staplerDate:date}),
+      staff:staff.map(p=>({...p,group:'EO',available:'0-16',quota})),
       absences:[{id:'away',staff:'b',periods:'2',note:'Private absence'}]};
     const data={days:{[date]:day},absenceCalendar:[{
       date,email:'a@gsps.edu.sg',periods:[1],reason:'Private report',
@@ -66,7 +66,7 @@ async function open(page,role) {
       },
     };
     mount(document.querySelector('main'),ctx);
-  },{date,role});
+  },{date,role,applied,quota});
   return errors;
 }
 
@@ -80,6 +80,7 @@ async function choose(page) {
 
 test('Published gaps never certify availability and compare only against the matching frozen date',async({page})=>{
   const errors=await open(page,'user');
+  await expect(page.getByText('Published timetable · Mon, 4 Jan 2027 · Applied STAPLER')).toBeVisible();
   await choose(page);
   const rows=page.locator('.availability-table tbody tr');
   await expect(rows).toHaveCount(17);
@@ -128,11 +129,39 @@ test('Staff can retry an expired read without retaining lessons after withdrawal
   expect(errors).toEqual([]);
 });
 
+test('No shared relief eligibility still allows meeting gaps on the working timetable',async({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  const errors=await open(page,'admin',{applied:false,quota:'0'});
+  await choose(page);
+  const source=page.getByText('Working timetable · Mon, 4 Jan 2027',{exact:true});
+  await expect(source).toBeVisible();
+  await expect(page.getByText('Eligible together for relief · 0 of 17 periods')).toBeVisible();
+  await expect(page.locator('main')).toContainText('Insufficient R');
+  await expect(page.locator('main')).not.toContainText('Applied STAPLER');
+  await click(page,'Find meeting time');
+  await expect(source).toBeVisible();
+  await expect(page.locator('.teacher-chip')).toHaveCount(2);
+  await expect(page.locator('.availability-table tbody tr').nth(4)).toContainText('No recorded conflict for all');
+  await expect(page.getByRole('button',{name:'Compare baseline'})).toHaveCount(0);
+  await click(page,'Check relief eligibility');
+  await click(page,'All teachers');
+  await expect(page.getByText(/Eligible together for relief/)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('A manager compares working periods, reports and a suspension, then refreshes stale eligibility',async({page})=>{
   const errors=await open(page,'admin');
+  const source=page.getByText('Working timetable · Mon, 4 Jan 2027 · Applied STAPLER');
+  await expect(source).toBeVisible();
   await expect(page.locator('main')).toContainText('16:10 to 16:40');
   await choose(page);
+  const summary=page.getByText(/Eligible together for relief/);
+  await expect(summary).toContainText('of 17 periods');
+  await expect(page.locator('main')).toContainText('Exclusions across all teachers');
+  await expect(page.locator('main')).not.toContainText('quota-unverified');
   await click(page,'Find meeting time');
+  await expect(source).toBeVisible();
+  await expect(summary).toHaveCount(0);
   const rows=page.locator('.availability-table tbody tr');
   await expect(rows).toHaveCount(17);
   await expect(rows.nth(1).locator('td').nth(1)).toContainText('Alex');
@@ -147,6 +176,7 @@ test('A manager compares working periods, reports and a suspension, then refresh
   await expect(rows.nth(1)).toContainText('Shared lesson gap');
   await expect(page.locator('.availability-table')).not.toContainText('No recorded conflict');
   await click(page,'Check relief eligibility');
+  await expect(summary).toHaveCount(0);
   await expect(page.getByText('Refresh to check relief eligibility.')).toBeVisible();
   await page.evaluate(()=>{window.state='failure';});
   await click(page,'Refresh availability');
@@ -154,6 +184,7 @@ test('A manager compares working periods, reports and a suspension, then refresh
   await page.evaluate(()=>{window.state='ready';});
   await click(page,'Retry availability');
   await expect(page.locator('main')).toContainText('All selected eligible');
+  await expect(summary).toBeVisible();
   await click(page,'Find meeting time');
   await expect(rows.nth(1)).toContainText('No recorded conflict for all');
   await expect(rows.nth(2).locator('td').nth(1)).toContainText('Blair');

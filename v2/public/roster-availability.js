@@ -7,6 +7,22 @@ import { periodTimeText } from './roster-period-time.js';
 export { availabilityPeriods };
 
 const selections = new WeakMap();
+const dayLabel=new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Singapore'});
+function timetableSource(day,ctx,editor) {
+  const source=ctx?.offline ? 'Offline timetable' : editor ? 'Working timetable' : 'Published timetable';
+  return [source,dayLabel.format(new Date(day.date)),day.staplerDate===day.date && 'Applied STAPLER'].filter(Boolean).join(' · ');
+}
+
+// These are totals for the whole team. One teacher can fail more than
+// one check. Do not associate an exclusion with an individual teacher.
+const exclusionLabels={
+  inactive:'Inactive', 'not-eligible-EO':'Staff eligibility', 'no-timetable':'No baseline',
+  'quota-unverified':'R unverified', 'quota-exhausted':'Insufficient R',
+  unavailable:'Busy or outside working periods', absent:'Absent', 'peer-reserved':'Pending arrangement',
+  'employment-period':'Employment restriction', started:'Period started', exempt:'Exempt',
+  'daily-total':'Daily workload limit', 'daily-relief':'Daily relief limit', consecutive:'Consecutive period limit',
+  'employment-cap-unverified':'Weekly cap unverified', 'employment-cap':'Weekly cap',
+};
 function teacherSelection(ui, day, resetLabel, show, ctx, editor) {
   const names = new Map(day.staff.map(s => [s.id, s.name]));
   // Never transfer a selection to another person using a recycled alias.
@@ -49,10 +65,19 @@ function activeDay(day) {
 
 export function availability(ui, day, cap, options={}) {
   const {ctx} = options;
+  const source=el('p',null,'hint');
+  const common=el('p',null,'common-label');
+  common.setAttribute('role','status');
+  ui.tools.after(source,common);
   const stale = freshness(ui,options,true,()=>draw());
   const draw = teacherSelection(ui, day, 'All teachers', (selected,names) => {
+    source.hidden=common.hidden=true;
+    common.textContent='';
     if (!activeDay(day)) return ui.showContent(el('p','No verified school timetable for this date.','hint'));
     if (stale()) return ui.showContent(el('p','Refresh to check relief eligibility.','hint'));
+    source.hidden=false;
+    source.replaceChildren(el('strong',timetableSource(day,ctx,true)),
+      ' · Relief eligibility includes workload limits. Choose Find meeting time to check timetable gaps.');
     const rows = cap.periods.map(p => {
       const available = new Set(p.green);
       return {
@@ -61,14 +86,20 @@ export function availability(ui, day, cap, options={}) {
         time: periodTimeText(p.period,ctx?.periodStarts),
         count: available.size,
         names: p.green.map(x => names.get(x)).join(', '),
-        blocked: Object.entries(p.exclusions).map(([k, n]) => k + ' × ' + n).join(', '),
+        blocked: Object.entries(p.exclusions).map(([k, n]) => (exclusionLabels[k] || k) + ' × ' + n).join(', '),
         together: selected.every(id => available.has(id)) ? 'Yes' : 'No',
       };
     });
+    if (selected.length) {
+      const periods=rows.filter(row=>row.together==='Yes').map(row=>row.period);
+      common.hidden=false;
+      common.textContent='Eligible together for relief · '+periods.length+' of '+rows.length+' periods'+
+        (periods.length && periods.length<rows.length ? ' · '+periods.join(', ') : '');
+    }
     ui.render('Capacity', rows, [
       ['period', 'Period'], ['time','Time'],
       ...(selected.length ? [['together', 'All selected eligible']] : []),
-      ['count', 'Available'], ['names', 'Eligible teachers'], ['blocked', 'Exclusions'],
+      ['count', 'Available'], ['names', 'Eligible teachers'], ['blocked', 'Exclusions across all teachers'],
     ]);
   },ctx,true);
 }
@@ -216,10 +247,10 @@ export function meetingAvailability(ui, day, options={}) {
   const comparison = baselineComparison(ui,day,ctx,editor,()=>draw());
   const draw = teacherSelection(ui,day,'Clear selection',(ids,names)=>{
     const full = editor && activeDay(day) && !stale();
-    hint.textContent = full ?
+    hint.replaceChildren(el('strong',timetableSource(day,ctx,editor)), ' · ', full ?
       'Roster snapshot. Checks lessons, working periods, absences, relief and pending arrangements. Check relief eligibility separately.' :
       (editor ? 'Saved lessons only. ' : 'Published lessons only. ') +
-      'A timetable gap does not confirm availability. Check with the teacher.';
+      'A timetable gap does not confirm availability. Check with the teacher.');
     box.replaceChildren();
     if (!ids.length) {
       summary.textContent = 'Choose teachers to compare their periods.';

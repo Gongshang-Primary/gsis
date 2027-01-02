@@ -1,5 +1,11 @@
 # Roster release acceptance
 
+## Check availability and Find meeting time · 2 January 2027 SGT
+
+1. On the [availability screen](tests/roster-availability.spec.js), check the source and school date. Show Applied STAPLER only for the applied date. Change teachers. Compare the shared relief total with each Yes in the table. Exclusions count the whole team and can overlap.
+2. Give both test teachers no remaining R. Verify zero eligible periods together, then switch to Find meeting time. A gap does not prove relief eligibility. Compare an applied day with the original dated baseline. Check that a normal day offers no suspension comparison.
+3. Refresh an expired view. Remove a selection and check the totals again. A published view must never expose the working day or certify a teacher for relief.
+
 ## General notes for several teachers · 2 January 2027 SGT
 
 1. Report two teachers in a synthetic school. Open only the first teacher and enter a common note. Change the second teacher's Contacts address to another teacher before submitting. Check that neither report is saved. If the second teacher is opened before submission, the common note must clear with a warning.
