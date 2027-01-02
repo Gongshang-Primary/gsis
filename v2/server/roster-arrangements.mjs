@@ -21,7 +21,7 @@ const schoolEmail = email => typeof email==='string' && email.length<=76 &&
 // Keep the private mapping in this school object only. Eviction requires
 // another preview, while a committed receipt always replays first.
 const draftReferences = new WeakMap();
-function draftReference(sql, scope) {
+export function draftReference(sql, scope) {
   let refs = draftReferences.get(sql);
   if (!refs) draftReferences.set(sql, refs = new Map());
   const key = JSON.stringify(scope);

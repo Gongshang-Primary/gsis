@@ -296,6 +296,7 @@ async function start() {
     ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
+    ctx.previewAbsence = values => api('report-preview',{...values,expectedActor:user.email,expectedRole:user.role});
     ctx.reportReceipts = pending => api('report-receipts',{expectedActor:user.email,expectedRole:user.role,pending});
     ctx.reportInstructions = values => api('report-instructions',{...values,expectedActor:user.email,expectedRole:user.role});
     if (review) {

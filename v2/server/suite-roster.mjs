@@ -6,6 +6,7 @@ import { validateCustomInstructions } from '../public/roster-notices.js';
 import { validateAbsenceType, validateAbsenceTypes, validateRecess, validateRecessChange, guardRecessDecisions } from '../public/roster-rules.js';
 import { selectedHours } from '../public/roster-report-hours.js';
 import { absenceOverlap } from '../public/absence-periods.js';
+import { ownReport } from './roster-report-identity.mjs';
 import { confirmationReview, previewRelief, protectLse } from '../public/roster-confirm.js';
 import { defaultPeriodStarts } from './wa-roster.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
@@ -59,7 +60,7 @@ export function reportEditor(user) {
 
 // A calendar entry has no timetable identity. Check both sides of a move against
 // the saved duty list, including when an officer switches dates or aliases.
-function recordAbsence(input, previous, user, starts) {
+export function recordAbsence(input, previous, user, starts, reviewing = false) {
   requireThat(
     ['admin', 'power', 'user'].includes(user.role) &&
       schoolEmail(user.email) &&
@@ -182,7 +183,7 @@ function recordAbsence(input, previous, user, starts) {
     );
     additions.push({ ...record, date: day, id: before?.id ?? crypto.randomUUID() });
   }
-  const conflict = rows.find(
+  const conflict = !reviewing && rows.find(
     (r) => r !== before && r.email === email && r.date >= date && r.date <= until &&
       absenceOverlap(record, r, starts),
   );
@@ -256,7 +257,8 @@ export function view(data, user) {
     }));
   }
   const requests = (data.requests || []).filter((r) => r.by === user.email || onDuty(r.date));
-  const entries = (data.absenceCalendar || []).filter((r) => mayRecord(user, data, r.email, r.date));
+  const entries = (data.absenceCalendar || []).filter(r =>
+    user.role==='power' || canPublish(user,data,r.date) || ownReport(user,r));
   const settings = {
     ...(data.absenceTypes ? {absenceTypes:data.absenceTypes} : {}),
     ...(data.recess ? {recess:data.recess} : {}),

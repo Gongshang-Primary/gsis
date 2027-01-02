@@ -12,6 +12,7 @@ import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
 import { personalHistory } from './roster-personal-history.mjs';
 import { personalQuota } from './roster-personal-quota.mjs';
+import { reportReader } from './roster-report-identity.mjs';
 import { instructionSources, reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
 import { rosterHealth, schedulerArchive, importBaseline, rosterPublication } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
@@ -360,6 +361,7 @@ export class Suite {
     sql.exec('CREATE INDEX IF NOT EXISTS suite_history_revisions ON suite_history(module,revision)');
   }
   run(app, action, user, body) {
+    if (app==='roster') user=reportReader(this.sql,user);
     const directory = this.members.get(app),
       { role, email } = user;
     if (!directory || this.role(app, email) !== role) throw new Problem('Access changed.', 403);
@@ -425,8 +427,8 @@ export class Suite {
       return reportReceipts(this.sql,user,body);
     if (app === 'roster' && action === 'report-instructions' && body)
       return instructionReview(this.sql,user,body,revision);
-    if (app === 'roster' && action === 'report' && body)
-      return reportAbsence(this.sql, user, body, revision);
+    if (app === 'roster' && (action === 'report' || action === 'report-preview') && body)
+      return reportAbsence(this.sql, user, body, revision, action==='report-preview');
     if (app === 'roster' && action === 'updates' && body) {
       // Only a consecutive sequence of report receipts permits a partial
       // refresh. A changed timetable, publication or duty list requires state.

@@ -42,15 +42,18 @@ function clockConflict(row, period, starts) {
 // periods. Never turn this projection into confirmed timetable absences.
 export function reportedAway(day, reports = [], directory = [], starts, released = []) {
   if (!day?.staff?.length || !reports?.length || !directory?.length) return [];
-  const byEmail = new Map(), periodsByStaff = new Map();
+  const byEmail = new Map(), byId=new Map(), periodsByStaff = new Map();
   let all;
   for (const contact of directory) {
+    if (contact.id) byId.set(contact.id,contact);
     const key = contact.email?.trim().toLowerCase();
     if (key) byEmail.set(key, byEmail.has(key) ? null : contact);
   }
   for (const row of reports) {
     if (row.date !== day.date) continue;
-    const contact = byEmail.get(row.email?.trim().toLowerCase());
+    const current = byEmail.get(row.email?.trim().toLowerCase());
+    const contact = !row.reportedStaffId ? current : byId.get(row.reportedStaffId) ||
+      (!current?.id && current?.staplerByDate?.[day.date] ? current : undefined);
     const teacher = contact && linkedTeacher(day, contact, directory);
     if (!teacher) continue;
     // Earlier reports may cover a clock interval or a whole day. Use the
@@ -88,8 +91,12 @@ export function reliefSelection(report, day, directory, starts, now) {
   requireThat(report?.periods?.length, 'Only reports with explicit periods can be confirmed.');
   requireThat(day?.date === report.date && day.schoolDay !== false && day.lessons.some((l) => !l.suspended),
     'No active timetable for this date.');
-  const matches = directory.filter((p) => p.email?.trim().toLowerCase() === report.email);
+  const matches = directory.filter(p => report.reportedStaffId ?
+    p.id===report.reportedStaffId || (!p.id && p.staplerByDate?.[day.date] && p.email===report.email) :
+    p.email?.trim().toLowerCase() === report.email);
   requireThat(matches.length === 1, 'Check the school account in Contacts. One active record is required.');
+  requireThat(matches[0].email?.trim().toLowerCase()===report.email,
+    'The teacher account changed. Check Contacts before confirming relief.');
   const staff = linkedTeacher(day, matches[0], directory);
   requireThat(staff && timetableTeacher(day, staff),
     'No linked timetable teacher. Check Staff or the applied STAPLER plan.');

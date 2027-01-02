@@ -153,3 +153,11 @@
   overflow-wrap: anywhere;
 }
 .relief-cancelled p { margin: 0.35rem 0 0 }
+.absence-comparisons { display:grid; gap:1rem; min-width:0; }
+.absence-comparison { overflow-wrap:anywhere; min-width:0; border-top:1px solid #c9d8e4; }
+.absence-comparison h3 { color:#16445f; font-size:1rem; }
+.absence-comparison table { width:100%; border-collapse:collapse; table-layout:fixed; }
+.absence-comparison :is(th,td) { padding:.5rem; text-align:left; border:1px solid #ccd8e4; }
+.absence-comparison th { width:5.6rem; background:#edf5fa; }
+.absence-comparison tr:nth-child(2) td { font-weight:700; color:#075c51; background:#e9f7f4; }
+.absence-comparison .ops-warning { color:#7a400e; background:#fff2d6; }

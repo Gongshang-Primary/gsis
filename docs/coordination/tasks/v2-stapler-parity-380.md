@@ -207,3 +207,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Duty summary date boundaries
 
 [Record Sunday duty summary checks and release boundaries](v2-duty-calendar-488.md)
+
+### 2 January 2027 · Overlapping absence reports
+
+[Review overlapping absence contributions against current school records](v2-absence-reconcile-490.md)
