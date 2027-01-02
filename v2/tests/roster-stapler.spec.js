@@ -2841,11 +2841,16 @@ for (const width of [390,1366]) test('A verified upload opens the original STAPL
     await click('Preview upload');
     const check=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
     await expect(check.locator('[data-editing-lock]')).toContainText('No plan created. No editing lock taken.');
+    const openDate=check.locator('.planner-heading time');
+    await expect(openDate).toBeVisible();
+    await expect(openDate).toHaveText('Mon, 5 Jan 2099');
+    await expect(openDate).toHaveAttribute('datetime',date);
     await expect(check.locator('[data-pane=teacher]')).toContainText('Math');
     await expect(check.locator('[data-pane=class]')).not.toContainText('Changed subject');
     await expect(check.locator('[data-save]')).toBeDisabled();
     await check.locator('[data-refresh-lock]').click();
     await expect(check.locator('[data-stapler-message]')).toContainText('Refreshed · Uploaded baseline');
+    await expect(openDate).toHaveText('Mon, 5 Jan 2099');
     await check.getByRole('button',{name:'Close preview'}).click();
     await expect(page.locator('iframe')).toHaveCount(0);
     expect(calls.map(c=>c.action)).toEqual(['dates','read','read','read']);
@@ -3020,7 +3025,11 @@ for (const embedded of [false,true]) test('Typing a year keeps the '+(embedded?'
     await field.press('ArrowRight');
     await page.keyboard.type('209');
     await expect(field).toHaveValue('0209-01-05',{timeout:1600});
-    if (embedded) await expect(frame.locator('[data-pane=teacher]')).toBeVisible();
+    if (embedded) {
+      await expect(frame.locator('[data-pane=teacher]')).toBeVisible();
+      await expect(frame.locator('.planner-heading time')).toHaveText('Mon, 5 Jan 2099');
+      await expect(field).toHaveAccessibleDescription('Mon, 5 Jan 2099');
+    }
     await field.blur();
     await expect(field).toHaveValue(date);
     expect(calls.slice(prior).filter(c=>c.action!=='renew')).toEqual([]);

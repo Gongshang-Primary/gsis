@@ -32,6 +32,7 @@ main { padding:8px 14px; }
 [data-stapler-message]:empty { display:none; }
 [data-stapler-message]:not(:empty) { margin:5px 0; }
 .planner-heading p { margin:2px 0; }
+.planner-heading time { font-size:14px; font-weight:600; white-space:nowrap; margin-inline-end:10px; }
 @media (min-width:761px) {
   [data-confirm-hint], [data-editing-lock] { margin:5px 0; font-size:13px; }
   [data-editing-lock] button,[data-refresh-absences] { min-height:32px; padding:5px 9px; font-size:13px; }

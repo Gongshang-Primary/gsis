@@ -65,3 +65,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 13:19 Singapore. [Report Absence common notes](v2-report-people-433.md) follows PR 433. Check every selected teacher even if their lessons were not opened.
 
 2 January 2027 at 13:29 Singapore. [Shared availability](v2-availability-source-435.md) follows PR 435. Distinguish the timetable, applied plan, relief eligibility and meeting gaps after Dot 430A.
+
+2 January 2027 at 13:33 Singapore. [Open date in the original planner](v2-stapler-context-436.md) follows PR 436. Verify the weekday and written month regardless of browser settings.
