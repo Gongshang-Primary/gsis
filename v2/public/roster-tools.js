@@ -499,7 +499,7 @@ export function classView(ui, rows, open, refresh=false) {
   }
   const content = row => [row.subject, row.venue, (row.absent ? row.absent + ' → ' : '') +
     (['Manual blank','No relief'].includes(row.origin) ? row.origin : row.cover || 'Open') +
-    (row.charge === 0 ? ' · Combined' : '')].filter(Boolean).join(' · ');
+    (row.charge === 0 ? ' · Combined' : '')+(row.pendingUntil?' · Pending colleague':'')].filter(Boolean).join(' · ');
   const columns = [...slots].sort((a,b) => a - b).map(period => [
     'p' + period, 'P' + period, entry => {
       const box = el('div', null, 'roster-class-slot');

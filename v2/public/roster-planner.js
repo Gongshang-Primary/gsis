@@ -1,3 +1,4 @@
+import { peerHolds } from './roster-peer-clock.js';
 import { installTableScroll } from './table.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { pick } from './suite-calendar-ui.js';
@@ -417,7 +418,8 @@ function selectedDetails(row, model, assign, date, trail) {
 
 export function planner({ ui, day, rows, reportColumns, schedule, state = {}, assign, allocationTrail, live }) {
   const teachers = indexTeachers(day, schedule, rows);
-  let counts=coverage(schedule);
+  let counts=coverage(schedule),holds=peerHolds(schedule);
+  const deadline=until=>new Date(until+28800000).toISOString().slice(11,16)+' SGT';
   const unfilled=row=>counts.unfilled(row);
   let model=timetable(day,schedule);
   function workload() {
@@ -463,7 +465,8 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
   const summary=el('small');
   function updateSummary() {
     summary.textContent=teachers.size+(teachers.size===1?' entry · ':' entries · ')+
-      counts.open+' unfilled '+(counts.open===1?'duty':'duties');
+      counts.open+' unfilled '+(counts.open===1?'duty':'duties')+
+      (holds.size ? ' · '+holds.size+' awaiting colleague replies' : '');
   }
   updateSummary();
   heading.append(summary);
@@ -525,6 +528,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
     live.update(change);
     workload();
     counts=coverage(schedule);
+    holds=peerHolds(schedule);
     model=timetable(day,schedule);
     updateSummary();
     drawCards();
@@ -609,6 +613,8 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
         if (row.warning) cell.append(el('small',row.warning,'ops-limit'));
       }
       if (entries.length===1) cell.dataset.dutyCell=row.id;
+      for (const r of entries) if (holds.has(r.id))
+        cell.append(el('small','Pending · '+deadline(holds.get(r.id)),'ops-limit'));
       if (entries.length>1) {
         for (const entry of entries) {
           const item=el('span',entry.className+' · '+entry.subject+' · '+(entry.cover || entry.origin));
@@ -649,12 +655,14 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       const edit=el('div');
       edit.dataset.editDuty=selected?.id || '';
       detail.append(edit);
-      const locked=live && selected && (live.started.has(selected.period) ||
+      const pending=selected && holds.get(selected.id);
+      const locked=live && selected && (pending || live.started.has(selected.period) ||
         schedule.assignments.some(a=>a.demandId===selected.id && a.protected));
       if (locked) {
         const info=selectedDetails(selected,model,assign,day.date,allocationTrail);
         info.querySelector('.ops-period-actions').remove();
-        edit.append(info,el('p','This duty has started or is protected. Review its history before changing the schedule.'));
+        edit.append(info,el('p',pending ? 'Awaiting a colleague. Reserved until '+deadline(pending)+'.' :
+          'This duty has started or is protected. Review its history before changing the schedule.'));
       }
       if (selected && assign && !locked)
         edit.append(
@@ -683,6 +691,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
     }
     choose(state.period,state.demandId);
   }
+  if (live) live.refresh=refresh;
   if (live) live.open=(id,row)=>{
     select(id,row.period,row.id);
     workspace.scrollIntoView({block:'nearest'});

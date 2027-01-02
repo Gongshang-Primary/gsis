@@ -109,7 +109,7 @@ export function proposalPanel(host, ctx, date, { schedule, state, render } = {})
       const label = 'Review request for P' + p.period;
       if (!render) link(label, '#Lesson%20cover');
       else item.append(button(label, () =>
-        confirmAction('Send cover request?', date + ' · ' + heading + '. The colleague must reply.',
+        confirmAction('Send cover request?', date + ' · ' + heading + '. The colleague must reply. '+reservation(p),
           'Send request', async () => {
             if (!item.isConnected) throw Error('Open the proposal again.');
             const saved=await ctx.save({ lessonAction: { date, id: p.id, action: 'requestProposal' } });
@@ -127,6 +127,12 @@ const deadline = new Intl.DateTimeFormat('en-GB', {
   timeZone:'Asia/Singapore', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
 });
 const expired = row => Number.isFinite(row.expiresAt) && Date.now() >= row.expiresAt;
+function reservation(row) {
+  if (!Number.isFinite(row.reserveUntil)) return '';
+  return Date.now()<row.reserveUntil ?
+    'Held from Auto until '+deadline.format(row.reserveUntil)+' SGT.' :
+    'No hold on Auto. A colleague can accept only while the lesson is unfilled and has not started.';
+}
 const cutoff = row => Number.isFinite(row.expiresAt)
   ? (row.incoming ? 'Reply before ' : 'Replies close at ') + deadline.format(row.expiresAt) + ' SGT' : '';
 const expiredMessage = 'This request has expired. Close this window to review your duties.';
@@ -146,6 +152,12 @@ function watchCutoffs(rows, watch, changed) {
       if (row.status!=='pending') continue;
       if (!expired(row)) {
         next=Math.min(next,row.expiresAt);
+        if (Number.isFinite(row.reserveUntil)) {
+          if (Date.now()<row.reserveUntil) next=Math.min(next,row.reserveUntil);
+          else {
+            for (const node of [row.holdNode,row.dialogHold]) if (node) node.textContent=reservation(row);
+          }
+        }
         continue;
       }
       row.status='expired';
@@ -171,11 +183,15 @@ function responseControls(row, date, save) {
       row.dialog=dialog;
       dialog.add(el('strong',summary));
       if (cutoff(row)) dialog.add(el('p',cutoff(row)));
+      if (reservation(row)) {
+        row.dialogHold=el('p',reservation(row));
+        dialog.add(row.dialogHold);
+      }
       if (label==='Accept') {
         const cost = Number.isInteger(row.reliefCharge)
           ? 'This cover uses '+row.reliefCharge+' R from your weekly balance.'
           : 'This cover counts towards your weekly R balance.';
-        dialog.add(el('p',cost+' Duty officers can change cover before publication.'));
+        dialog.add(el('p',cost+' Your remaining R can fall below zero. Duty officers can change cover before publication.'));
       }
       let input;
       if (label==='Decline') {
@@ -209,6 +225,10 @@ function requestStatus(row) {
   if (row.status==='pending' && cutoff(row)) {
     row.statusNode=status;
     status.append(el('br'),el('small',cutoff(row)));
+    if (reservation(row)) {
+      row.holdNode=el('small',reservation(row));
+      status.append(el('br'),row.holdNode);
+    }
   }
   if (row.reason) status.append(instructionNote({ instruction: row.reason }));
   return status;
@@ -302,6 +322,7 @@ export function lessonCover({ ui, ctx, date, state, render, watchRequests }) {
     dialog.add(
       el('strong', coverLabel(block)),
       label,
+      el('p',reservation(block)),
       el('p', 'Duty officers can change accepted cover before publication.'),
     );
     dialog.submit('Send request', () =>

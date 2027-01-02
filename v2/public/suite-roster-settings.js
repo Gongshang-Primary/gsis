@@ -1,3 +1,4 @@
+import { defaultPeerCutoff } from './roster-peer-clock.js';
 import { reliefPeriods,settingsPeriods } from './roster-periods.js';
 import { button, el, modal } from './ui.js';
 import { pick } from './suite-calendar-ui.js';
@@ -486,6 +487,10 @@ export function editSetting(day, save, defaultsOnly = false,ctx={}) {
         : field('Started periods on ' + day.date, day.started, (v) => (day.started = v), {
             placeholder: '0-3,6',
           }),
+      group('Colleague requests',
+        field('Reservation cutoff in Singapore',policy.peerCutoff ?? defaultPeerCutoff,
+          v=>{policy.peerCutoff=v;},{type:'time',required:true}),
+        el('p','New requests hold the lesson and colleague until this time on the duty date or the first bell, whichever is earlier. Existing requests keep their original cutoff. After the hold ends, a colleague can still accept an unfilled lesson before it starts.')),
       group('Periods requiring relief',
         el('p','Select the periods that need cover on '+day.date+'. Other lessons stay on the timetable. Existing decisions stay visible for review.'),
         required,kept(reliefPeriods(policy))),

@@ -731,10 +731,15 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
           );
         }
       }
-    const before = prior[date], state = schedule(day);
-    guardPeerCover(before, state);
+    const before = prior[date];
     const saved = new Map((before?.assignments || []).map(a=>[a.demandId,a]));
     const current = new Map(day.assignments.map(a=>[a.demandId,a]));
+    const pending='Resolve the pending colleague request before changing this lesson.';
+    for (const reservation of before?.peerReservations || [])
+      for (const {demandId} of reservation.holds || [])
+        requireThat(!skipped.includes(demandId) && same(saved.get(demandId),current.get(demandId)),pending);
+    const state = schedule(day);
+    guardPeerCover(before, state);
     const conflict = 'The relief teacher reported an absence for this period. Choose another teacher.';
     for (const a of state.assignments) {
       const retained=same(saved.get(a.demandId),current.get(a.demandId));
@@ -746,6 +751,8 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
           requireThat(combinableLesson(base),'Combine requires an active lesson. Choose a different period for a duty.');
       }
       if (retained) continue;
+      requireThat(!before?.peerReservations?.some(r=>r.staffId===a.staffId &&
+        r.periods.includes(a.period)),pending);
       requireThat(!excludedFromRelief(project(day),a.staffId,a.period) &&
         (!before || !excludedFromRelief(project(before),a.staffId)),
         'This teacher is not eligible for relief. Refresh Roster and choose another teacher.');

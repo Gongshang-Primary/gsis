@@ -1,3 +1,4 @@
+import { peerHolds,validPeerCutoff } from './roster-peer-clock.js';
 import {lessonTextLimit} from './roster-membership.js';
 import {countRejection} from './roster-allocation-checks.js';
 
@@ -152,6 +153,8 @@ export function validatePolicy(value) {
     )
   )
     fail('Invalid employment restrictions.');
+  if (p.peerCutoff!==undefined && !validPeerCutoff(p.peerCutoff))
+    fail('Enter the peer reservation cutoff as HH:MM in Singapore time.');
   if (p.reliefPeriods!==undefined && (!Array.isArray(p.reliefPeriods) ||
       p.reliefPeriods.length>40 || p.reliefPeriods.some(n=>!integer(n,0,39)) ||
       new Set(p.reliefPeriods).size!==p.reliefPeriods.length)) fail('Invalid relief periods.');
@@ -646,7 +649,8 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     policy = validatePolicy(rawPolicy),
     mode = options.mode || 'auto';
   if (!['auto', 'fill-only'].includes(mode)) fail('Unknown allocation mode.');
-  const retained = s.assignments.filter((a) => fixed(a, s, mode)),
+  const reserved=peerHolds(s);
+  const retained = s.assignments.filter((a) => fixed(a, s, mode) || reserved.has(a.demandId)),
     assigned = anchorDetails(retained, s, policy),
     retainedIds = new Set(retained.map((a) => a.demandId)),
     excluded = [],
@@ -666,6 +670,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
   // A manual blank still needs cover. Show it in unresolved counts and
   // exclude it from every search, including continuity and backfill.
   const held=new Set(s.manualBlank);
+  for (const id of reserved.keys()) if (!retainedIds.has(id)) held.add(id);
   const remaining = new Map(
     s.demands
       .filter((d) => !retainedIds.has(d.id) && !held.has(d.id) && !excludedDemands.some((x) => x.id === d.id))
@@ -1069,7 +1074,7 @@ export function allocate(input, rawPolicy = defaultPolicy(), options = {}) {
     unresolved: [...remaining.values()].map((d) => ({
       demandId: d.id,
       reason: exhausted ? 'search-budget' : 'no-valid-assignment-found',
-    })).concat([...held].map(demandId=>({demandId,reason:'manual-blank'}))),
+    })).concat([...held].map(demandId=>({demandId,reason:reserved.has(demandId)?'pending-peer':'manual-blank'}))),
     noRelief: excludedDemands.map((d) => d.id),
     layers: layerRows,
     comparisons: audit,
@@ -1100,7 +1105,8 @@ export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
     !Array.isArray(proposal.retained)
   )
     fail('Engine response is not bound to its snapshot.');
-  const expected = s.assignments.filter((a) => fixed(a, s, options.mode || 'auto'));
+  const reserved=peerHolds(s);
+  const expected = s.assignments.filter((a) => fixed(a, s, options.mode || 'auto') || reserved.has(a.demandId));
   if (JSON.stringify(proposal.retained) !== JSON.stringify(expected))
     fail('Engine changed a protected commitment.');
   const excluded = new Set(
@@ -1119,7 +1125,7 @@ export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
       !person ||
       !layer ||
       used.has(d.id) ||
-      excluded.has(d.id) || s.manualBlank?.includes(d.id) ||
+      excluded.has(d.id) || s.manualBlank?.includes(d.id) || reserved.has(d.id) ||
       a.subject !== d.subject ||
       a.lessonId !== d.lessonId ||
       a.period !== d.period ||
@@ -1141,7 +1147,7 @@ export function validateProposal(snapshot, rawPolicy, proposal, options = {}) {
     used.add(d.id);
     list.push(a);
   }
-  if (!keepsContinuity(s,p,expected,new Set([...excluded,...(s.manualBlank || [])]),proposal.assignments))
+  if (!keepsContinuity(s,p,expected,new Set([...excluded,...(s.manualBlank || []),...reserved.keys()]),proposal.assignments))
     fail('Engine response split a continuous block.');
   const missing = s.demands
     .filter((d) => !used.has(d.id) && !excluded.has(d.id))

@@ -494,7 +494,8 @@ function pendingProposal(t,indexed=false,queue=false) {
 for(const indexed of [false,true]) for(const cancel of [true,false])
   test('pending proposal follows report cancellation or shortened periods · indexed '+indexed+' · cancel '+cancel,t=>{
     const {state,act,id,sql,peer,actor,admin,change,current,reserved,available}=pendingProposal(t,indexed);
-    const claim=[{staffId:'peer',periods:[3],status:'pending'}];
+    const claim=[{staffId:'peer',periods:[3],status:'pending',
+      holds:[{demandId:'one_3:teacher',period:3,until:Date.parse(date+'T06:00:00+08:00')}]}];
     assert.equal(state(peer).exchange[date].requests[0].status,'pending');
     assert.equal(state(peer).data.absenceCalendar,undefined);
     assert.doesNotMatch(JSON.stringify(state(peer)),/Private note|Private reason|teacher@gsps/);
@@ -563,8 +564,8 @@ for (const cancel of [true,false]) test('scheduled draft checks indexed source r
   const {sql,change}=pendingProposal(t,true);
   if (cancel) change({cancel:true});
   assert.equal(runScheduledDraft(sql,Date.parse(date+'T06:29:00+08:00')),true);
-  assert.deepEqual(readRoster(sql).days[date].peerReservations,
-    cancel ? undefined : [{staffId:'peer',periods:[3],status:'pending'}]);
+  // The report can remain active, but the 06:00 reservation has ended.
+  assert.equal(readRoster(sql).days[date].peerReservations,undefined);
 });
 
 for (const action of ['valid','cancel','reassign']) test('synthetic dispatch rechecks proposal source · '+action,async t=>{
@@ -1370,4 +1371,51 @@ test('A new plan without lesson evidence or the selected account evidence needs 
     assert.throws(()=>f.save(plan),{status:409});
     assert.deepEqual(f.read().absenceCalendar,[]);
   }
+});
+for (const slot of ['05:45','06:00','06:15','06:29']) test('scheduled fill and late acceptance compete only after release · '+slot,t=>{
+  const {sql,act,id,peer,state}=pendingProposal(t,true);
+  const now=Date.parse(date+'T'+slot+':00+08:00');
+  t.mock.method(Date,'now',()=>now);
+  runScheduledDraft(sql,now);
+  const current=()=>readRoster(sql).days[date];
+  const covers=()=>current().assignments.filter(a=>a.demandId==='one_3:teacher');
+  if (slot<'06:00') {
+    assert.deepEqual(covers(),[]);
+    assert.equal(state(peer).exchange[date].requests[0].status,'pending');
+    act(peer,'accept',id);
+    assert.equal(covers()[0].origin,'peer');
+    for (const later of ['06:00','06:15','06:29']) {
+      runScheduledDraft(sql,Date.parse(date+'T'+later+':00+08:00'));
+      assert.deepEqual(covers().map(a=>a.origin),['peer']);
+    }
+  } else {
+    assert.equal(current().peerReservations,undefined);
+    assert.deepEqual(covers().map(a=>a.origin),['automatic']);
+    assert.equal(state(peer).exchange[date].requests[0].status,'expired');
+    assert.throws(()=>act(peer,'accept',id),/expired/);
+    assert.equal(runScheduledDraft(sql,now),false);
+    assert.deepEqual(covers().map(a=>a.origin),['automatic']);
+  }
+});
+import {validate as validateRoster} from '../server/suite-roster.mjs';
+test('A full day edit must respect a pending lesson and the reserved colleague',t=>{
+  const {admin,state}=pendingProposal(t);
+  const previous={published:{},runs:[],...state(admin).data};
+  const change=edit=>{
+    const next=structuredClone(previous);
+    edit(next.days[date]);
+    validateRoster(next,previous,admin,defaultPeriodStarts);
+  };
+  const id='one_3:teacher';
+  assert.throws(()=>change(day=>{
+    day.manualNoCover=[id];
+    day.noCoverReasons={[id]:'Covered in class'};
+  }),/pending colleague request/);
+  assert.throws(()=>change(day=>{
+    day.assignments.push({demandId:id,staffId:'other',origin:'smc'});
+  }),/pending colleague request/);
+  assert.throws(()=>change(day=>{
+    day.absences.push({id:'absence3',staff:'other',periods:'3'});
+    day.assignments.push({demandId:'three_3:other',staffId:'peer',origin:'smc'});
+  }),/pending colleague request/);
 });

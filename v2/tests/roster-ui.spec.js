@@ -105,6 +105,11 @@ async function open(page, role, suffix, selected = date) {
         label:'P2 · 2A · Math',fromName:'Example A',toName:'Example B',outcome:'review',
         reason:'SMC must review both classes in Assign Relief.'}];
     }
+    if (location.search.includes('peerHolds')) {
+      day.peerReservations=[{staffId:'peer',periods:[1],status:'pending',
+        holds:[{demandId:'math_1:a',period:1,until:Date.parse(date+'T06:00:00+08:00')}]}];
+      ctx.dutyCells={watch:()=>()=>{},uncertain:()=>false};
+    }
     if (location.search.includes('ruleFixture')) {
       ctx.data.absenceTypes=['Training','Appointment'].map((label,i)=>({
         id:'reason'+i,label,allowSelectAll:true,todayOnly:false,requiresDetail:false,
@@ -682,6 +687,27 @@ test('Storage breakdown separates retained plans and uploads and clears stale to
   await kind.selectOption('mail');
   await expect(dialog.getByRole('alert')).toHaveText('Access changed.');
   await expect(table).toHaveCount(0);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+for (const view of ['assignRelief','classView']) test('Duty view releases pending cover on the school clock · '+view,async({page})=>{
+  await page.clock.install({time:new Date(date+'T05:59:00+08:00')});
+  const errors=await open(page,'admin','&reviewFixture&peerHolds#'+view);
+  const planning=view==='assignRelief';
+  const first=page.locator(planning?'.ops-day-period':'.roster-class-slot button').first();
+  await expect(first).toContainText(planning?'Pending · 06:00 SGT':'Pending colleague');
+  if (planning) {
+    await expect(page.locator('.ops-absence-bank')).toContainText('1 awaiting colleague');
+    await expect(page.locator('.ops-absence-fraction')).toHaveText('3');
+    await expect(page.locator('.ops-assign-panel')).toHaveCount(0);
+  }
+  await page.clock.fastForward(60000);
+  await expect(first).not.toContainText('Pending');
+  if (planning) {
+    await expect(page.locator('.ops-assign-panel')).toBeVisible();
+    await expect(page.locator('.ops-absence-fraction')).toHaveText('3');
+    await expect(page.locator('.ops-absence-bank')).not.toContainText('awaiting colleague');
+  }
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
   expect(errors).toEqual([]);
 });
