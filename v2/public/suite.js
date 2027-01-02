@@ -293,7 +293,7 @@ async function start() {
     ctx.schedulerArchive = (month,before,kind) => api('scheduler-archive',{month,before,kind,expectedActor:user.email,expectedRole:user.role});
     ctx.teacherPattern = (date,teacher,type) => api('timetable',{date,teacher,type,weekly:true,
       ...(type==='mine' && {daily:true,expectedRole:user.role}),expectedActor:user.email});
-    ctx.readTimetable = date => api('timetable',{date,expectedActor:user.email});
+    ctx.readTimetable = (date,meeting=false) => api('timetable',{date,...(meeting && {meeting:true}),expectedActor:user.email});
     const { reporter } = await import('./roster-reports.js');
     report = reporter(ctx, api);
     ctx.previewAbsence = values => api('report-preview',{...values,expectedActor:user.email,expectedRole:user.role});

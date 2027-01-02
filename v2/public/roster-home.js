@@ -124,7 +124,7 @@ const descriptions = {
   'WhatsApp Inbox': 'Read, assign or reply',
   'WhatsApp settings': 'Set rules and links',
   'WhatsApp dispatch': 'Check message delivery',
-  Capacity: 'Compare teacher timetables',
+  Capacity: 'Find common periods to meet',
   Timetable: 'Teacher, class or teaching group (TG)',
   Updates: 'See published cover',
   Workload: 'Compare draft and published duties',

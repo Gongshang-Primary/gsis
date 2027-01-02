@@ -289,10 +289,10 @@ const roster = {
       ], ['A blank timetable slot alone does not establish relief eligibility. Check absences, availability and workload limits.']),
     chapter('availability', 'Find a common period or an eligible teacher', staff, 'Roster › Check availability',
       'Meeting times compare lessons. Relief eligibility also considers the rules for assigning cover.', [
-        'Choose the date. Read Eligible teachers and Exclusions for the period you need. Select several teachers to compare All selected eligible.',
-        'Select Find meeting time if that option appears. Choose each participant. All signed in staff can check gaps in the saved timetable. An applied STAPLER plan replaces the lessons for its date. A duty officer can also check working periods, absences, cover and pending arrangements.',
-        'Use Compare baseline to check the original lessons where available. Choose Refresh availability after an update. Confirm with the teacher before reserving time.',
-        'Choose Check relief eligibility to return to the cover check. Ask the duty officer to confirm any working changes before assigning relief.'
+        'Choose the date and select each teacher. Everyone sees the same meeting or lunch check. An applied STAPLER plan replaces the baseline for that date.',
+        'Look for All free. A blue gap has no known conflict but needs confirmation. Lessons, known time off, absences, cover and pending arrangements can make someone unavailable. The screen keeps the reasons private.',
+        'Choose Refresh availability after changes. Export CSV saves the current comparison. Ask the teachers before reserving time.',
+        'For cover, a duty officer can choose Check relief eligibility and review Eligible teachers and Exclusions. Relief balances do not affect meeting times.'
       ], ['A suspended lesson does not block a meeting slot in this view. A common free period does not reserve anyone’s time.']),
     chapter('relief-budget', 'Check and apply relief balances', duty, 'Roster › Relief calculations',
       'R is the number of relief periods available. Roster uses workload from the published Deploy plan and the school’s saved calculation settings.', [

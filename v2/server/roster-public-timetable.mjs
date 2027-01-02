@@ -12,6 +12,7 @@ import { publishedTimes } from './roster-duty-times.mjs';
 import { preferences } from './wa-settings.mjs';
 import { contacts } from './wa-directory.mjs';
 import { staffBaseline } from './roster-staff-baseline.mjs';
+import { meetingStatus } from './roster-meeting.mjs';
 
 function checkDate(date) {
   if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date) ||
@@ -151,7 +152,7 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const empty = {day:null};
   if (!staff) return empty;
   const data = noticeRoster(sql,date,date,true);
-  const appliedGrid=appliedDay(sql,date,comparison);
+  const appliedGrid=appliedDay(sql,date,comparison,data);
   if (appliedGrid && !appliedGrid.day) return empty;
   const {day,baselineSource:planSource,appliedVersion,periodTimes}=appliedGrid || releasedDay(sql,date,data,comparison);
   if (!day) {
@@ -294,6 +295,11 @@ export function saveAppliedTimetable(sql,day,version,starts) {
     day TEXT,version INTEGER,seq INTEGER,content TEXT NOT NULL,PRIMARY KEY(day,version,seq))`);
   sql.exec(`CREATE TABLE IF NOT EXISTS stapler_grid_accounts(
     day TEXT,version INTEGER,staff TEXT,email TEXT,detail TEXT NOT NULL,PRIMARY KEY(day,version,staff))`);
+  // A missing modern grid must never be confused with a publication only
+  // installation. Preserve the requirement independently of chunks and links.
+  sql.exec(`CREATE TABLE IF NOT EXISTS stapler_grid_required(
+    day TEXT,version INTEGER,PRIMARY KEY(day,version))`);
+  sql.exec('INSERT INTO stapler_grid_required VALUES (?,?)',date,version);
   for(const [seq,part] of chunksOf({snapshot,periodTimes}))
     sql.exec('INSERT INTO stapler_grid VALUES (?,?,?,?)',date,version,seq,part);
   const eligible=new Set(day.staff.map(p=>p.id));
@@ -330,19 +336,27 @@ function hasGrid(sql) {
   return !![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_grid'")].length;
 }
 
-function appliedDay(sql,date,comparison) {
-  if(!hasGrid(sql))return;
+function appliedDay(sql,date,comparison,headers) {
+  const tables=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('stapler_applied','stapler_grid','stapler_grid_required','stapler_grid_accounts')")].map(r=>r.name));
+  if(!tables.has('stapler_applied'))return;
   const chunks=[];
   let appliedVersion;
-  for(const row of sql.exec(`SELECT version,seq,content FROM stapler_grid
+  if(tables.has('stapler_grid')) for(const row of sql.exec(`SELECT version,seq,content FROM stapler_grid
     WHERE day=? AND version=(SELECT MAX(version) FROM stapler_applied WHERE day=?) ORDER BY seq`,date,date)) {
     if(row.seq!==chunks.length)return {day:null};
     chunks.push(row.content);
     appliedVersion=row.version;
   }
   if(!chunks.length) {
-    if ([...sql.exec('SELECT 1 FROM stapler_applied WHERE day=? LIMIT 1',date)].length) return {day:null};
-    return;
+    if (![...sql.exec('SELECT 1 FROM stapler_applied WHERE day=? LIMIT 1',date)].length) return;
+    for(const table of ['stapler_grid_required','stapler_grid_accounts']) {
+      if(tables.has(table) && [...sql.exec(`SELECT 1 FROM ${table} WHERE day=? LIMIT 1`,date)].length)
+        return {day:null};
+    }
+    // Older Apply records only exposed lessons through Daily Notify.
+    // Another date's first independent grid must not change their source.
+    const issued=releasedDay(sql,date,headers ?? noticeRoster(sql,date,date,true),comparison);
+    return issued.day?.staplerDate===date && usableBaseline(issued.day,date) ? issued : {day:null};
   }
   try {
     const {snapshot,periodTimes}=JSON.parse(chunks.join(''));
@@ -390,13 +404,16 @@ export function publishedTimetable(sql,date) {
 
 // Staff lesson grids are independent of relief release. Retain an older
 // public snapshot only for dates without a saved or applied source.
-export function operationalTimetable(sql,date) {
+export function operationalTimetable(sql,date,meeting=false) {
   checkDate(date);
   const applied=appliedDay(sql,date,false);
-  if (applied) return applied;
-  const baseline=staffBaseline(sql,date);
-  if (baseline) return {day:projection(baseline.day,{includeImportStaff:true}),source:'baseline'};
-  return releasedDay(sql,date,noticeRoster(sql,date,date,true));
+  const baseline=!applied && staffBaseline(sql,date);
+  const aliases=baseline ? new Map() : undefined;
+  const view=applied || (baseline ?
+    {day:projection(baseline.day,{includeImportStaff:true,aliases}),source:'baseline'} :
+    releasedDay(sql,date,noticeRoster(sql,date,date,true)));
+  if (meeting && view.day) Object.assign(view,meetingStatus(sql,view,aliases));
+  return view;
 }
 
 // A damaged historical comparison must not conceal a valid issued day
@@ -410,7 +427,7 @@ function usableBaseline(grid,date) {
 }
 
 function visibleDay(sql,date,data,comparison=false) {
-  return appliedDay(sql,date,comparison) || releasedDay(sql,date,data,comparison);
+  return appliedDay(sql,date,comparison,data) || releasedDay(sql,date,data,comparison);
 }
 
 function releasedDay(sql,date,data,comparison=false) {
@@ -448,7 +465,7 @@ export function teacherPattern(sql,user,date,name,type='teacher',verifiedSource)
   const headers = noticeRoster(sql,date,date,true);
   const regular=admin ? undefined : staffBaseline(sql,date,true);
   const current = admin ? noticeRoster(sql,date,date).days?.[date] :
-    (appliedDay(sql,date,false) || regular || releasedDay(sql,date,headers)).day;
+    (appliedDay(sql,date,false,headers) || regular || releasedDay(sql,date,headers)).day;
   if (!current) return directory ? {names:{teacher:[],class:[],tg:[]}} : {days:[]};
   // The administrator STAPLER export verifies the immutable import first.
   // Its cached loader is private to the same transaction, never a request field.

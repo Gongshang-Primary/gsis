@@ -245,7 +245,7 @@ test('Offline rehearsal restores a complete dated Roster and holds all dispatch 
 
 test('Inline reports, earlier receipts, legacy STAPLER aliases and old notice manifests remain readable',t=>{
   const f=fixture(t,2,(db,sql)=>{
-    db.exec("DROP TABLE wa_venue_review; DROP TABLE stapler_grid; DROP TABLE stapler_grid_accounts;"+
+    db.exec("DROP TABLE wa_venue_review; DROP TABLE stapler_grid; DROP TABLE stapler_grid_accounts; DROP TABLE stapler_grid_required;"+
       "UPDATE roster_report_receipts SET payload=json_extract(payload,'$.payload');"+
       "UPDATE suite_roster_data SET content=json_remove(content,'$.noticeIndex') WHERE part='index';"+
       // Releases from before version zero also predate the source label.
@@ -322,6 +322,7 @@ for (const [name,query,step] of [
   ['orphan STAPLER comment',"INSERT INTO stapler_comments VALUES('absent','approved','Trial')",'baseline and STAPLER'],
   ['unlinked STAPLER name',"INSERT INTO stapler_names VALUES('2080-12-25','Trial','admin',1)",'baseline and STAPLER'],
   ['unconfirmed application',"UPDATE stapler_applied SET version=1",'baseline and STAPLER'],
+  ['missing required grid without account links',"DELETE FROM stapler_grid_accounts; DELETE FROM stapler_grid",'baseline and STAPLER'],
   ['missing STAPLER history',"DELETE FROM stapler_chunks WHERE version=1",'baseline and STAPLER'],
   ['unknown STAPLER cover alias',"UPDATE stapler_chunks SET content=json_set(content,'$.lessons[0].coverFor',json_array('missing')) WHERE version=1",'baseline and STAPLER'],
   ['wrong applied break version',"UPDATE suite_roster_data SET content=json_set(content,'$.appliedRecess.version',7) WHERE part='day/2099-01-05'",'baseline and STAPLER'],

@@ -132,10 +132,12 @@ test('Lesson previews include the configured day and never describe gaps as conf
   const picker = nodes.find(n => n.tag==='select');
   const status = nodes.find(n => n.attrs.role==='status');
   const chips = nodes.find(n => n.className==='teacher-chips');
-  const box = nodes.find(n => n.className==='table-scroll');
+  const box = nodes.find(n => n.className==='table-scroll meeting-table');
   const choose = id => {picker.value=id; picker.onchange();};
   assert.ok(picker.hasAttribute('data-staff-picker'));
-  assert.equal(box.children.length,0);
+  const blank=box.children.find(n=>n.tag==='table').children[1].children;
+  assert.equal(blank.length,17);
+  assert.ok(blank.every(row=>!row.className));
   choose('teacherB');
   assert.match(status.textContent,/P1, P3, P4, P5, P6.*P16$/);
   choose('teacherC');
@@ -149,12 +151,12 @@ test('Lesson previews include the configured day and never describe gaps as conf
   assert.equal(rows[16].children[0].children[0].textContent,'15:00 to 15:30');
   assert.ok(rows.every(r=>r.className!=='common-free'));
   assert.doesNotMatch(JSON.stringify(box),/All selected free/i);
-  assert.deepEqual(rows[2].children[1].children,['None']);
+  assert.equal(rows[2].children[1].children[0].textContent,'0 of 2 free');
   assert.doesNotMatch(JSON.stringify(box),/Private|quota|teacherA|teacherB|teacherC/);
   chips.children[0].onclick();
   assert.match(status.textContent,/P0, P1, P5, P6.*P16$/);
   nodes.find(n=>n.textContent==='Clear selection').onclick();
-  assert.equal(box.children.length,0);
+  assert.equal(box.children.find(n=>n.tag==='table').children[1].children.length,17);
   assert.equal(chips.children.length,0);
   meetingAvailability(ui,{date,staff:day.staff,lessons:[]});
   assert.match(nodes.at(-1).textContent,/No timetable/);
@@ -176,14 +178,14 @@ test('Manager compares reported gaps, relief, pending work and suspended classes
     picker.value=id;
     picker.onchange();
   }
-  const box=nodes.find(n=>n.className==='table-scroll');
+  const box=nodes.find(n=>n.className==='table-scroll meeting-table');
   const rows=box.children.find(n=>n.tag==='table').children[1].children;
   assert.equal(rows[0].children[0].children[0].textContent,'07:10 to 07:55');
   assert.equal(rows[16].children[0].children[0].textContent,'16:10 to 16:40');
   assert.deepEqual(rows.slice(0,7).map(row=>row.className==='common-free'),[true,false,false,true,false,false,true]);
-  assert.deepEqual(rows[2].children[1].children,['None']);
-  assert.equal(rows[1].children[2].children[0].textContent,'B');
-  assert.equal(rows[4].children[2].children[0].textContent,'C');
+  assert.equal(rows[2].children[1].children[0].textContent,'0 of 2 free');
+  assert.equal(rows[1].children[1].children.at(-1).textContent,'Unavailable · B');
+  assert.equal(rows[4].children[1].children.at(-1).textContent,'Unavailable · C');
   assert.doesNotMatch(JSON.stringify(box),/absence|reported|private|peer|quota|teacherA|teacherB|teacherC/i);
   day.lessons.at(-1).periods='17-19';
   assert.equal(availabilityPeriods(day).at(-1),19);

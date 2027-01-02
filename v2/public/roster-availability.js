@@ -6,7 +6,7 @@ import { periods, availabilityPeriods } from './roster-periods.js';
 import { periodTimeText } from './roster-period-time.js';
 export { availabilityPeriods };
 
-const selections = new WeakMap();
+const selections = new WeakMap(), reliefSelections = new WeakMap();
 const dayLabel=new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Singapore'});
 function timetableSource(day,ctx,editor) {
   const source=ctx?.offline ? 'Offline timetable' : editor ? 'Working timetable' :
@@ -28,7 +28,8 @@ const exclusionLabels={
 function teacherSelection(ui, day, resetLabel, show, ctx, editor) {
   const names = new Map(day.staff.map(s => [s.id, s.name]));
   // Never transfer a selection to another person using a recycled alias.
-  const previous = selections.get(ctx?.selectionOwner || ctx);
+  const store=editor ? reliefSelections : selections;
+  const previous = store.get(ctx?.selectionOwner || ctx);
   const selected = new Set(previous?.editor===editor ?
     previous.entries.filter(([id,name])=>names.get(id)===name).map(([id])=>id) : []);
   const list = el('div', null, 'teacher-chips');
@@ -52,7 +53,7 @@ function teacherSelection(ui, day, resetLabel, show, ctx, editor) {
       chip.setAttribute('aria-label', 'Remove ' + names.get(id));
       return chip;
     }));
-    if (ctx) selections.set(ctx.selectionOwner || ctx,{editor,entries:[...selected].map(id=>[id,names.get(id)])});
+    if (ctx) store.set(ctx.selectionOwner || ctx,{editor,entries:[...selected].map(id=>[id,names.get(id)])});
     show([...selected],names);
   }
   draw();
@@ -191,8 +192,8 @@ function blockedPeriods(day, snapshot, numbers) {
   if (!snapshot) return blocked;
   for (const {id} of day.staff) {
     const person = snapshot.staff.find(p=>p.staffId===id);
-    const active = person?.active && person.eo && (person.hasBaseline || person.dailyAdhoc && person.adhocEligible);
-    block(id,numbers.filter(p=>!active || !person.available.includes(p)));
+    const hoursKnown=person?.available.length || day.staff.find(s=>s.id===id)?.approvedFor===day.date;
+    if (hoursKnown) block(id,numbers.filter(p=>!person.available.includes(p)));
   }
   for (const row of snapshot.absences) block(row.staffId,row.periods);
   for (const row of snapshot.assignments) block(row.staffId,[row.period]);
@@ -253,88 +254,115 @@ function baselineComparison(ui, day, ctx, editor, redraw) {
   return ()=>baseline;
 }
 
-function teacherCell(ids,names,busy=false) {
+function teacherCell(ids,names) {
   const cell = el('td');
   if (!ids.length) cell.append('None');
-  else if (busy) cell.append(el('span',ids.map(id=>names.get(id)).join(', ')));
   else for (const id of ids) cell.append(el('span',names.get(id),'available-teacher'),' ');
   return cell;
 }
 
-export function meetingAvailability(ui, day, options={}) {
-  const {ctx,snapshot} = options;
-  const editor = !!snapshot;
+function downloadMeeting(date,rows) {
+  const cell=text=>{
+    const value=String(text);
+    return '"'+(/^\s*[=+\-@]/.test(value) ? "'" : '')+value.replaceAll('"','""')+'"';
+  };
+  const csv=rows.map(row=>row.map(cell).join(',')).join('\r\n');
+  const url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+  const link=el('a','Download');
+  link.href=url;
+  link.download='Meeting periods '+date+'.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+export function meetingAvailability(ui,day,options={}) {
+  const {ctx,snapshot,meeting}=options;
   if (!day.lessons.length || !day.staff.length) {
     ui.tools.after(el('p','No timetable for this date.','empty-state'));
     return;
   }
-  const numbers = availabilityPeriods(day,ctx?.periodStarts);
-  const lessons = blockedPeriods(day);
-  const blocked = editor ? blockedPeriods(day,snapshot,numbers) : lessons;
-  const summary = el('p',null,'common-label');
+  const numbers=availabilityPeriods(day,ctx?.periodStarts);
+  const lessons=blockedPeriods(day);
+  const local=snapshot && blockedPeriods(day,snapshot,numbers);
+  const people=new Map(day.staff.map(p=>[p.id,p]));
+  const summary=el('p',null,'meeting-summary');
   summary.setAttribute('role','status');
-  const box = el('div',null,'table-scroll'), hint = el('p',null,'hint');
-  ui.tools.after(hint,summary,box);
-  const stale = freshness(ui,options,editor,()=>draw());
-  const comparison = baselineComparison(ui,day,ctx,editor,()=>draw());
-  let lessonsOnly=false;
-  const scope=button('Show lesson gaps only',()=>{
-    lessonsOnly=!lessonsOnly;
-    draw();
-  });
-  if (editor) ui.tools.append(scope);
-  const draw = teacherSelection(ui,day,'Clear selection',(ids,names)=>{
-    const current=editor && activeDay(day) && !stale();
-    scope.hidden=!current;
-    scope.textContent=lessonsOnly?'Check all conflicts':'Show lesson gaps only';
-    const full = current && !lessonsOnly;
-    hint.replaceChildren(el('strong',timetableSource(day,ctx,editor)), ' · ', full ?
-      'Roster snapshot. Checks lessons, working periods, absences, relief and pending arrangements. Check relief eligibility separately.' :
-      (editor ? 'Saved lessons only. Working periods, absences, relief and pending arrangements are excluded. ' :
-        ctx?.appliedVersion ? 'Applied lessons only. ' : ctx?.baselineTimetable ?
-          'Baseline lessons only. ' : 'Published lessons only. ') +
+  const hint=el('p',null,'hint meeting-source');
+  const box=el('div',null,'table-scroll meeting-table');
+  const legend=el('div',null,'meeting-legend');
+  legend.append(el('span','All free','meeting-all'),el('span','Free','meeting-free'),
+    el('span','Gap · check first','meeting-gap'),el('span','Unavailable','meeting-busy'));
+  ui.tools.after(hint,legend,summary,box);
+  const stale=freshness(ui,options,!!snapshot,()=>draw());
+  const comparison=baselineComparison(ui,day,ctx,!!snapshot,()=>draw());
+  let rows=[];
+  const download=button('Export CSV',()=>{if (!stale()) downloadMeeting(day.date,rows);});
+  ui.tools.append(download);
+  const draw=teacherSelection(ui,day,'Clear selection',(ids,names)=>{
+    const expired=stale();
+    const source=timetableSource(day,ctx,!!snapshot);
+    const checked=!expired && !!(meeting || (local && activeDay(day)));
+    hint.replaceChildren(el('strong',source),' · ',checked ?
+      'Blue names have no recorded conflict. A timetable gap does not confirm availability.' :
+      (ctx?.appliedVersion ? 'Applied lessons only. ' : ctx?.baselineTimetable ?
+        'Baseline lessons only. ' : ctx?.offline ? 'Offline lessons only. ' : 'Published lessons only. ')+
       'A timetable gap does not confirm availability. Check with the teacher.');
-    box.replaceChildren();
-    if (!ids.length) {
-      summary.textContent = 'Choose teachers to compare their periods.';
-      return;
-    }
-    const table = el('table',null,'availability-table');
-    table.setAttribute('aria-label','Meeting times · '+day.date);
-    const header = el('tr'), head = el('thead'), body = el('tbody');
-    const baseline = comparison();
-    header.append(el('th','Period and time'),el('th',full?'No recorded conflict':'No lesson shown'),
-      el('th',full?'Busy or unavailable':'Lesson shown'));
-    if (baseline) header.append(el('th','No baseline lesson'));
-    head.append(header);
-    const busy = full ? blocked : lessons;
-    const common = [];
-    const matched = baseline && ids.filter(id=>baseline.get(names.get(id)));
+    const baseline=comparison();
+    const matched=baseline && ids.filter(id=>baseline.get(names.get(id)));
     if (baseline && matched.length!==ids.length) {
-      const missing = ids.filter(id=>!baseline.get(names.get(id))).map(id=>names.get(id));
+      const missing=ids.filter(id=>!baseline.get(names.get(id))).map(id=>names.get(id));
       hint.append(el('strong',' Baseline unavailable for '+missing.join(', ')+'.'));
     }
+    const table=el('table',null,'availability-table');
+    table.setAttribute('aria-label','Meeting times · '+day.date);
+    const header=el('tr'),head=el('thead'),body=el('tbody');
+    header.append(el('th','Period'),el('th','Available teachers'));
+    if (baseline) header.append(el('th','No baseline lesson'));
+    head.append(header);
+    rows=[['Date','Timetable','Period','Time','Free','Gap · check first','Unavailable','All free',
+      ...(baseline ? ['No baseline lesson'] : [])]];
+    const common=[],shared=[];
+    const labels=list=>list.map(id=>names.get(id)).join(', ');
     for (const p of numbers) {
-      const gaps = ids.filter(id=>!busy.get(id).has(p));
-      const together = gaps.length===ids.length;
-      const row = el('tr',null,together ? full?'common-free':'baseline-common-free' : '');
-      const label = el('th','P'+p);
-      label.scope = 'row';
-      label.append(el('small',periodTimeText(p,ctx?.periodStarts)));
-      const cell = teacherCell(gaps,names);
-      if (together) {
-        common.push('P'+p);
-        cell.append(el('strong',full?'No recorded conflict for all':'Shared lesson gap','common-label'));
+      const free=[],unknown=[],busy=[];
+      for (const id of ids) {
+        const state=checked && meeting?.[id];
+        const person=people.get(id);
+        if (lessons.get(id).has(p) || state?.busy?.includes(p) || (checked && local?.get(id)?.has(p))) busy.push(id);
+        else if (state?.free?.includes(p) || (checked && local && person.available && !ctx?.offline)) free.push(id);
+        else unknown.push(id);
       }
-      row.append(label,cell,teacherCell(ids.filter(id=>busy.get(id).has(p)),names,true));
-      if (baseline) row.append(matched.length ?
-        teacherCell(matched.filter(id=>!baseline.get(names.get(id)).has(p)),names) : el('td','Unavailable'));
+      const together=ids.length>0 && free.length===ids.length;
+      const gap=ids.length>0 && !busy.length && !together;
+      const row=el('tr',null,together?'common-free':gap?'baseline-common-free':'');
+      const label=el('th','P'+p),time=periodTimeText(p,ctx?.periodStarts);
+      label.scope='row';
+      label.append(el('small',time));
+      const cell=el('td');
+      if (!ids.length) cell.append('None');
+      else {
+        if (together) common.push('P'+p);
+        if (gap) shared.push('P'+p);
+        const count=unknown.length && !free.length ? unknown.length+' of '+ids.length+' gaps · check first' :
+          free.length+' of '+ids.length+' free';
+        cell.append(el('strong',together?'All free · '+count:gap?'Shared lesson gap · check first':count,'meeting-count'));
+        for (const id of free) cell.append(el('span',names.get(id),'available-teacher'),' ');
+        if (unknown.length) cell.append(el('small','Gap · '+labels(unknown),'meeting-unknown'));
+        if (busy.length) cell.append(el('small','Unavailable · '+labels(busy),'meeting-unavailable'));
+      }
+      row.append(label,cell);
+      const usual=matched?.filter(id=>!baseline.get(names.get(id)).has(p));
+      if (baseline) row.append(matched.length ? teacherCell(usual,names) : el('td','Unavailable'));
+      rows.push([day.date,source,'P'+p,time,labels(free),labels(unknown),labels(busy),together?'Yes':'No',
+        ...(baseline ? [matched.length ? labels(usual) : 'Unavailable'] : [])]);
       body.append(row);
     }
-    summary.textContent = (full?'No recorded conflict for all':'Common lesson gaps')+' · '+
-      (common.join(', ') || 'None');
+    download.disabled=!ids.length || expired;
+    summary.textContent=!ids.length ? 'Choose teachers to find common periods for a meeting or lunch.' :
+      [checked && 'All free · '+(common.join(', ') || 'None'),
+        (shared.length || !checked) && 'Common lesson gaps · '+(shared.join(', ') || 'None')].filter(Boolean).join('  |  ');
     table.append(head,body);
-    box.append(table);
+    box.replaceChildren(table);
     installTableScroll(box,table);
-  },ctx,editor);
+  },ctx,!!snapshot);
 }

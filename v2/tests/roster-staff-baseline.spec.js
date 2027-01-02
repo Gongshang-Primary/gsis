@@ -3,19 +3,31 @@ import { fileURLToPath } from 'node:url';
 import { school } from './staff-baseline-school.mjs';
 import { user,monday } from './roster-personal-fixture.mjs';
 import { suiteRequest } from '../server/suite.mjs';
+import { readFile } from 'node:fs/promises';
+import { readRoster,writeRoster } from '../server/suite-roster-storage.mjs';
 
-async function open(page,screen) {
-  const f=school({after:finish=>page.once('close',finish)});
+async function open(page,screen,{actor=user,meeting=false,width=390}={}) {
+  const f=school({after:finish=>page.once('close',finish)},{meeting});
+  if (meeting) {
+    const data=readRoster(f.sql);
+    data.onDuty={[monday]:['otherstaff@gsps.edu.sg']};
+    const day=data.days[monday];
+    day.absences[0].periods='6';
+    data.absenceCalendar=[{id:'reported',date:monday,email:'otherstaff@gsps.edu.sg',
+      reportedStaffId:day.staff[1].id,periods:[7],typeId:'regular',generalNote:'Private reason'}];
+    for(const person of data.days['2027-01-11'].staff) person.available='0-16';
+    writeRoster(f.sql,data);
+  }
   const store={suite:f.suite,ctx:{storage:{transactionSync:fn=>fn()}}};
   const issues=[];
-  await page.setViewportSize({width:390,height:844});
+  await page.setViewportSize({width,height:844});
   page.on('pageerror',error=>issues.push(error.message));
   await page.addInitScript(()=>{delete window.WebSocket;});
   await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if (url.origin!=='https://roster.test') return route.abort();
     const path=url.pathname;
-    if (path==='/v2/api/session') return route.fulfill({json:{...user,enabled:true}});
+    if (path==='/v2/api/session') return route.fulfill({json:{...actor,enabled:true}});
     if (path.startsWith('/v2/roster/api/')) {
       const action=path.split('/').at(-1);
       if (!['state','start','updates','timetable'].includes(action)) {
@@ -23,7 +35,7 @@ async function open(page,screen) {
         return route.abort();
       }
       const response=await suiteRequest(store,new Request(request.url(),{
-        method:request.method(),body:request.postData() || undefined}),{user},'roster',action);
+        method:request.method(),body:request.postData() || undefined}),{user:actor},'roster',action);
       const json=await response.json();
       if (!response.ok || action==='timetable' && /Unapplied|Private reason|ReaderPrivate|OtherPrivate|secret/.test(JSON.stringify(json)))
         issues.push([action,response.status]);
@@ -45,7 +57,7 @@ test('ordinary staff phone compares Jan 4 and Jan 5 lessons without a relief pub
   await selector.selectOption({label:'Another teacher'});
   await expect(page.locator('.teacher-chip')).toHaveCount(2);
   await expect(page.locator('.availability-table tbody tr')).toHaveCount(17);
-  await expect(page.locator('main')).toContainText('Baseline lessons only.');
+  await expect(page.locator('main')).toContainText('Blue names have no recorded conflict.');
   await expect(page.locator('main')).toContainText('A timetable gap does not confirm availability.');
   await page.getByRole('button',{name:'Refresh availability'}).click();
   await expect(page.locator('.teacher-chip')).toHaveCount(2);
@@ -78,5 +90,53 @@ test('ordinary staff phone browses both weeks for a teacher, class and TG before
     await expect(weeks.last()).toContainText('Art');
     await expect(page.locator('main')).not.toContainText(/Unapplied|Private reason|ReaderPrivate/);
   }
+  expect(issues).toEqual([]);
+});
+for (const [role,actor,width] of [
+  ['teacher',user,360],['administrator',{role:'admin',email:'admin@gsps.edu.sg'},1366],
+  ['duty officer',{role:'user',email:'otherstaff@gsps.edu.sg'},390]
+]) test('same three teacher meeting check for '+role,async({page})=>{
+  const issues=await open(page,'checkAvailability',{actor,meeting:true,width});
+  const rows=page.locator('.availability-table tbody tr');
+  const picker=page.getByLabel('Check teachers together');
+  const table=page.locator('.availability-table');
+  await expect(rows).toHaveCount(17);
+  await expect(table.locator('thead th')).toHaveText(['Period','Available teachers']);
+  await expect(page.locator('.common-free,.baseline-common-free')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText(/Eligible together|Weekly R|No working periods|Private reason/);
+  await picker.click();
+  const search=page.locator('[data-staff-search] input');
+  await search.fill('lee');
+  await search.press('Enter');
+  await expect(page.locator('.teacher-chip')).toHaveCount(1);
+  await expect(rows.nth(1)).toContainText('Unavailable · Sam Lee');
+  await picker.selectOption({label:'Another teacher'});
+  await picker.selectOption({label:'Third teacher'});
+  await expect(page.locator('.teacher-chip')).toHaveCount(3);
+  await expect(rows.first()).toContainText('Shared lesson gap');
+  await expect(rows.nth(6)).toContainText('Unavailable · Sam Lee');
+  await expect(rows.nth(7)).toContainText('Unavailable · Another teacher');
+  await expect(rows.nth(3)).not.toContainText('Shared lesson gap');
+  await expect(page.locator('.common-free')).toHaveCount(0);
+  expect(await table.evaluate(n=>n.getBoundingClientRect().right<=innerWidth+1)).toBe(true);
+  await page.screenshot({path:test.info().outputPath('meeting-'+width+'.png')});
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Export CSV'}).click();
+  const csv=await readFile(await (await download).path(),'utf8');
+  expect(csv.trim().split('\n')).toHaveLength(18);
+  expect(csv).toContain('Sam Lee');
+  expect(csv).not.toMatch(/Private|ReaderPrivate|@|absence|quota|pending/i);
+  await page.getByRole('button',{name:'Remove Third teacher'}).click();
+  await expect(page.locator('.teacher-chip')).toHaveCount(2);
+  await page.getByRole('button',{name:'Refresh availability'}).click();
+  await expect(page.locator('.teacher-chip')).toHaveCount(2);
+  await page.locator('input[type=date]').first().fill('2027-01-11');
+  await expect(page.locator('#status')).toHaveText('Baseline timetable · 2027-01-11');
+  await expect(page.locator('.teacher-chip')).toHaveCount(0);
+  for(const label of ['Sam Lee','Another teacher','Third teacher']) await picker.selectOption({label});
+  await expect(rows.first()).toHaveClass('common-free');
+  await expect(rows.first().locator('.available-teacher')).toHaveCount(3);
+  await expect(rows.nth(1)).toContainText('2 of 3 free');
+  await expect(rows.nth(1)).not.toHaveClass('common-free');
   expect(issues).toEqual([]);
 });

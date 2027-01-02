@@ -360,6 +360,7 @@ function plans(table,data,sql) {
     if (snapshot.baseline) timetable(snapshot.baseline);
     snapshots.set(key,snapshot);
   }
+  for(const {day,version} of table('stapler_grid_required')) check(snapshots.has(byDay(day,version)));
   personalLinks(table,snapshots,sql,table('stapler_grid_accounts').map(row=>{
     const link=JSON.parse(row.detail);
     check(Object.keys(link).every(k=>['alias','baseline','baselineTimes'].includes(k)));
