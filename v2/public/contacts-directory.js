@@ -3,7 +3,7 @@ import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
 import { buildContactVCard } from './contacts-vcard.js';
 
-const labels = {
+const baseLabels = {
   name: 'TTb Name',
   status: 'Status',
   statutoryName: 'Statutory Name',
@@ -43,6 +43,14 @@ const tokens = (value) =>
     .filter(Boolean);
 const asLevel = (level) => 'P' + String(level).replace(/^P/i, '');
 const asSubject = (s) => (s === 'Sci' ? 'Science' : s);
+const classKey = (subject) => 'classes:' + subject;
+const isClassKey = (key) => key.startsWith('classes:');
+const planField = (key) => fromPlan.has(key) || isClassKey(key);
+const labelFor = (key) => {
+  if (!isClassKey(key)) return baseLabels[key];
+  const subject = key.slice('classes:'.length);
+  return Object.values(baseLabels).includes(subject) ? subject + ' classes' : subject;
+};
 const unique = (a) => [...new Set(a.filter(Boolean))].sort(compare);
 const normal = (s) =>
   String(s)
@@ -171,6 +179,15 @@ function directoryRow(p, state, keys) {
   }));
   const levels = unique(teaching.map((a) => a.level));
   const subjects = unique(teaching.map((a) => a.subject));
+  const classes = new Map();
+  for (const a of p.teachingAssignments || []) {
+    const subject = asSubject(a.subject);
+    if (!subject || subject === 'FT') continue;
+    const key = classKey(subject);
+    if (!classes.has(key)) classes.set(key, []);
+    // The older directory supplies only the published class or group label.
+    classes.get(key).push(...(a.classNames ?? [a.groupName]));
+  }
   const fields = {
     ...Object.fromEntries(keys.map((key) => [key, String(p[key] ?? '')])),
     ...Object.fromEntries(mailKeys.map((key) => [key, p.emails?.[key] || ''])),
@@ -197,7 +214,14 @@ function directoryRow(p, state, keys) {
       .map((g) => g.name);
     fields[key] = unique(values[key]).join(', ');
   }
-  const text = normal(keys.map((k) => fields[k]).join(' | '));
+  const pairs = [];
+  for (const key of keys) {
+    if (!isClassKey(key)) continue;
+    values[key] = unique(classes.get(key) || []);
+    fields[key] = values[key].join(', ');
+    for (const name of values[key]) pairs.push(name + ' ' + labelFor(key), labelFor(key) + ' ' + name);
+  }
+  const text = normal([...keys.map((k) => fields[k]), ...pairs].join(' | '));
   if (!state.deploymentAvailable)
     for (const key of fromPlan) fields[key] = state.deploymentPending ? 'Loading…' : 'Unavailable';
   // A comma in a person's name is part of that name. Only lists have separate choices.
@@ -244,7 +268,7 @@ function matches(row, filters, available) {
     }
   }
   return Object.entries(filters).every(([key, { values, all }]) => {
-    if (fromPlan.has(key) && !available) return false;
+    if (planField(key) && !available) return false;
     if (key === 'levels' || key === 'subjects') return true;
     const has = (value) => row.values[key]?.includes(value);
     return all ? values.every(has) : values.some(has);
@@ -255,12 +279,12 @@ function filterPills(container, filters, edit, remove) {
   container.replaceChildren();
   for (const [key, { values, all }] of Object.entries(filters)) {
     const pill = el('span', null, 'directory-pill');
-    const text = labels[key] + ' · ' + values.join(all ? ' AND ' : ' OR ');
+    const text = labelFor(key) + ' · ' + values.join(all ? ' AND ' : ' OR ');
     const change = button(text, () => edit(key));
-    change.setAttribute('aria-label', 'Edit ' + labels[key]);
+    change.setAttribute('aria-label', 'Edit ' + labelFor(key));
     change.title = text;
     const clear = button('×', () => remove(key));
-    clear.setAttribute('aria-label', 'Remove ' + labels[key]);
+    clear.setAttribute('aria-label', 'Remove ' + labelFor(key));
     pill.append(change, clear);
     container.append(pill);
   }
@@ -311,9 +335,17 @@ export function renderDirectory(root, state, { status, temp = false }) {
     return previous.destroy;
   }
   previous?.destroy();
-  const keys = Object.keys(labels).filter(
+  const keys = Object.keys(baseLabels).filter(
     (key) => !(temp && key === 'status') && (key !== 'duties' || state.organisations?.duties),
   );
+  function subjectKeys() {
+    if (!state.deploymentAvailable) return [];
+    const people = [...(state.people || []), ...(state.inactivePeople || [])];
+    const names = [...(state.subjectHeaders || []), ...people.flatMap((p) =>
+      (p.teachingAssignments || []).map((a) => a.subject))];
+    return unique(names.map(asSubject)).filter((s) => s !== 'FT').map(classKey);
+  }
+  keys.push(...subjectKeys());
   const media = matchMedia('(max-width: 660px), (max-height: 500px) and (max-width: 950px)');
   const initial = defaults(media.matches);
   const settings = {
@@ -420,10 +452,10 @@ export function renderDirectory(root, state, { status, temp = false }) {
     const { dialog, content, footer } = panel(row.name);
     const list = el('dl');
     for (const key of keys) {
-      if (key === 'name' || !row.fields[key] || (!state.deploymentAvailable && fromPlan.has(key))) continue;
+      if (key === 'name' || !row.fields[key] || (!state.deploymentAvailable && planField(key))) continue;
       const dd = el('dd');
       dd.append(display(row, key));
-      list.append(el('dt', labels[key]), dd);
+      list.append(el('dt', labelFor(key)), dd);
     }
     content.append(list);
     if (limited(row)) {
@@ -455,20 +487,21 @@ export function renderDirectory(root, state, { status, temp = false }) {
       name.append(el('small', 'Status unknown', 'sub'));
     return name;
   }
-  const dataColumns = keys.map((key) => ({
+  const dataColumn = (key) => ({
     key,
-    label: labels[key],
+    label: labelFor(key),
     value: (r) => r.fields[key],
-    filterValues: multiValueKeys.has(key)
+    filterValues: multiValueKeys.has(key) || isClassKey(key)
       ? (r) => {
-          if (fromPlan.has(key) && !state.deploymentAvailable) return [];
+          if (planField(key) && !state.deploymentAvailable) return [];
           // The advanced FT picker also has level shortcuts. Here list only classes.
           return key === 'formTeacher' ? tokens(r.fields[key]) : r.values[key];
         }
       : undefined,
     pin: key === 'name',
     render: (r) => cell(r, key),
-  }));
+  });
+  const dataColumns = keys.map(dataColumn);
   const columns = [
     {
       key: 'add',
@@ -485,7 +518,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
     ...dataColumns,
   ];
   function available(c) {
-    return state.deploymentAvailable || !fromPlan.has(c.key);
+    return state.deploymentAvailable || !planField(c.key);
   }
   async function copyColumn(c) {
     if (!available(c) || !table.visibleColumns().includes(c)) return;
@@ -547,7 +580,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
     }
 
     for (const key of Object.keys(view.filters))
-      chip(labels[key] + ' · Sheet', () => delete view.filters[key]);
+      chip(labelFor(key) + ' · Sheet', () => delete view.filters[key]);
     const n = chips.childElementCount;
 
     clear.hidden = !settings.query && !n;
@@ -556,18 +589,18 @@ export function renderDirectory(root, state, { status, temp = false }) {
       keys.every((k) => view.hidden.includes(k) || ['name', 'mobile', 'formTeacher'].includes(k)),
     );
   }
+  let extendColumns;
   function columnsDialog() {
     const { dialog, content, footer } = panel('Columns');
     const selected = new Set(keys.filter((k) => !view.hidden.includes(k)));
     const choices = el('div', null, 'directory-choices');
+    const option = (k) => check(labelFor(k), selected.has(k), (yes) => (yes ? selected.add(k) : selected.delete(k)));
+    extendColumns = (extra) => choices.append(...extra.map(option));
+    dialog.addEventListener('close', () => { extendColumns = null; });
     function set(list) {
       selected.clear();
       list.forEach((k) => selected.add(k));
-      choices.replaceChildren(
-        ...keys.map((k) =>
-          check(labels[k], selected.has(k), (yes) => (yes ? selected.add(k) : selected.delete(k))),
-        ),
-      );
+      choices.replaceChildren(...keys.map(option));
     }
     set([...selected]);
     content.append(
@@ -656,7 +689,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
         else update();
       });
       for (const [k, b] of choices) {
-        b.disabled = fromPlan.has(k) && !state.deploymentAvailable;
+        b.disabled = planField(k) && !state.deploymentAvailable;
         b.classList.toggle('chosen', !!draft[k]);
       }
       anyButton.setAttribute('aria-pressed', String(!all));
@@ -722,7 +755,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
     function choose(k) {
       key = k;
       all = draft[k]?.all ?? false;
-      title.textContent = k ? labels[k] : 'Choose a field';
+      title.textContent = k ? labelFor(k) : 'Choose a field';
       add.hidden = !k;
       categories.hidden = !!k;
       modes.hidden = !k;
@@ -735,17 +768,22 @@ export function renderDirectory(root, state, { status, temp = false }) {
       if (dialog.open) title.focus({ preventScroll: true });
     }
     title.tabIndex = -1;
-    for (const k of fields) {
-      const b = button(labels[k], () => choose(k));
+    function addField(k) {
+      const b = button(labelFor(k), () => choose(k));
       categories.append(b);
       choices.set(k, b);
     }
+    fields.forEach(addField);
     find.oninput = populate;
     content.append(summary, head, categories, modes, find, list);
     footer.append(reset, show);
-    refreshFilters = update;
+    function refresh(extra) {
+      extra.forEach(addField);
+      update();
+    }
+    refreshFilters = refresh;
     dialog.addEventListener('close', () => {
-      if (refreshFilters === update) refreshFilters = null;
+      if (refreshFilters === refresh) refreshFilters = null;
     });
     choose(initialKey);
     dialog.showModal();
@@ -775,19 +813,24 @@ export function renderDirectory(root, state, { status, temp = false }) {
     );
   area.append(bar, summary, chips, fileNotice, grid, empty);
   root.replaceChildren(area);
-  const table = sheet(grid, {
-    columns,
-    rows,
-    sessionView: view,
-    includeRow: (r) => visible(r, settings.filters),
-    afterLayout,
-  });
-  tools.append(
-    button('Compact', table.compact),
-    button('Columns', columnsDialog),
-    copyButton,
-    excelButtons({ name: 'Contacts', rows: excelRows, columns, sheet: table }),
-  );
+  let table;
+  function mountSheet() {
+    table?.destroy();
+    table = sheet(grid, {
+      columns,
+      rows,
+      sessionView: view,
+      includeRow: (r) => visible(r, settings.filters),
+      afterLayout,
+    });
+    tools.replaceChildren(
+      button('Compact', table.compact),
+      button('Columns', columnsDialog),
+      copyButton,
+      excelButtons({ name: 'Contacts', rows: excelRows, columns, sheet: table }),
+    );
+  }
+  mountSheet();
   // Adapt the default view on rotation without replacing custom column choices.
   function resize() {
     const before = defaults(!media.matches);
@@ -809,15 +852,25 @@ export function renderDirectory(root, state, { status, temp = false }) {
   // v0.9 returns assignments after the directory. Keep typed filters, open dialogs
   // and keyboard focus intact as that second request resolves.
   function refreshTeaching() {
+    const extra = subjectKeys().filter((key) => !keys.includes(key));
+    keys.push(...extra);
+    view.hidden.push(...extra);
+    for (const key of extra) {
+      const column = dataColumn(key);
+      dataColumns.push(column);
+      columns.push(column);
+    }
     for (const [row, tr] of records) {
       Object.assign(row, directoryRow(row.person, state, keys));
       for (const cell of tr.cells) {
         const key = cell.dataset.field;
-        if (fromPlan.has(key)) cell.textContent = row.fields[key];
+        if (planField(key)) cell.textContent = row.fields[key];
       }
     }
-    refreshFilters?.();
-    table.refresh();
+    if (extra.length) mountSheet();
+    else table.refresh();
+    extendColumns?.(extra);
+    refreshFilters?.(extra);
   }
   views.set(root, { state, refreshTeaching, destroy });
   return destroy;

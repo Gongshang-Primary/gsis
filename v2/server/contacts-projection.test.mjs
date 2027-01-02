@@ -162,6 +162,7 @@ test('published classes, PAL, multi level TG, appointment and programme membersh
     ],
   );
   assert.ok(result.subjectHeaders.includes('EL'));
+  assert.deepEqual(one.teachingAssignments.map((a) => a.classNames), [['1K'], ['1K'], ['1K'], ['2K']]);
   assert.doesNotMatch(JSON.stringify(result), /Private/);
 });
 
