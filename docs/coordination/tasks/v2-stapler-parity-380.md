@@ -195,3 +195,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Shared Drive daily log
 
 [Reserve one daily allocation file and verify prior releases before extending it](v2-daily-drive-486.md)
+
+### 2 January 2027 · Dated availability
+
+[Review approved working periods by date and staff ID without changing R](v2-roster-working-periods-487.md)

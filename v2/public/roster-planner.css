@@ -1,3 +1,20 @@
+.working-review {
+  max-height: min(46dvh,32rem);
+  overflow: auto;
+  margin-block: .7rem;
+  border-block: 1px solid #bfd1e1;
+}
+.working-review > div {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(8rem,38%);
+  gap: .75rem;
+  align-items: center;
+  padding: .55rem .3rem;
+  border-bottom: 1px solid #d9e3ed;
+  overflow-wrap: anywhere;
+}
+.working-review small { display:block; color:#415a70; }
+.working-review input { width:100%; min-width:0; font-size:1rem; min-height:44px; }
 .stapler-stages {
   display: grid;
   grid-template-columns: repeat(3,minmax(0,1fr));

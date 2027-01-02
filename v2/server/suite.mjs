@@ -31,6 +31,7 @@ import { absenceDirectory, providerAvailability } from './roster-availability.mj
 import { readRoster, writeRoster, reportIndex, noticeRoster, confirmationDay } from './suite-roster-storage.mjs';
 import { allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
 import { dailyDriveChange } from './roster-daily-drive.mjs';
+import { prepareSchedule } from './roster-working-periods.mjs';
 import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
@@ -497,7 +498,12 @@ export class Suite {
       const receipt=app==='roster' ? decisionReceipt(this.sql,user,body) : '';
       let profiles, opening, openingAction;
       try {
-        if (app==='roster' && Object.hasOwn(data,'dailyLogExport')) {
+        if (app==='roster' && Object.hasOwn(data,'workingPeriods')) {
+          if (Object.keys(data).length!==1) throw new Problem('Save working periods separately.');
+          const starts=preferences(this.sql).timing.periodStarts;
+          data=prepareSchedule(this.sql,previous,user,revision,starts,data.workingPeriods);
+          roster.validate(data,previous,user,starts,project,planningClock(this.sql,previous));
+        } else if (app==='roster' && Object.hasOwn(data,'dailyLogExport')) {
           if (Object.keys(data).length!==1) throw new Problem('Save the daily log separately.');
           data=dailyDriveChange(this.sql,previous,user,data.dailyLogExport,this.rosterStaffGroup);
         } else if (app === 'roster' && Object.hasOwn(data, 'openingBalance')) {
@@ -628,6 +634,9 @@ export class Suite {
         Date.now(),
         app === 'venues' ? venueAudit(previous,data,email)
         : openingAction ? openingAction
+        : app==='roster' && body.data.workingPeriods
+          ? 'Approved working periods · '+body.data.workingPeriods.date+' · '+body.data.workingPeriods.edition+
+            ' · '+body.data.workingPeriods.updates.length+' staff'
         : app === 'roster' && Object.keys(body.data).length===1 && (body.data.dutyPeriod || body.data.onDuty)
           ? dutyAction(previous,data,body.data.dutyPeriod)
         : app === 'roster' && body.data.applyStapler

@@ -120,7 +120,7 @@ export function quotaCoverage(rows,day) {
     positive:rows.filter(r=>r.quota>0).length,zero:rows.filter(r=>r.quota===0).length,
     unavailable:rows.filter(r=>!Number.isFinite(r.quota)).length,
     blankR:baseline.filter(p=>!known(p.quota)).length,
-    blankPeriods:baseline.filter(p=>!String(p.available??'').trim()).length,
+    blankPeriods:baseline.filter(p=>!String(p.available??'').trim() && (!day.date || p.approvedFor!==day.date)).length,
   };
 }
 
