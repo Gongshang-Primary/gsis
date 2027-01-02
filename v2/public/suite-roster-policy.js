@@ -11,6 +11,7 @@ import {
 } from './suite-roster-engine.js';
 import { decisionReview } from './roster-allocation-review.js';
 import { classNames, validMembership, lessonTextLimit, combinedLabelLimit, classListLimit } from './roster-membership.js';
+import { lessonOrigins } from './roster-lesson-origin.js';
 import { periods,reliefPeriods } from './roster-periods.js';
 import { recessSlots, validateRecess } from './roster-rules.js';
 export { periods };
@@ -98,6 +99,7 @@ export function snapshot(day, runId = 'preview') {
   const blocked=new Set(day.reliefExclusions);
   const defaults=new Map(day.reliefDefaults?.map(row=>[row.id,row]));
   const { staff, lessons, absences, date, policy } = day;
+  const origin=lessonOrigins(day);
   requireThat(
     /^20\d\d-\d\d-\d\d$/.test(date) && new Date(date).toISOString().slice(0, 10) === date,
     'Invalid date.',
@@ -145,9 +147,10 @@ export function snapshot(day, runId = 'preview') {
         occupied.get(id).push({ period, subject: l.subject });
         for (const level of taught) levels.get(id).add(level);
       }
+      const lessonId=origin(l.id,period);
       timetable.push({
-        id: l.id + '_' + period,
-        lessonId: l.id,
+        id: lessonId + '_' + period,
+        lessonId,
         subject: l.subject,
         classId: l.className,
         venueId: l.venue || null,

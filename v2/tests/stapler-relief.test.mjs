@@ -412,3 +412,80 @@ test('The unchanged duty keeps its issued charge when a later availability repor
   assert.deepEqual(f.read().published,previous.published);
   assert.equal(f.day().lessons[1].venue,'Updated room');
 });
+import model from '../../shared/roster-stapler.js';
+import {toClassic,fromClassic} from '../public/classic-plan.js';
+
+function splitRoom(rows,start) {
+  const plan=toClassic(start,model);
+  const tile=plan.tiles.find(t=>t.period===3);
+  const changed=model.apply(plan,{type:'edit',tileId:tile.id,patch:{venue:'Garden'}});
+  rows.splice(0,rows.length,...fromClassic(changed,start,model).lessons);
+}
+
+for (const choice of ['manual','peer','automatic','hold','combined']) test('Splitting one card keeps '+choice+' decisions by original period',t=>{
+  const combined=choice==='combined';
+  const f=fixture(t,{stapler:true,required:'2-3',busy:combined?'2-3':5});
+  if (choice==='peer') f.peer(true,true);
+  else if (choice==='automatic') f.allocate();
+  else if (choice==='hold') { f.manual('skip',0);f.manual('clear',1); }
+  else for (const i of [0,1]) f.manual(combined?'combine':'assign',i);
+  f.publish();
+  const before=f.day(), original=f.ids();
+  const {confirmed,apply}=f.draft(combined ? rows=>{
+    const source=rows[1];
+    rows.splice(1,1,{...source,periods:'2'},{...source,periods:'3',venue:'Garden',id:crypto.randomUUID()});
+  } : splitRoom);
+  assert.equal(confirmed.blocked,'');
+  assert.equal(confirmed.reliefImpact.ended,0);
+  apply();
+  assert.equal(f.day().lessons.find(l=>l.venue==='Garden').periods,'3');
+  assert.deepEqual(f.ids(),original);
+  for (const key of ['assignments','manualNoCover','manualBlank','noCoverReasons'])
+    assert.deepEqual(f.day()[key],before[key]);
+  f.draft().apply();
+  assert.deepEqual(f.ids(),original);
+  assert.deepEqual(f.day().assignments,before.assignments);
+  f.publish();
+  assert.equal(f.read().published[date][1].origin,display(before)[1].origin);
+});
+
+test('The first Apply after an imported baseline split keeps the same assignments',t=>{
+  const f=fixture(t,{required:'2-3',busy:5});
+  f.allocate();
+  const before=f.day();
+  f.draft(splitRoom).apply();
+  assert.deepEqual(f.day().assignments,before.assignments);
+  const applied=f.day();
+  assert.throws(()=>f.edit(d=>delete d.staplerOrigins),/STAPLER/);
+  assert.deepEqual(f.day(),applied);
+});
+test('A mixed room split gives each period the correct venue and note',t=>{
+  const f=fixture(t,{required:'2-3',busy:5});
+  f.peer(true,true);
+  f.draft(splitRoom).apply();
+  const view=f.state(sender).exchange[date];
+  assert.equal(view.blocks.length,2);
+  assert.ok(view.blocks.every(b=>b.instruction==='Synthetic lesson notes'));
+  assert.equal(f.read().exchange.requests[0].appliedBlocks.length,2);
+  assert.equal(f.state(colleague).exchange[date].requests[0].status,'accepted');
+  assert.deepEqual(display(f.day()).map(r=>[r.period,r.venue]),[[2,''],[3,'Garden']]);
+});
+
+test('An incomplete partition with a plausible Classic name is not enough to inherit decisions',t=>{
+  const f=fixture(t,{required:'2-4',busy:5});
+  f.allocate();
+  f.draft(rows=>{
+    rows[0].periods='2';
+    rows.push({...rows[0],periods:'4',id:'classic_split_'+date+'_0_0_4'});
+  }).apply();
+  assert.equal(f.day().staplerOrigins,undefined);
+  assert.deepEqual(f.day().assignments.map(a=>a.demandId),[f.ids()[0]]);
+});
+
+test('An assignment cannot be made to follow a detached lesson using a supplied period map',t=>{
+  const f=fixture(t);
+  const draft=f.draft();
+  draft.apply();
+  assert.throws(()=>f.edit(d=>{d.staplerOrigins={version:2,from:0,slots:[['absent',2,'different']]};}),/STAPLER/);
+  assert.equal(f.day().staplerOrigins,undefined);
+});

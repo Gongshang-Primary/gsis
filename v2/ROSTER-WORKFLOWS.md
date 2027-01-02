@@ -382,3 +382,6 @@ An unanswered offer expires if its periods, lesson or recipient availability cha
 Check the affected periods before Apply. Each earlier duty keeps its issued record and charge. A duty that has started cannot be changed. Check the school clock and the earlier timetable if you see a warning about different times.
 
 The applied timetable becomes visible immediately. Released relief stays on the last Daily Notify record. Check the number of changed duties, resolve open periods and review Daily Notify before affected staff are due to teach. Apply alone leaves a hidden release hidden.
+### Split lessons with existing relief
+
+Keep the original card for one part of the lesson. Keep the same teachers, class and subject across the original periods. Apply checks the complete split against the previous timetable. Different rooms appear separately in the request details. Review any changed room or freed period before Daily Notify. A split alone does not give a teacher a second relief charge.

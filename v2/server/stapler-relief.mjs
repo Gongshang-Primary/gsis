@@ -1,5 +1,6 @@
 import { planExchange,verifiedPeerRows } from './roster-exchange.mjs';
 import { fixedPeriods,checkReliefHistory } from './stapler-started.mjs';
+import { lessonOrigins } from '../public/roster-lesson-origin.js';
 import { Problem } from './classes.mjs';
 import { providerAvailability } from './roster-availability.mjs';
 import { dutyIdentities } from './roster-duty-identity.mjs';
@@ -8,9 +9,9 @@ import { combinableLesson, combineBase, reportedConflict, schedule, snapshot } f
 
 // Preserve the evidence for a combined lesson only while the same teacher
 // still has the same base lesson in that period. A room move alone is fine.
-function sameBase(before,after,id,period) {
+function sameBase(before,after,id,period,previousId,nextId) {
   const a=combineBase(before,id,period), b=combineBase(after,id,period);
-  return combinableLesson(b) && a?.id===b.id && a.subject===b.subject &&
+  return combinableLesson(b) && a && previousId(a.id,period)===nextId(b.id,period) && a.subject===b.subject &&
     a.className===b.className && !!a.groupOnly===!!b.groupOnly;
 }
 
@@ -37,6 +38,7 @@ export function reconcileRelief(sql,before,proposed,members,data={},starts,now,l
   const matches=id=>next.has(id) && old.get(id)?.work===next.get(id).work;
   const people=new Map(candidate.staff.map(row=>[row.staffId,row]));
   const demands=new Map(candidate.demands.map(d=>[d.id,d]));
+  const previousId=lessonOrigins(before),nextId=lessonOrigins(proposed);
   const assignments=before.assignments.filter(a=>{
     const id=a.staffId, person=people.get(id), duty=demands.get(a.demandId), period=duty?.period;
     if (locked.has(period)) return matches(a.demandId);
@@ -47,7 +49,7 @@ export function reconcileRelief(sql,before,proposed,members,data={},starts,now,l
     // A frozen, out of window duty must stay recorded. Current openings
     // and Auto ranking do not determine whether a prior commitment is valid.
     if (!duty.retainedOnly && manualAvailability(view,candidate,duty,person,a.charge===0)) return false;
-    if (a.charge===0) return sameBase(before,proposed,id,period);
+    if (a.charge===0) return sameBase(before,proposed,id,period,previousId,nextId);
     return !person.occupied.some(o=>o.period===period);
   });
   const day={...proposed,assignments};

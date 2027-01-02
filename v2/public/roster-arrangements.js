@@ -1,3 +1,4 @@
+import { lessonOrigins } from './roster-lesson-origin.js';
 import { membership } from './roster-membership.js';
 import { el, button } from './ui.js';
 import { periodEnd } from './absence-periods.js';
@@ -62,7 +63,7 @@ export function combinationDetails(colleague,period) {
 export function combinationMatches(day,item) {
   const current=day.lessons.find(l=>!l.suspended && l.teachers.includes(item.staffId) &&
     lessonPeriods(l.periods).includes(item.period));
-  return !!current && JSON.stringify(item.combineDetails)===JSON.stringify([current.id,...lessonDetails(current)]);
+  return !!current && JSON.stringify(item.combineDetails)===JSON.stringify([lessonOrigins(day)(current.id,item.period),...lessonDetails(current)]);
 }
 export function sameProposal(a,b) {
   return a?.staffId===b?.staffId && (a?.combine===true)===(b?.combine===true) &&
