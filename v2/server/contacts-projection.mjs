@@ -1,4 +1,4 @@
-import { ftSubject, rowName } from '../public/ip-policy.js';
+import { classRows, ftSubject, rowName } from '../public/ip-policy.js';
 import { roleLabel, groupIds, ids, isActive, normal, shortName } from '../public/teacher-policy.js';
 
 const programmes = {
@@ -55,19 +55,27 @@ function organisationMemberships(plan, people) {
 
 function teachingAssignments(plan, people) {
   const subjects = new Map((plan.subjects ?? []).map((s) => [s.id, ftSubject(s) ? 'FT' : shortName(s)]));
-  const rows = new Map((plan.ip?.rows ?? []).map((row) => [row.id, rowName(plan, row)]));
-  // Use effective assignments, including automatic PAL. Expand shared TGs only for level filtering.
+  const rows = new Map((plan.ip?.rows ?? []).map((row) => [row.id, row]));
+  const forms = classRows({ classes: (plan.classes ?? []).filter((c) => c.levels?.length === 6) });
+  // Use the published class scope, never the name of a teaching group or a teacher's FT.
+  function classesFor(row, level) {
+    const keys = new Set(row.classKeys ?? (row.classIds ?? []).map((id) => row.level + ':' + id));
+    const whole = row.allClasses ?? (Array.isArray(row.classIds) && !keys.size);
+    return forms.filter((c) => c.level === level && (whole || keys.has(c.id))).map((c) => rowName(plan, c));
+  }
   for (const a of plan.ip?.assignments ?? []) {
     const person = people.get(a.teacherId);
     const subject = subjects.get(a.subjectId);
-    const groupName = rows.get(a.rowId);
+    const row = rows.get(a.rowId);
+    const groupName = row && rowName(plan, row);
     if (!person || !subject || !groupName) continue;
     if (a.formTeacher) {
       person.ftLevels.push(a.level);
       person.formTeacher = groupName;
     }
     for (const level of a.levels ?? [a.level]) {
-      person.teachingAssignments.push({ level: Number(level.slice(1)), subject, groupName });
+      const classNames = row.classId ? [groupName] : classesFor(row, level);
+      person.teachingAssignments.push({ level: Number(level.slice(1)), subject, groupName, classNames });
     }
   }
   return [...new Set(subjects.values())].filter(Boolean);
