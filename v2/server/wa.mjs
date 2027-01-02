@@ -28,7 +28,7 @@ import { setupConnection, connectionState, checkConnection } from './wa-connecti
 import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, lseTeacher, startFor, reminderPeriod,
   instructionForNotice, currentDutiesLink, eveningTarget,
   reportDeadline, accountWarning, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
-import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary, automaticKey, heldDutyNotices } from './wa-publication.mjs';
+import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, currentAttempt, dutyReceipt, noticeSummary, automaticKey, heldDutyNotices } from './wa-publication.mjs';
 import { venueMailConnected, venueMailQueue, venueMailHealth } from './venue-mail.mjs';
 import { approvalFields, approvalOwners, cancellationFields, notifiedOwners, noticeRoom, venueMembers, venueNotices } from './wa-venues.mjs';
 
@@ -55,6 +55,7 @@ export function setupDispatch(sql) {
   sql.exec(
     'CREATE TABLE IF NOT EXISTS wa_jobs(id TEXT PRIMARY KEY,at INTEGER,actor TEXT,name TEXT,recipient TEXT,status TEXT,detail TEXT,due INTEGER,payload TEXT,receipt TEXT)',
   );
+  sql.exec('CREATE TABLE IF NOT EXISTS wa_retry_attempts(original TEXT PRIMARY KEY,attempt TEXT UNIQUE NOT NULL)');
   sql.exec('CREATE INDEX IF NOT EXISTS wa_due ON wa_jobs(status,due)');
   sql.exec('CREATE INDEX IF NOT EXISTS wa_history ON wa_jobs(at)');
   setupConnection(sql);
@@ -244,6 +245,7 @@ function recover(sql, now) {
     "DELETE FROM wa_jobs WHERE at<? AND status NOT IN ('queued','sending','enabled','disabled')",
     now - 90 * day,
   );
+  sql.exec('DELETE FROM wa_retry_attempts WHERE NOT EXISTS (SELECT 1 FROM wa_jobs WHERE id=attempt)');
 }
 export async function whatsapp(school, user, body, send = fetch) {
   const { sql, env, suite } = school;
@@ -791,7 +793,7 @@ function retry(sql, env, body, actor, now) {
   if (first(sql, 'SELECT 1 FROM wa_jobs WHERE id=?', key)) return;
   const row = first(
     sql,
-    "SELECT r.payload FROM wa_retry r JOIN wa_jobs j ON j.id=r.original WHERE r.id=? AND r.expires>? AND j.status='rejected'",
+    "SELECT r.payload,r.original FROM wa_retry r JOIN wa_jobs j ON j.id=r.original WHERE r.id=? AND r.expires>? AND j.status='rejected'",
     body.id,
     now,
   );
@@ -800,6 +802,7 @@ function retry(sql, env, body, actor, now) {
   if (!valid(sql, job, now))
     throw new Problem('The recipient, schedule or visibility has changed.', 409);
   sql.exec('DELETE FROM wa_retry WHERE id=?', body.id);
+  sql.exec('INSERT INTO wa_retry_attempts VALUES(?,?)',row.original,key);
   log(
     sql,
     key,
@@ -1180,7 +1183,8 @@ async function dailyNotices(school, user, body, now) {
     }
   }
   const messages = [], batch = [], reviews = [];
-  const held=heldDutyNotices(sql,date);
+  const heldRecipients=new Map();
+  const held=heldDutyNotices(sql,date,heldRecipients);
   for (const row of groups.values()) {
     if (row.carried) {
       messages.push({...row,...priorJobs.get(row.id),summary:'Cover cancelled in an earlier release',
@@ -1189,10 +1193,10 @@ async function dailyNotices(school, user, body, now) {
     }
     const change = changes.get(row.id);
     const job = change || jobs.get(row.id);
-    const prior = priorJobs.get(row.id) || (job && first(sql, 'SELECT status FROM wa_jobs WHERE id=?', job.key));
+    const prior = priorJobs.get(row.id) || (job && currentAttempt(sql,job.key));
     const origin = origins.get(row.id)?.id || publication;
     const key = 'manual:' + origin + ':' + row.id;
-    const manual = first(sql,'SELECT status FROM wa_jobs WHERE id IN (?,?)',key,'manual:' + publication + ':' + row.id);
+    const manual = currentAttempt(sql,key,'manual:' + publication + ':' + row.id);
     const acknowledged = acked(sql, publication, row.id);
     let problem = '';
     const external = externalDuty(data.days?.[date],resolver(row.id),resolver) &&
@@ -1216,7 +1220,10 @@ async function dailyNotices(school, user, body, now) {
       !manual &&
       !acknowledged &&
       ['No send recorded','cancelled','blocked','failed'].includes(status);
-    const recipient = job ? masked(job.recipient.mobile) : '';
+    const currentNumber=job ? masked(job.recipient.mobile) : '';
+    const recorded=heldRecipients.get(row.id) || manual?.recipient || prior?.recipient;
+    const recipient=currentNumber && !canSend && recorded ? recorded : currentNumber;
+    const previousRecipient=canSend && recorded && recorded!==currentNumber ? recorded : '';
     const summary = noticeSummary(job);
     const reviewId = canSend ? reviewKey(school,user.email,publication,job,now,prefs.revision) : null;
     const review = canSend && change && !prior && summary
@@ -1232,6 +1239,7 @@ async function dailyNotices(school, user, body, now) {
       ...(summary ? { summary } : {}),
       ...(review ? { review } : {}),
       ...(reviewId ? {reviewId} : {}),
+      ...(previousRecipient && {previousRecipient}),
       recipient,
       status,
       problem,

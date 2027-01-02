@@ -60,7 +60,7 @@ const moduleTables = new Set(['suite_documents','suite_history','module_members'
 // including private link state and shared jobs, without copying payloads.
 const held = new Set([
   'publications','contact_profiles','contact_legacy_accounts','stapler_locks','roster_external_links',
-  'wa_settings','wa_connection','wa_venue_review','wa_jobs','wa_retry','wa_receipts','wa_preferences',
+  'wa_settings','wa_connection','wa_venue_review','wa_jobs','wa_retry','wa_retry_attempts','wa_receipts','wa_preferences',
   'wa_menu_sessions','wa_menu_rate','wa_threads','wa_messages','wa_actions',
   'wa_archives','wa_removed','wa_replay',
 ]);

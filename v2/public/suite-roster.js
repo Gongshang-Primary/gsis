@@ -1077,7 +1077,8 @@ export function mount(root, ctx) {
         row.append(
           el('strong', item.name + ' ' + item.recipient),
           el('span', detail),
-          el('small', [item.problem, item.status, status].filter(Boolean).join(' · ')),
+          el('small', [item.problem, item.previousRecipient ?
+            item.status+' at '+item.previousRecipient : item.status, status].filter(Boolean).join(' · ')),
         );
         if (item.timingHeld) row.append(el('strong','Bell change · Reminders paused'));
         if (item.needsPrivateLink && targetDate === today()) {
@@ -1098,7 +1099,7 @@ export function mount(root, ctx) {
                 el(
                   'p',
                   'Previous status · ' +
-                    item.status +
+                    item.status + (item.previousRecipient ? ' at '+item.previousRecipient : '') +
                     '. This sends one WhatsApp message. Only one manual send for these duties.',
                 ),
               );

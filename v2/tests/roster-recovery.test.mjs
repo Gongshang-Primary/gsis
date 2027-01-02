@@ -236,6 +236,7 @@ test('Offline rehearsal restores a complete dated Roster and holds all dispatch 
   const f=fixture(t,511,(db,sql)=>{
     sql.exec('CREATE TABLE IF NOT EXISTS contact_legacy_accounts(staff TEXT PRIMARY KEY,email TEXT NOT NULL)');
     sql.exec('INSERT INTO contact_legacy_accounts VALUES(?,?)',marker,admin.email);
+    sql.exec('INSERT INTO wa_retry_attempts VALUES(?,?)',marker,'attempt');
     sql.exec('INSERT INTO wa_venue_review VALUES(1,?,?)',now-3600000,now);
   });
   const before=readFileSync(f.original);
@@ -244,7 +245,7 @@ test('Offline rehearsal restores a complete dated Roster and holds all dispatch 
   assert.equal(manifest.tables.roster_absence_rows.count,512);
   assert.equal(manifest.tables.roster_slots.count,1);
   assert.equal(manifest.tables.wa_ack.count,1);
-  for (const name of ['wa_jobs','wa_retry','wa_receipts','wa_venue_review','stapler_locks','roster_external_links','contact_legacy_accounts']) {
+  for (const name of ['wa_jobs','wa_retry','wa_retry_attempts','wa_receipts','wa_venue_review','stapler_locks','roster_external_links','contact_legacy_accounts']) {
     assert.ok(manifest.isolated[name].count);
     assert.equal(manifest.tables[name],undefined);
   }
@@ -264,7 +265,7 @@ test('Offline rehearsal restores a complete dated Roster and holds all dispatch 
 
 test('Inline reports, earlier receipts, legacy STAPLER aliases and old notice manifests remain readable',t=>{
   const f=fixture(t,2,(db,sql)=>{
-    db.exec("DROP TABLE wa_venue_review; DROP TABLE stapler_grid; DROP TABLE stapler_grid_accounts; DROP TABLE stapler_grid_required;"+
+    db.exec("DROP TABLE wa_venue_review; DROP TABLE wa_retry_attempts; DROP TABLE stapler_grid; DROP TABLE stapler_grid_accounts; DROP TABLE stapler_grid_required;"+
       "UPDATE roster_report_receipts SET payload=json_extract(payload,'$.payload');"+
       "UPDATE suite_roster_data SET content=json_remove(content,'$.noticeIndex') WHERE part='index';"+
       // Releases from before version zero also predate the source label.

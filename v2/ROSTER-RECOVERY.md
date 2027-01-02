@@ -82,3 +82,6 @@ For a booking series, compare every listed date and time with the saved result. 
 ### Sponsored planning records
 
 Keep the grant, activation authority and sponsored action tables with the request, decision and plan histories. The rehearsal verifies a grant against the start of its own plan, and each material action against the matching actor, timestamp and confirmed or applied revision. A later revocation preserves the original approval and action evidence. An approval missing explicit activation scope cannot authorise Apply. Editing locks remain excluded from restoration. A previous reader may grant broader access. Freeze writes and verify all active grants before rollback.
+### WhatsApp retry evidence
+
+Preserve wa_retry_attempts with wa_jobs. It links an original notice to its one Admin retry. Older snapshots may have no links. Never infer a match from a phone suffix or a nearby timestamp. Check provider evidence for any unresolved historical retry before resending. Keep dispatch disabled during rehearsal.
