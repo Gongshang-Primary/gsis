@@ -2349,6 +2349,13 @@ test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a coh
     await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(720);
     await expect.poll(()=>frame.locator('[data-pane=pit]').evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(720);
     await expect.poll(()=>lower.evaluate(node=>node.clientHeight)).toBeGreaterThan(175);
+    const help=frame.locator('[data-comparison] > p.hint:not([data-comparison-status])');
+    await expect(frame.locator('[data-comparison-status]')).toBeVisible();
+    await expect(frame.locator('[data-stapler-message]')).toContainText('undone');
+    await expect(help).toBeHidden();
+    await frame.locator('[data-cell-differences] summary').click();
+    await expect(help).toBeVisible();
+    await frame.locator('[data-cell-differences] summary').click();
     await page.setViewportSize({width:1366,height:768});
     await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
     await expect.poll(()=>frame.locator('[data-pane=pit]').evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
@@ -4007,6 +4014,59 @@ test('Dated timetable review keeps names distinct and can detach an instruction 
     expect(saved.worksheet.notes[0]).toContain('Meet visitors');
     expect(saved.lessons[0].periods).toBe('3');
     expect(saved.confirmedVersion).toBeFalsy();
+    expect(model.read()).toEqual(before);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Excel authoritative review parks the whole dated grid and retains the original in both views',async({page})=>{
+  const model=school([],true);
+  try {
+    const before=model.read(), {click,accept}=await open(page,model,admin);
+    await startInManagement(page);
+    await page.getByText('Files',{exact:true}).click();
+    await click('Import timetable rows');
+    const dialog=page.getByRole('dialog'),act=dialog.getByLabel('Import action');
+    const input=dialog.getByLabel('Dated timetable JSON',{exact:true});
+    const check=dialog.getByRole('button',{name:'Review rows'});
+    const file={format:'gsis-stapler-rows-v1',date,mode:'replace',notes:['Morning duty'],rows:[
+      {ref:'E4',teachers:['Music teacher'],classes:['Form A'],subject:'Welcome',periods:[2,3],venue:'Stall',instruction:'Collect slips'},
+    ]};
+    await input.fill(JSON.stringify(file));
+    await check.click();
+    await dialog.getByLabel('Teacher · Music teacher').selectOption('Beta');
+    await dialog.getByLabel('Class · Form A').selectOption('4A');
+    await check.click();
+    await dialog.getByRole('checkbox').check();
+    await act.selectOption('authoritative');
+    await expect(dialog.getByRole('button',{name:'Use rows in local draft'})).toBeDisabled();
+    await check.click();
+    for(const line of ['Active teacher periods 2 · Teachers 1 · Periods moving to Card Pit 1',
+      'Alex · Starting day 1 · To Pit 1 · Active 0','Beta · Starting day 0 · To Pit 0 · Active 2',
+      'Music teacher → Beta','Form A → 4A','Collect slips','Original starting lessons (1)'])
+      await expect(dialog).toContainText(line);
+    await dialog.getByRole('checkbox').check();
+    await accept('Use rows in local draft');
+    await click('Undo');
+    await expect(page.locator('main')).not.toContainText('Morning duty');
+    await click('Redo');
+    await click('Preview draft');
+    await click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft · Version 1');
+    const saved=model.request(admin,'stapler',{date,action:'read'});
+    expect(saved.lessons).toHaveLength(2);
+    expect(saved.lessons.find(r=>r.pit)).toMatchObject({subject:'Math',periods:'0',suspended:false});
+    expect(saved.lessons.find(r=>!r.pit)).toMatchObject({subject:'Welcome',periods:'2,3',venue:'Stall'});
+    expect(saved.startLessons[0].subject).toBe('Math');
+    expect(saved.confirmedVersion).toBeFalsy();
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    for(const pane of ['teacher','class']) {
+      const grid=frame.locator('[data-scroll="'+pane+'"]');
+      await expect(grid.locator('.ghost')).toContainText('Math');
+      await expect(grid.locator('[data-tile]')).toHaveCount(2);
+    }
+    await expect(frame.locator('[data-pit-cards] [data-tile]')).toContainText('Math');
     expect(model.read()).toEqual(before);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}

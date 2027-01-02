@@ -192,6 +192,18 @@ Check **Relief links and recess defaults**. A recess can stay at the same time b
 
 ## Dated changes from a worksheet
 
+### When Excel governs the day
+
+For 4 to 7 January 2027 use one verified source per date. Check the Classic draft first. The owner has withdrawn the earlier instruction to retain lessons for omitted teachers. The complete Excel source governs these four dates. Keep unresolved duties in a private exception list. Never transfer a duty between similar names or substitute an absence for a blank day.
+
+Use the example below with `mode` set to `authoritative`, remove `represented` and include **all** verified assignments for that date. In **Files → Import timetable rows**, choose the file or paste it. **Use the mode in the file** recognises this option. For a full file marked `replace`, explicitly select **Replace all and park prior lessons** before **Review rows**. A partial file cannot be used for this action.
+
+Check **Teacher matches**, **Class matches**, **Teacher periods**, **Original starting lessons** and **Teachers losing all active lessons**. Compare each teacher and period with the source. A team of two over three periods counts as six teacher periods. Check the total for the Card Pit. Only incoming assignments will be active. Every prior active lesson moves to the Pit with its original teachers and periods. Existing parked lessons, mats, suspensions and breaks remain unless a specific break move was reviewed. The upload, starting comparison, absences and availability do not change.
+
+Accept the reviewed rows locally. Check both grids, the original grey cards, the Pit, rooms and instructions. Undo reverses the whole import. Preview, save the draft, reopen it and check totals before releasing the lock. Repeating the same assignments in another row order or correcting only notes does not park another copy. A different set of assignments parks the current active set again. Leave Confirm, Apply and publication untouched.
+
+### File preparation and other modes
+
 Use [Classic first](../roster-update/public/roster-stapler-ui.js#L152) for the official draft. Its [Offline plan reader](../roster-update/public/roster-stapler-model.js#L336) checks the date, weekday, week and uniform period length. One tile describes one teacher and one period. An administrator resolves uncertain identities for that import only. The [import](../roster-update/public/roster-stapler-model.js#L448) rebuilds from the original, clears mats, parks represented teachers’ baseline cards and replaces each of their whole days including blanks. Missing teachers revert to the original baseline. A conflicting break can move to Card Pit. Check all sheet names and weekdays. An ignored tile can still cause the teacher to count as represented. Preserve a recovery copy before importing. Review locally before saving. Keep the Classic draft unconfirmed.
 
 ### V2 review

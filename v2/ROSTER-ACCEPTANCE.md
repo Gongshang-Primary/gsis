@@ -628,3 +628,10 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 2. Move an instructed duty in the original editor. Return to Plan management. Review the old teacher, period, room and text. Keep as notes, Undo, Redo, preview and save a synthetic draft. Reopen and verify that the new slot has no inherited instructions.
 3. Link a guest to a published teacher in a synthetic plan. Preserve the old label and instructions in previous notes, including for a shared duty. Verify the same card IDs and the earlier revision. An unrelated partial import must retain the changed duty text as a note and must reject a new mismatched instruction.
 4. Reconcile four dates. Verify omitted rows, explicit blanks, classless duties, groups, custom venues and instructions. Compare the initial timetable and working day before and after. No confirmation or application during entry.
+
+## Excel as the complete timetable · SRC 294
+
+1. Use the [full day procedure](ROSTER-WORKFLOWS.md#when-excel-governs-the-day) on an isolated date. An exact or manual match must identify only one teacher. Check each source and destination, all omitted teachers, starting lesson counts, room labels, directions and the count of teacher periods moving to the Pit.
+2. Reject partial data in the full day selector. Keep the existing relief check. Reject overlapping class recess including a P4A alias of 4A, an unverified change of break duration and a move of an already parked break. A parked recess does not occupy a period.
+3. Change the import action after consent. Verify that a second review is required. Check Undo and Redo, preview and save one unconfirmed draft. Reopen both original grids, the grey comparison and Card Pit. Compare the current roster and upload before and after. Repeat the same source in another order and check that no Pit duplicates appear.
+4. At 1280 by 720 keep the last Undo receipt, status, comparison control and Card Pit on screen. Open Cell differences to see the full explanation. Keep the original height and focus assertions.

@@ -2,6 +2,7 @@ import {el,button} from './ui.js';
 import {describeDuty as describe,instructionStatus,prepareRows,separateChangedDuties} from './stapler-dated-rows.js';
 import {plannerClasses} from './roster-membership.js';
 import {planTime} from './stapler-times.js';
+import {periods} from './suite-roster-policy.js';
 import {maxRecoveryBytes} from './roster-stapler-native.js';
 
 function section(title,lines) {
@@ -99,6 +100,39 @@ function mappings(file,plan,container,invalidate) {
   };
 }
 
+const parkLabel='Replace all and park prior lessons';
+function reviewParking(plan,ready,names) {
+  function counts(rows) {
+    const result=new Map();
+    for(const row of rows) {
+      if(row.mat || row.recess || row.suspended) continue;
+      const n=periods(row.periods,false).length;
+      for(const id of row.teachers) result.set(id,(result.get(id)||0)+n);
+    }
+    return result;
+  }
+  const original=counts((plan.startLessons || []).filter(row=>!row.pit)),parked=counts(ready.parked);
+  const assigned=counts(ready.incoming.map(i=>i.row));
+  const total=[...parked.values()].reduce((a,b)=>a+b,0);
+  const holder=el('div'),cleared=[];
+  const rows=plan.staff.map(({id,name})=>{
+    const next=assigned.get(id)||0, prior=parked.get(id)||0;
+    if(prior && !next)cleared.push(name+' · '+prior);
+    return name+(plan.startLessons?' · Starting day '+(original.get(id)||0):'')+
+      ' · To Pit '+prior+' · Active '+next;
+  });
+  holder.append(el('p','Active teacher periods '+ready.assignments+' · Teachers '+assigned.size+' · Periods moving to Card Pit '+total),
+    el('p',ready.unchanged?'All current assignments already match. No duplicate cards will be added.':
+      'Only incoming lessons will be active. Unlisted teachers will have no active lessons. Absences and availability stay unchanged.','ops-warning'),
+    section('Teachers losing all active lessons',cleared),
+    section('Teacher periods',rows),
+    section('Lessons moving to Card Pit',ready.parked.map(row=>describe(row,names))));
+  if(plan.startLessons) holder.append(section('Original starting lessons',plan.startLessons
+    .filter(r=>!r.recess && !r.mat && !r.pit && !r.suspended).map(row=>describe(row,names))));
+  else holder.append(el('p','Starting day comparison unavailable. Verify this plan before proceeding.','ops-warning'));
+  return holder;
+}
+
 function review(plan,names) {
   const d=plan.dialog('Import timetable rows',true);
   const title=plan.date+' · Version '+plan.version;
@@ -120,6 +154,11 @@ function review(plan,names) {
     section('Plan teachers',[...names.values()]),section('Plan classes',plannerClasses(plan.lessons,plan.knownClasses)),
     section('Period times',labels),file,paste);
   const mapping=el('div');
+  const action=el('select');
+  action.setAttribute('aria-label','Import action');
+  action.add(new Option('Use the mode in the file','file'));
+  action.add(new Option(parkLabel,'authoritative'));
+  action.onchange=invalidate;
   let reviewed,ticket=0,resolve;
   const check=button('Review rows',()=>{
     invalidate();
@@ -127,6 +166,7 @@ function review(plan,names) {
     let payload;
     try {payload=JSON.parse(paste.value);}
     catch {d.error.textContent='Check the JSON. Use one complete dated document.';return;}
+    const source=payload;
     if (Array.isArray(payload?.rows) && payload.date===plan.date && payload.format==='gsis-stapler-rows-v1') {
       if (!resolve) {
         resolve=mappings(payload,plan,mapping,invalidate);
@@ -135,6 +175,13 @@ function review(plan,names) {
         try {payload=resolve();}
         catch(error) {d.error.textContent=error.message;return;}
       }
+    }
+    if(action.value==='authoritative'){
+      if(!['replace','authoritative'].includes(payload?.mode)) {
+        d.error.textContent='Use a full day file with mode replace or authoritative. A partial file cannot replace the day.';
+        return;
+      }
+      payload.mode='authoritative';
     }
     const ready=prepareRows(payload,plan);
     if(ready.issues.length) {
@@ -147,17 +194,25 @@ function review(plan,names) {
     const {incoming,retained,removed,worksheet,moves,represented}=ready;
     const covered=new Set(incoming.flatMap(({row})=>row.teachers));
     const missing=plan.staff.filter(t=>!covered.has(t.id)).map(t=>t.name);
-    const replace=payload.mode==='replace';
-    result.append(el('h3',title+' · '+(replace?'Replace timetable':represented?'Replace selected teacher days':'Overlay named periods')),
-      el('p',replace?'All current active lessons will be replaced. Unlisted teachers will have no active lessons.':
+    const replace=payload.mode==='replace' || ready.authoritative;
+    const matches=key=>{
+      const labels=new Map();
+      payload.rows.forEach((row,i)=>row[key]?.forEach((name,j)=>labels.set(source.rows[i][key][j],name)));
+      if(key==='teachers')payload.represented?.forEach((name,i)=>labels.set(source.represented[i],name));
+      return [...labels].map(([before,after])=>before===after?before+' · Exact':before+' → '+after);
+    };
+    result.append(el('h3',title+' · '+(ready.authoritative?parkLabel:replace?'Replace timetable':represented?'Replace selected teacher days':'Overlay named periods')),
+      ready.authoritative?reviewParking(plan,ready,names):
+      el('p',replace?'All active lessons will be removed without parking. Choose Replace all and park prior lessons to keep them in the Card Pit.':
         represented?'Replace the entire day for each represented teacher, including blanks. Other teachers keep their current lessons.':
         'Only the listed teacher periods change. Unlisted periods remain on this date.','ops-warning'),
-      el('p',incoming.length+' new rows · '+covered.size+' teachers · '+removed.length+
+      el('p',incoming.length+(ready.unchanged?' matching':' new')+' rows · '+covered.size+' teachers · '+removed.length+
         ' existing rows affected · '+retained.length+' rows kept in full or in part.'),
       el('p','Check duties with no class, custom rooms and the periods against the source. Breaks, suspension markers and Card Pit stay with the plan.'),
+      section('Teacher matches',matches('teachers')),section('Class matches',matches('classes')),
       section('Incoming rows',incoming.map(({ref,row})=>ref+' · '+describe(row,names))),
       section('Teachers without incoming rows',missing),
-      section('Current rows affected',removed.map(row=>describe(row,names))),
+      ...(ready.authoritative?[]:[section('Current rows affected',removed.map(row=>describe(row,names)))]),
       section('Retained rows and breaks',retained.map(row=>describe(row,names))),
       section('Recess changes',[...moves].map(([name,block])=>name+' · P'+block.split(',').join(', P'))));
     if(represented) {
@@ -175,7 +230,7 @@ function review(plan,names) {
     result.append(choice);
     reviewed=ready;
   });
-  d.add(mapping,check,result);
+  d.add(action,mapping,check,result);
   function stale(){d.error.textContent='The plan or editing lock changed. Close and reopen the current plan.';}
   function reset(){
     resolve=undefined;
