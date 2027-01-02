@@ -164,6 +164,7 @@ const deploy = {
     chapter('checks', 'Review checks and publish', manager, 'Deploy › Menu › Info › Checks',
       'Publish sends the saved revision to connected modules immediately. Unsaved changes are excluded.', [
         'Save each edited page. Confirm the plan name, term and revision in Plans.',
+        'Check the Contacts revision in the confirmation window. If someone saves a directory change before you confirm, review Contacts again and reopen Publish. Republish checks the directory too.',
         'In Checks, open the page named on each blocking row. Resolve overlapping safety duties, save and run the review again.',
         'For a room rename, edit the existing row in Deploy. If a room is still used by Roster, Publish and Republish stop you from moving its timetable to a different room by reusing its name or unit. Check the date shown with the Roster planner.',
         'Review remaining warnings, including teacher load, exclusions, class venues and fortnight splits. Decide whether each exception is acceptable.',

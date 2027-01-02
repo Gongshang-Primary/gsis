@@ -13,7 +13,7 @@ test('Checks uses the saved revision and the same confirmation and blockers as P
     window.ctx = {
       plan, user: { role: 'power', email: 'test@gsps.edu.sg' }, online: false,
       state: { published: null },
-      request: async () => ({venueReview:{token:crypto.randomUUID(),count:0,added:0,changed:0,retired:0}}),
+      request: async () => ({contactsRevision:7,venueReview:{token:crypto.randomUUID(),count:0,added:0,changed:0,retired:0}}),
       mutate: (...args) => window.calls.push(args),
       status() {},
     };
@@ -29,6 +29,7 @@ test('Checks uses the saved revision and the same confirmation and blockers as P
   const dialog = page.getByRole('dialog', { name: 'Publish · Test plan' });
   await expect(dialog).toContainText('Unsaved edits are excluded');
   await expect(dialog).toContainText('Warnings allow publication');
+  await expect(dialog).toContainText('Contacts revision 7 at review');
   await dialog.getByRole('button', { name:'Cancel', exact:true }).click();
   expect(await page.evaluate(() => window.calls)).toEqual([]);
   await publish.click();
@@ -100,7 +101,7 @@ for (const label of ['Publish','Republish']) {
       const ctx={
         request:async action=>{
           if(action!=='publication-review' || !attempt++) throw Error('Review unavailable');
-          return {venueReview:{token:crypto.randomUUID(),count:3,pending:1,removed:2,added:1,retired:2,changed:1}};
+          return {contactsRevision:14,venueReview:{token:crypto.randomUUID(),count:3,pending:1,removed:2,added:1,retired:2,changed:1}};
         },
         mutate:(...args)=>window.calls.push(args),status(){},
       };

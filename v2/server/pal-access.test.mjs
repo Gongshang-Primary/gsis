@@ -231,7 +231,7 @@ function appointments(t, edit = () => {}) {
   edit(source,profiles);
   f.sql.exec('UPDATE plans SET data=? WHERE id=?',JSON.stringify(source),source.id);
   f.sql.exec('INSERT INTO publications(data) VALUES(?)',JSON.stringify(source));
-  f.sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT NOT NULL)');
+  f.sql.exec('CREATE TABLE IF NOT EXISTS contact_profiles(staff TEXT PRIMARY KEY,data TEXT NOT NULL)');
   source.teachers.forEach((teacher,i)=>f.sql.exec('INSERT INTO contact_profiles VALUES(?,?)',
     teacher.staffId,JSON.stringify(profiles[i]||{})));
   return {...f,source,info:()=>f.store.read(admin).palAccess[source.id]};

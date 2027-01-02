@@ -1,3 +1,4 @@
+import { contactsVersion, directoryTeachers, recordDirectoryChange } from './contacts-source.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { venueImpact, applyImpact } from './publication-impact.mjs';
 import { venueFields, venueErrors } from '../public/venue-fields.js';
@@ -73,7 +74,9 @@ export function checkPublication(sql, request, body, source, preview) {
       'This version has no valid room register. Review the rooms in a saved draft before publishing.',
       409,
     );
+  const sourceVersion = contactsVersion(sql);
   const impact = venueImpact(sql, rooms, Date.now());
+  const evidence = JSON.stringify([sourceVersion, impact.evidence]);
   if (preview) {
     const token = crypto.randomUUID();
     sql.exec(
@@ -82,9 +85,9 @@ export function checkPublication(sql, request, body, source, preview) {
       target,
       operationId,
       token,
-      impact.evidence,
+      evidence,
     );
-    return { venueReview: { token, ...impact.summary } };
+    return { venueReview: { token, ...impact.summary }, contactsRevision: sourceVersion.revision };
   }
   const [prior] = sql.exec(
     'SELECT token,evidence FROM deploy_publication_reviews WHERE actor=? AND target=? AND operation=?',
@@ -92,11 +95,14 @@ export function checkPublication(sql, request, body, source, preview) {
     target,
     operationId,
   );
+  const checked = prior && JSON.parse(prior.evidence)[0];
+  if (prior && (checked?.epoch !== sourceVersion.epoch || checked.revision !== sourceVersion.revision))
+    throw new Problem('Contacts changed after review. Check the latest directory before publishing.', 409);
   const review = body.venueReview;
   if (
     !prior ||
     prior.token !== review?.token ||
-    prior.evidence !== impact.evidence ||
+    prior.evidence !== evidence ||
     Object.entries(impact.summary).some(([field, value]) => review[field] !== value) ||
     (impact.summary.count && review.acknowledged !== true)
   )
@@ -110,10 +116,12 @@ export function checkPublication(sql, request, body, source, preview) {
 // The caller owns one transaction for the plan, audit, edition and receipt.
 export function recordPublication(sql, request, snapshot, notify) {
   const { bindings } = request.impact;
+  const before = directoryTeachers(sql);
   const [row] = sql.exec(
     'INSERT INTO publications(data) VALUES(?) RETURNING rowid AS edition',
     JSON.stringify(snapshot),
   );
+  recordDirectoryChange(sql, before);
   sql.exec('DELETE FROM deploy_room_bindings');
   sql.exec('INSERT INTO deploy_room_bindings VALUES(?,?)', row.edition, JSON.stringify([...bindings]));
   const { operationId, actor, command } = request;

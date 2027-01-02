@@ -15,7 +15,7 @@ function fixture(t) {
     return rows;
   }};
   const store = new Store(sql);
-  sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY, data TEXT NOT NULL)');
+  sql.exec('CREATE TABLE IF NOT EXISTS contact_profiles(staff TEXT PRIMARY KEY, data TEXT NOT NULL)');
   const admin = { role: 'admin', email: 'admin@example.test' };
   const apply = (action, body, user = admin) => store.apply(user, action, { expectedActor: user.email, ...body }).plans[0];
   const { id } = apply('create', { name: 'Draft' });

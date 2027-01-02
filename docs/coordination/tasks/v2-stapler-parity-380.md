@@ -355,3 +355,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Concurrent teacher edits
 
 [Compare concurrent teacher edits field by field before saving](v2-deploy-teacher-edits-526.md)
+
+### 3 January 2027 · Contacts revision at publication
+
+[Reject directory changes between Deploy review and publication](v2-deploy-contact-source-527.md)
