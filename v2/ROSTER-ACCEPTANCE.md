@@ -565,3 +565,11 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Use the [offline snapshot checks](tests/stapler-interchange.test.mjs) with both forms recorded in the file and dated plan. Keep 4A and 5B and the full group name on one lesson. Converting P1 changes one teacher for that period only. Keep the P2 teacher.
 2. Try missing, repeated, custom, conflicting and mixed separator classes. Check that the file cannot replace the draft. A lesson label alone cannot supply the class list.
 3. Use [the original editor](tests/roster-stapler.spec.js). After a blocked import choose the complete file, review it, replace locally and move the card on 5B. Check 4A follows it. Undo and redo, save once, then check that the original day has not changed.
+
+## Linked relief, group recovery and individual recess · 2 January 2027 Singapore
+
+Use the [original editor fixtures](tests/roster-stapler.spec.js) on a synthetic date. Check the saved plan and original working day separately.
+
+1. Try to suspend the covering teacher at P0 from both Plan management and the original editor. Each must require **Review existing relief**. Cancel, choose a third teacher, then save. The displaced Art lesson must return once to the first cover teacher. The Math lesson must retain its original teacher link. The working day must remain unchanged.
+2. Suspend Blue for two classes while Red continues. Check the warning before Classic export. Download V2 recovery, undo and import. Cancel the first replacement and confirm the second. Blue should display in both rows with one Math card in the Pit. Red must remain in place. Undo and redo the replacement before saving.
+3. Park an individual break for Dance. Drag it from the Pit to P3 over the lesson shared with 4A. Cancel the review with Escape. Both classes must keep the lesson and the break must stay in the Pit. Repeat and confirm. Check that a single lesson card reaches the Pit and Undo restores both classes.
