@@ -2118,6 +2118,44 @@ test('Revoking a prior grant does not strand the new independent duty manager’
   assert.equal(f.call(author).lessons[0].subject,'Art');
 });
 
+test('A later visit cannot save an obsolete instruction by omitting the worksheet',t=>{
+  const f=fixture(t), start=f.acquire(admin);
+  const {className,subject,venue,teachers}=start.lessons[0];
+  const worksheet={date,notes:['Day note'],entries:[{ref:'A4',instruction:'Collect slips',className,subject,venue,teachers,periods:'1'}]};
+  const saved=f.call(admin,'save',{...command(start),lessons:start.lessons,worksheet});
+  const cmd=command(saved,start.token);
+  const changed=saved.lessons.map((row,i)=>i ? row : {...row,venue:'Studio'});
+  for(const action of ['validate','save']) {
+    assert.throws(()=>f.call(admin,action,{...cmd,lessons:changed}),/Instruction A4.*no longer matches/);
+    assert.equal(f.call(admin).version,saved.version);
+  }
+  assert.deepEqual(f.call(admin,'validate',{...cmd,lessons:saved.lessons}).previewWorksheet,worksheet);
+  const kept=f.call(admin,'save',{...cmd,lessons:saved.lessons});
+  assert.deepEqual(kept.worksheet,worksheet);
+  const reviewed={...worksheet,entries:[{...worksheet.entries[0],venue:'Studio',instruction:'Bring forms to the studio'}]};
+  const fixed=f.call(admin,'save',{...command(kept,start.token),lessons:changed,worksheet:reviewed});
+  assert.deepEqual(fixed.worksheet,reviewed);
+});
+
+test('Class revisions keep old duty text separate from changed lessons and preserve history',t=>{
+  for (const action of ['rename','delete']) {
+    const f=fixture(t), start=f.acquire(admin);
+    const added=f.call(admin,'configure',{...command(start),classEdit:{action:'add',name:'4B'}});
+    const lessons=added.lessons.map((r,i)=>i ? r : {...r,className:'4B · Group 1'});
+    const {className,subject,venue,teachers}=lessons[0];
+    const worksheet={date,notes:['Day note'],entries:[{ref:'A4',instruction:'Collect slips',className,subject,venue,teachers,periods:'1'}]};
+    const saved=f.call(admin,'save',{...command(added,start.token),lessons,worksheet});
+    const extra=f.call(admin,'configure',{...command(saved,start.token),classEdit:{action:'add',name:'4D'}});
+    const otherClass=f.call(admin,'configure',{...command(extra,start.token),classEdit:{action:'rename',name:'4D',next:'4E'}});
+    assert.deepEqual(otherClass.worksheet,worksheet);
+    const next=f.call(admin,'configure',{...command(otherClass,start.token),classEdit:{action,name:'4B',...(action==='rename'?{next:'4C'}:{})}});
+    assert.deepEqual(next.worksheet.entries,[]);
+    assert.equal(next.worksheet.notes[0],'Day note');
+    assert.match(next.worksheet.notes[1],/A4.*P1.*4B · Group 1.*\nCollect slips/);
+    assert.deepEqual(f.call(admin,'preview',{...command(next,start.token),targetVersion:saved.version}).previewSetup.worksheet,worksheet);
+  }
+});
+
 test('Dated instructions follow the exact reviewed revision and never enter a working day',t=>{
   const f=fixture(t), start=f.acquire(admin);
   const first=start.lessons[0];

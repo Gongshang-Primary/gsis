@@ -670,3 +670,9 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 1. Park a shared two period lesson. Place P1 and P2 for both teachers at P8 and P9. Save once, reopen and return the first teacher's P8 card to P2. Save and reopen. Its source remains P1. The P9 source is P2. Both teammates retain their original cells.
 2. Repeat with the other teacher. Try a new destination, reversed saved row order and a third period still parked. Check the same original links in both views.
 3. In a fresh copy change only one venue after the first save. After reopening the changed duty cannot claim unchanged content. The three other links and all four original comparison cells survive.
+
+## Instructions after a second visit
+
+1. Save a draft with one instruction on P0. Reopen the planner. Move that lesson to P3. Save to online must require review before creating a revision.
+2. Return to Plan management, review changed instructions and retain the original note. Verify the next saved draft shows P3 on both grids and the original P0 reference separately in Planning notes.
+3. Rename or delete a custom class with an attached instruction. Check the warning, original text in Planning notes and separate historical preview. Renaming another class must leave unaffected instructions attached.

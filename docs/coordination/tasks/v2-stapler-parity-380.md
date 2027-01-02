@@ -151,3 +151,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Editing a reopened teaching team
 
 [Subsequent edits](v2-stapler-reopened-teams-474.md) covers a second placement onto another original period, preserving an unchanged teammate and handling corrected venue details independently.
+
+### 2 January 2027 · Instructions inherited from a saved draft
+
+[Inherited notes](v2-stapler-inherited-instructions-475.md) checks lesson changes on a subsequent visit and custom class changes that affect the original duty.

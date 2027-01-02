@@ -1,5 +1,5 @@
 import {validFormLevels} from '../public/stapler-cohorts.js';
-import {checkWorksheet,separateInstructions} from '../public/stapler-dated-rows.js';
+import {checkWorksheet,instructionStatus,separateInstructions} from '../public/stapler-dated-rows.js';
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,checkMoveBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
@@ -1016,8 +1016,16 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         check(rights.canApply && initial,'Only plan managers may change setup.',403);
         if (body.classEdit!==undefined) {
           check(body.classEdit && typeof body.classEdit==='object','Choose a class action.');
+          const original=plan;
           try { plan=changeClass(plan,body.classEdit); }
           catch (error) { throw new Problem(error.message); }
+          if (plan.worksheet?.entries.length && body.classEdit.action!=='add') {
+            // Only detach instructions affected by this class revision.
+            const before=instructionStatus(plan.worksheet,original.lessons);
+            const after=instructionStatus(plan.worksheet,plan.lessons);
+            plan.worksheet=separateInstructions(plan.worksheet,plan.staff,
+              (_,i)=>before[i] && !after[i],'Class changed');
+          }
         } else plan=configure(plan,body,{directory:body.link===true ? published() : null});
         plan=pinBreakClock(sql,plan,plan.lessons);
         plan.lessons=validated(date,plan.staff,plan.lessons,plan);
@@ -1052,10 +1060,13 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         const rows=target || confirm ? selected.lessons : body.lessons;
         const setup=pinBreakClock(sql,proposedSetup || selected,rows);
         const lessons=validated(date,setup.staff,rows,setup);
-        if (body.worksheet!==undefined) {
-          try { checkWorksheet(body.worksheet,date,lessons); }
+        // A new visit normally submits only the edited lessons. Check the
+        // instructions that will actually survive in the saved revision.
+        const worksheet=body.worksheet===undefined ? setup.worksheet : body.worksheet;
+        if (worksheet!==undefined && action!=='preview') {
+          try { checkWorksheet(worksheet,date,lessons); }
           catch (error) { throw new Problem(error.message); }
-          if (action==='validate') output.previewWorksheet=body.worksheet;
+          if (action==='validate') output.previewWorksheet=worksheet;
         }
         if (proposedSetup) {
           const catalogue=plannerClasses(lessons,[...setup.customClasses,...setup.emptyClasses]);
