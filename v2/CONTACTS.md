@@ -14,7 +14,9 @@ Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [C
 
 To find who teaches Social Studies to 4Rp, choose **+ Add filter → SS → 4Rp**. Tick **3P** as well for either class. Use **Match ALL** to find teachers who teach SS to both. You can also type **4Rp SS** or **3P SS** in Search contacts.
 
-Use the exact class code from the published plan. For example, **4Rp SS** and **SS 4Rp** give the same result. When a code is missing, V2 shows published classes for that level. **0 contacts** means the class exists but no matching teacher appears in that list. Clear other filters and check the published subject assignment. Unpublished changes stay out of Contacts.
+Use the exact class code from the published plan. **4Rp SS** and **SS 4Rp** give the same result. Keep spaces in a subject code such as **CCE EL**. Search **4Rp CCE EL** or **CCE EL 4Rp** for that subject. **CCE** and **EL** have their own columns.
+
+When a class code is missing, V2 shows published classes for that level. **0 contacts** means the class exists but no matching teacher appears in that list. Clear other filters and check the published subject assignment. Unpublished changes stay out of Contacts.
 
 On a phone, open **Tools → Columns**. On a computer, open **Columns**. Tick **SS** or any other published subject and choose **Apply**. Each subject column shows the teacher's classes for that subject. Use its heading to filter individual classes, even when a cell lists several. A published teaching group contributes only its covered classes. **FT** remains the form teacher assignment. **Subjects** remains the combined list.
 

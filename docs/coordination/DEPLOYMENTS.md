@@ -152,3 +152,13 @@ Model: Codex. [PR 453](https://github.com/Gongshang-Primary/gsis/pull/453) at `7
 GitHub Actions run [53265721306](https://github.com/Gongshang-Primary/gsis/actions/runs/53265721306) passed at 76abcd78. All 2201 service checks, 926 browser tests and four regression shards passed. Worker version 215 cc6d2fc4-bdf1-40d6-9336-19f6eec3ba79 was deployed at 15:46:02 Singapore on 2 January 2027 via a868f5fe-b68d-46e5-a899-0d23bce77d7d. Verified 100 percent of traffic, the same runtime and 24 bindings, 45 assets including 34 manual images, 42 content types, manual replay on desktop and phone, nine routes, seven protected APIs and the separate Contacts login and access checks. No authenticated plan edit or production data migration. Version 214 is the preceding verified build. Legacy Roster remains official.
 
 For rollback check current traffic and later releases first. Restore version 214 `f9428b65-b6d5-44a7-9b7b-a138aaf59255` if the affected change only concerns 215. Keep both class catalogues with any transferred files. Skip versions 212 and 213. Do not use readers older than 204 for saved plans with changed recess spans. Verify deployment and existing relief again before resuming editing.
+
+## 2 January 2027 at 16:16:17 Singapore · V2 version 216
+
+Model: Codex. [PR 458](https://github.com/Gongshang-Primary/gsis/pull/458) at `1886c1ae2541945cb0ec1ab3ff2ba1898bfc1c62` is the first release with Contacts guidance for an unknown class code. Also includes clearing the OVERLORD inspection panel, the peer reply deadline and the R charge. The original Roster remains official. No database, permission or messaging changes.
+
+[GitHub run 53268656361](https://github.com/Gongshang-Primary/gsis/actions/runs/53268656361) passed 2204 service cases, 933 browser tests and all four regression groups. PR 455 had one failure in the older Contacts classification test. The same job passed on its unchanged rerun.
+
+Worker version `1e8df4e3-ace6-41c8-addd-d47c7aedca07` received all V2 traffic in deployment `6a24d9d9-cf00-48e7-9371-3cf055c3a329`. Same runtime and 24 bindings. Matched the staged Worker and 337 files against the source build. Verified 45 live public files, 42 content types, a desktop and phone replay of eight manual resources, nine module paths, seven protected APIs, the separate Contacts sign in page and two protected requests. Dot 450B verified subject membership on the prior release. Dot 458A requests a signed in check of the new hint. No live school edits.
+
+Check for any later version before rollback. The previous verified version 215 retains the Contacts columns. Do not switch to 212 or 213. Retain the current recovery and published plan records. Readers before version 204 do not support the saved recess span changes.
