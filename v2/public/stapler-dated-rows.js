@@ -41,6 +41,28 @@ export function instructionStatus(sheet,lessons) {
   })));
 }
 
+export function describeDuty(row,names) {
+  return ['P'+row.periods.split(',').join(', P'),row.teachers.map(id=>names.get(id) || 'Previous teacher').join(', '),
+    row.subject,row.className,row.venue].filter(Boolean).join(' · ');
+}
+
+// A planning alias survives a link. Preserve the original names and text
+// before the alias identifies somebody else. A note has no duty binding.
+export function separateInstructions(sheet,staff,changed,reason) {
+  const names=new Map(staff.map(t=>[t.id,t.name]));
+  const notes=sheet.notes.slice(),entries=[];
+  for(const [i,e] of sheet.entries.entries()) {
+    if(changed(e,i)) notes.push('Previous duty only. '+reason+' · '+e.ref+' · '+describeDuty(e,names)+'\n'+e.instruction);
+    else entries.push(e);
+  }
+  return {...sheet,notes,entries};
+}
+
+export function separateChangedDuties(sheet,staff,lessons) {
+  const matches=instructionStatus(sheet,lessons);
+  return separateInstructions(sheet,staff,(_,i)=>!matches[i],'Duty changed');
+}
+
 // The server stores only the notes and their original duty coordinates in
 // the dated revision. They never become subjects or operational directions.
 export function checkWorksheet(sheet,date,lessons) {
@@ -64,8 +86,11 @@ export function checkWorksheet(sheet,date,lessons) {
       seen.add(key);
     }
   }
-  requireThat(instructionStatus(sheet,lessons).every(Boolean),
-    'An instruction no longer matches the duty. Review the dated rows before saving.');
+  const mismatch=instructionStatus(sheet,lessons).indexOf(false);
+  if(mismatch!==-1) {
+    const e=sheet.entries[mismatch];
+    throw Error('Instruction '+e.ref+' at P'+e.periods+' no longer matches the duty. Review Planning notes in Plan management before saving.');
+  }
 }
 
 export function prepareRows(file,plan) {
@@ -76,7 +101,7 @@ export function prepareRows(file,plan) {
     requireThat(file.date===plan.date,'Wrong date. Open the file for '+plan.date+'.');
     requireThat(['replace','overlay','teachers'].includes(file.mode),'Choose replace, overlay or teachers explicitly.');
     requireThat(file.mode==='teachers' || file.represented===undefined,'Only teachers mode accepts a represented list.');
-    requireThat(Array.isArray(file.rows) && file.rows.length,'Include at least one timetable row.');
+    requireThat(Array.isArray(file.rows) && (file.rows.length || file.mode==='teachers'),'Include at least one timetable row.');
     requireThat(file.notes===undefined || Array.isArray(file.notes),'Use a list for notes.');
     const worksheet={date:plan.date,notes:file.notes ?? [],entries:[]};
     worksheet.notes.forEach(note);
@@ -89,6 +114,7 @@ export function prepareRows(file,plan) {
       return names.get(name);
     }
     const represented=file.mode==='teachers' ? new Set(unique(file.represented,'represented teachers').map(teacherId)) : null;
+    requireThat(!represented || represented.size,'List each represented teacher, including blank days.');
     const classes=new Set(plannerClasses(prior,plan.knownClasses));
     const incoming=[],refs=new Set(),taken=new Map(),moves=new Map();
     const breaks=new Map(prior.filter(r=>r.recess).map(r=>[r.className,r]));
@@ -136,7 +162,7 @@ export function prepareRows(file,plan) {
       } catch(error) {issues.push(ref+' · '+error.message);}
     }
     if(issues.length) return {issues};
-    requireThat(incoming.length || file.mode==='overlay','A replacement must include teaching or duty rows.');
+    requireThat(incoming.length || file.mode!=='replace','A replacement must include teaching or duty rows.');
     const retained=[],removed=[],partial=file.mode!=='replace';
     const replaces=(id,p)=>represented ? represented.has(id) : taken.has(slot(id,p));
     for(const row of prior) {
@@ -169,14 +195,19 @@ export function prepareRows(file,plan) {
     if(issues.length)return {issues};
     const lessons=retained.concat(incoming.map(x=>x.row));
     requireThat(lessons.length<=5000,'The resulting plan exceeds the 5000 card allowance.');
+    let archived=0;
     if (partial && plan.worksheet) {
-      worksheet.notes=[...new Set([...plan.worksheet.notes,...worksheet.notes])];
+      const remainingEntries=[];
       for (const entry of plan.worksheet.entries) {
         const remaining=periods(entry.periods,false).filter(p=>!entry.teachers.some(id=>replaces(id,p)));
-        if (remaining.length) worksheet.entries.push({...entry,periods:remaining.join(',')});
+        if (remaining.length) remainingEntries.push({...entry,periods:remaining.join(',')});
       }
+      const kept=separateChangedDuties({...plan.worksheet,entries:remainingEntries},plan.staff,lessons);
+      archived=remainingEntries.length-kept.entries.length;
+      worksheet.notes=[...new Set([...kept.notes,...worksheet.notes])];
+      worksheet.entries.push(...kept.entries);
     }
     checkWorksheet(worksheet,plan.date,lessons);
-    return {issues,lessons,removed,retained,incoming,worksheet,moves,represented};
+    return {issues,lessons,removed,retained,incoming,worksheet,moves,represented,archived};
   } catch(error) {return {issues:[error.message]};}
 }

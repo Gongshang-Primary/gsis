@@ -1,5 +1,5 @@
 import {el,button} from './ui.js';
-import {instructionStatus,prepareRows} from './stapler-dated-rows.js';
+import {describeDuty as describe,instructionStatus,prepareRows,separateChangedDuties} from './stapler-dated-rows.js';
 import {plannerClasses} from './roster-membership.js';
 import {planTime} from './stapler-times.js';
 import {maxRecoveryBytes} from './roster-stapler-native.js';
@@ -16,10 +16,6 @@ function section(title,lines) {
   }
   details.append(list);
   return details;
-}
-function describe(row,names) {
-  return ['P'+row.periods.split(',').join(', P'),row.teachers.map(id=>names.get(id) || 'Previous teacher').join(', '),
-    row.subject,row.className,row.venue].filter(Boolean).join(' · ');
 }
 
 export function planningNotes(sheet,lessons,names) {
@@ -41,6 +37,22 @@ export function worksheetControls(files,host,plan) {
   const notes=planningNotes(plan.worksheet,plan.lessons,names);
   if(notes)host.append(notes);
   if(!plan.editing)return;
+  if(notes && instructionStatus(plan.worksheet,plan.lessons).includes(false)) {
+    notes.append(button('Review changed instructions',()=>{
+      const d=plan.dialog('Review changed instructions',true);
+      const next=separateChangedDuties(plan.worksheet,plan.staff,plan.lessons);
+      d.add(el('p','Keep the original teacher, periods and text in planning notes. Changed instructions will no longer be attached to lessons. Save the draft separately.'),
+        section('Previous duties',next.notes.slice(plan.worksheet.notes.length)));
+      d.actions.append(button('Keep as notes in local draft',()=>{
+        if(!plan.current() || !plan.accept(plan.lessons,next)) {
+          d.error.textContent='The plan or editing lock changed. Reopen the current plan.';
+          return;
+        }
+        d.close();
+      },'primary'));
+      d.show();
+    }));
+  }
   files.append(button('Import timetable rows',()=>review(plan,names)));
 }
 
@@ -156,6 +168,8 @@ function review(plan,names) {
     if(plan.dirty) result.append(el('p','This will change your unsaved draft. Download a recovery copy first. Undo is available in Plan management.','ops-warning'));
     if(plan.worksheet) result.append(el('p',replace?'The new worksheet replaces earlier notes and duty instructions.':
       'Replaced periods use the new instructions only. Other duty instructions and earlier general notes stay in this plan.','ops-warning'));
+    if(ready.archived) result.append(el('p','Changed duties kept as previous notes only · '+ready.archived+
+      '. Check the original names and instructions below.','ops-warning'));
     const guidance=planningNotes(worksheet,ready.lessons,names);
     if(guidance){guidance.open=true;result.append(guidance);}
     result.append(choice);

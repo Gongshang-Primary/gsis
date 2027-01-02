@@ -1,5 +1,5 @@
 import {validFormLevels} from '../public/stapler-cohorts.js';
-import {checkWorksheet} from '../public/stapler-dated-rows.js';
+import {checkWorksheet,separateInstructions} from '../public/stapler-dated-rows.js';
 import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,checkMoveBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
@@ -413,6 +413,8 @@ function configure(plan,body,{visitorAlias,directory}={}) {
     } else member={id:crypto.randomUUID(),alias,group:'EO',guest:true};
     const staff={id:alias,name,...(member.guest?{guest:true}:{})};
     if (old) {
+      if(plan.worksheet) next.worksheet=separateInstructions(plan.worksheet,plan.staff,
+        e=>e.teachers.includes(alias),'Teacher link changed');
       next.staff[next.staff.indexOf(old)]=staff;
       next.members[next.members.findIndex(m=>m.alias===alias)]=member;
     } else {

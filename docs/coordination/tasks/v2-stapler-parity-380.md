@@ -115,3 +115,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Grid performance
 
 [Measure a single lesson move](v2-stapler-grid-performance-465.md) covers both original grids, selection, history, keyboard focus and recovery. No Classic changes.
+
+### 2 January 2027 · Identity and duty changes
+
+[Instruction review](v2-stapler-instruction-identity-466.md) follows SRC 293. Keep distinct teachers apart. Preserve changed guidance under the original names. Dot must reconcile exact, manual and saved name matches separately on the official Classic site.
