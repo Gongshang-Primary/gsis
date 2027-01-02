@@ -41,6 +41,58 @@ const rowValues = (report, id) => {
   return report.columns.map(c => c.excel(row));
 };
 
+test('Identical teacher names remain distinct by record in summaries, matrix and exported rows',()=>{
+  const data=fixture();
+  for (const user of [admin,officer]) {
+    const summary=summariseRange(data,date(1),date(1),user);
+    const teacher=statisticsTable(summary,'teacher');
+    const matrix=statisticsTable(summary,'matrix','absent');
+    const labels=teacher.rows.map(row=>row.name);
+    assert.equal(new Set(labels).size,2);
+    for (const row of teacher.rows) {
+      assert.equal(rowValues(teacher,row.id)[0],row.name);
+      assert.equal(rowValues(matrix,row.id)[0],row.name);
+      assert.match(row.name,/^Sam /);
+    }
+    assert.deepEqual(summary.totals.map(p=>p.name),['Sam','Sam']);
+    assert.doesNotMatch(JSON.stringify(labels),/@|private/i);
+  }
+});
+
+test('Record numbers follow each visible ID across reports, including an earlier annual namesake',()=>{
+  const data=fixture();
+  data.days[date(1)].staff=[{id:'0',name:'Sam'}];
+  data.days[date(2)].staff[0].name='Sam';
+  data.days[date(2)].absences.push({staff:'retired',periods:''});
+  for (const user of [admin,officer]) {
+    const summary=summariseRange(data,date(2),date(2),user);
+    const totals=statisticsTable(summary,'teacher');
+    const activity=statisticsTable(summary,'activity');
+    const record=activity.columns.find(c=>c.key==='record');
+    const b=activity.rows.find(row=>row.staff==='b');
+    const label='Sam · '+record.excel(b);
+    assert.equal(rowValues(totals,'b')[0],label);
+    assert.equal(rowValues(totals,'retired')[3],1);
+    if (user===admin) assert.equal(rowValues(statisticsTable(summary,'annual'),'b')[1],label);
+    else assert.equal(summary.annual.length,0);
+    assert.equal(statisticsTable(summary,'date').columns[4].label,'Teachers with unknown periods');
+    assert.equal(statisticsTable(summary,'running').columns[4].label,'Teacher days with unknown periods');
+  }
+});
+
+test('Count an unknown day once per teacher alongside the known periods, including mixed evidence',()=>{
+  const data=fixture();
+  data.days[date(1)].absences.push({staff:'a',periods:''},{staff:'a',periods:''},{staff:'b',periods:''});
+  data.days[date(2)].absences.push({staff:'a',periods:''});
+  const summary=summariseRange(data,date(1),date(2),admin);
+  const table=statisticsTable(summary,'teacher');
+  assert.equal(table.columns.find(c=>c.key==='unknownDays')?.label,'Days with unknown periods');
+  assert.deepEqual(rowValues(table,'a').slice(1,4),[2,4,2]);
+  assert.deepEqual(rowValues(table,'b').slice(1,4),[2,2,1]);
+  assert.deepEqual(summary.details.map(d=>d.unknownDays),[2,1]);
+  assert.equal(summary.details.at(-1).running.unknownDays,3);
+});
+
 test('unverified charges never appear as zero for the affected teacher or date',()=>{
   for (const flag of [{accountingUnconfirmed:true},{actualReviewRequired:true},{status:'unconfirmed'},{charge:9}]) {
     const data=fixture();
@@ -53,12 +105,12 @@ test('unverified charges never appear as zero for the affected teacher or date',
       assert.deepEqual(rowValues(statisticsTable(summary,view),id).slice(-3),Array(3).fill('Unavailable'));
     for (const metric of ['relief','combined','charged']) {
       const table=statisticsTable(summary,'matrix',metric);
-      assert.deepEqual(rowValues(table,'b'),['Sam','Unavailable','Unavailable']);
-      assert.deepEqual(rowValues(table,'a'),['Sam',0,0]);
+      assert.deepEqual(rowValues(table,'b'),['Sam · Record 2','Unavailable','Unavailable']);
+      assert.deepEqual(rowValues(table,'a'),['Sam · Record 1',0,0]);
     }
-    assert.deepEqual(rowValues(statisticsTable(summary,'matrix','absent'),'a'),['Sam',4,4]);
+    assert.deepEqual(rowValues(statisticsTable(summary,'matrix','absent'),'a'),['Sam · Record 1',4,4]);
     const completed=summariseRange(data,date(1),date(1),admin,'completed');
-    assert.deepEqual(rowValues(statisticsTable(completed,'matrix','charged'),'b'),['Sam','','']);
+    assert.deepEqual(rowValues(statisticsTable(completed,'matrix','charged'),'b'),['Sam · Record 2','','']);
   }
 });
 
@@ -68,8 +120,8 @@ test('mixed evidence follows a teacher across days without marking unrelated sta
     {coverStaffId:'b',cover:'Sam',period:1,charge:0}];
   const summary=summariseRange(data,date(1),date(9),admin);
   const matrix=statisticsTable(summary,'matrix','charged');
-  assert.deepEqual(rowValues(matrix,'a'),['New name','1 known','Unavailable','',0,0,0,0,0,0,1]);
-  assert.deepEqual(rowValues(matrix,'b'),['Sam',0,0,'',0,0,0,0,0,'',0]);
+  assert.deepEqual(rowValues(matrix,'a'),['New name · Record 1','1 known','Unavailable','',0,0,0,0,0,0,1]);
+  assert.deepEqual(rowValues(matrix,'b'),['Sam · Record 2',0,0,'',0,0,0,0,0,'',0]);
   assert.deepEqual(rowValues(statisticsTable(summary,'date'),date(1)).slice(-3),['1 known','1 known','0 known']);
   assert.deepEqual(rowValues(statisticsTable(summary,'running'),date(9)).slice(-3),['2 known','1 known','1 known']);
   assert.equal(summary.coverage.assigned,2);
@@ -107,13 +159,13 @@ test('daily activity uses latest publication, counts unique periods and keeps co
   assert.deepEqual(data,before);
   assert.equal(summary.unknown,5);
   const daily = statisticsTable(summary,'date');
-  assert.deepEqual(rowValues(daily,date(1)),[date(1),'Visible',1,4,'1 known','1 known','0 known']);
-  assert.deepEqual(rowValues(daily,date(2)),[date(2),'Draft',1,2,'','','']);
-  assert.deepEqual(rowValues(daily,date(3)),[date(3),'Hidden',0,0,0,0,0]);
+  assert.deepEqual(rowValues(daily,date(1)),[date(1),'Visible',1,4,0,'1 known','1 known','0 known']);
+  assert.deepEqual(rowValues(daily,date(2)),[date(2),'Draft',1,2,0,'','','']);
+  assert.deepEqual(rowValues(daily,date(3)),[date(3),'Hidden',0,0,0,0,0,0]);
   const teachers = statisticsTable(summary,'teacher');
   // A publication with a missing teacher ID cannot be assigned by display name.
-  assert.deepEqual(rowValues(teachers,'a'),['New name',1,4,'1 known','0 known','1 known']);
-  assert.deepEqual(rowValues(teachers,'b'),['Sam',1,2,'1 known','1 known','0 known']);
+  assert.deepEqual(rowValues(teachers,'a'),['New name · Record 1',1,4,0,'1 known','0 known','1 known']);
+  assert.deepEqual(rowValues(teachers,'b'),['Sam · Record 2',1,2,0,'1 known','1 known','0 known']);
   assert.doesNotMatch(JSON.stringify(summary),/private|draft-only/i);
 });
 
@@ -127,7 +179,7 @@ test('matrix pages seven dates, exports all, distinguishes unknown from zero and
   assert.deepEqual(first.columns.map(c=>c.label),last.columns.map(c=>c.label));
   assert.match(first.columns[3].label,/2027-01-02.*Draft/);
   assert.match(first.columns.at(-1).label,/2027-01-09.*Hidden/);
-  assert.deepEqual(rowValues(first,'b'),['Sam','0 known','0 known','',0,0,0,0,0,'',0]);
+  assert.deepEqual(rowValues(first,'b'),['Sam · Record 2','0 known','0 known','',0,0,0,0,0,'',0]);
   assert.equal(rowValues(first,'a')[2],'Unavailable');
   assert.equal(rowValues(last,'a').at(-1),1);
   assert.deepEqual(rowValues(statisticsTable(summary,'matrix','combined'),'b').slice(1,4),['1 known','1 known','']);
@@ -162,7 +214,7 @@ test('conflicting R for the same staff period is excluded irrespective of input 
     if (reverse) data.published[date(1)].reverse();
     const summary = summariseRange(data,date(1),date(1),admin);
     assert.equal(summary.unknown,7);
-    assert.deepEqual(rowValues(statisticsTable(summary,'date'),date(1)),[date(1),'Visible',1,4,'Unavailable','Unavailable','Unavailable']);
+    assert.deepEqual(rowValues(statisticsTable(summary,'date'),date(1)),[date(1),'Visible',1,4,0,'Unavailable','Unavailable','Unavailable']);
   }
 });
 
@@ -257,7 +309,7 @@ test('opening balances alone never prove zero later activity or completed annual
   const data=fixture();
   Object.assign(data.days[date(2)].staff[0],{given:'5',entitlement:'10'});
   const annual=to=>statisticsTable(summariseRange(data,date(1),to,admin),'annual');
-  assert.deepEqual(rowValues(annual(date(2)),'a'),['','New name',date(2),5,'','',10,'','','Opening only']);
+  assert.deepEqual(rowValues(annual(date(2)),'a'),['','New name · Record 1',date(2),5,'','',10,'','','Opening only']);
   assert.equal(rowValues(annual(date(3)),'a')[7],50);
   data.days[date(3)].staff.shift();
   assert.equal(rowValues(annual(date(3)),'a').at(-1),'Opening only');

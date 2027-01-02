@@ -4,6 +4,8 @@ Reference build [dd51f4a2](https://github.com/Gongshang-Primary/gsis/tree/dd51f4
 
 ## Staff and duty workflows
 
+For an applied STAPLER day without a linked pattern, read the original and applied comparison followed by Calendar week. Missing days are unavailable. A linked alternating timetable keeps its Odd and Even grids and exports. In Statistics, use the displayed record number to follow teachers with matching names within the authorised report. Check unknown teacher days separately from known periods. [Rehearsal criteria](ROSTER-ACCEPTANCE.md) cover both workflows.
+
 Report Absence follows the Classic lesson review and arrangements flow in `roster-update/public/roster-operations-ui.js`. In V2, the author can revisit each selected teacher and day, group adjacent matching lessons, enter optional instructions and choose cover by period. Keep arrangements returns to the draft. Only submission creates the report.
 
 In an open form, narrowing and restoring the dates retains matching notes and proposals within the reporter's permissions. The common note clears on a changed selection. Recheck the lesson and colleague before saving. A changed lesson or expired review can leave a separate read only copy of earlier instructions for the original teacher and date. A replacement account must choose afresh. See [draft recovery acceptance](ROSTER-ACCEPTANCE.md).
