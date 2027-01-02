@@ -347,3 +347,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Room identity at publication
 
 [Keep dated Roster room use attached to its physical room through publication](v2-deploy-venue-bindings-524.md)
+
+### 3 January 2027 · Publication impact on Venues
+
+[Review and apply each affected venue booking once on Deploy publication](v2-deploy-publication-impact-525.md)

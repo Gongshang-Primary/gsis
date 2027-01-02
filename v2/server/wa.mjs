@@ -583,9 +583,10 @@ function valid(sql, job, now, pending=false) {
     const b = state?.bookings.find(row => row.id === bookingId);
     const room = noticeRoom(state,b);
     if (!room || b.kind !== 'Booking') return false;
-    // Retirement adds only the historical label after the job was queued.
+    // A publication snapshots the old label before queueing. Older jobs
+    // can gain a label on retirement. Never lose or replace a pinned label.
     const {roomLabel, ...snapshot} = b;
-    if (JSON.stringify(snapshot) !== JSON.stringify(job.booking) ||
+    if (JSON.stringify(job.booking?.roomLabel ? b : snapshot) !== JSON.stringify(job.booking) ||
         resolver(current.email, true)?.id !== recipient.id) return false;
     // The room label may change independently of an unchanged reservation.
     // Refresh only that label. All other approval fields must still match.

@@ -54,6 +54,7 @@ export function modal(title, wide = false) {
         dialog.oncancel = null;
       }
     };
+    return send;
   }
   return { add, close, field, submit, error, actions, show: () => dialog.showModal() };
 }

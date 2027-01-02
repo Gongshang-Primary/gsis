@@ -1,3 +1,4 @@
+import { reviewDraft } from '../tests/fixtures/deploy.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { unstable_dev } from 'wrangler';
@@ -42,7 +43,7 @@ test('Deploy User sees all plans, history and the current publication, cannot ed
   })).plans;
   const staffId = plan.teachers[0].staffId;
   assert.ok(staffId);
-  const result = await api('publish', plan);
+  const result = await api('publish', await reviewDraft(api,plan));
   await api('rename', { id, revision: result.plans[0].revision, name: 'Draft renamed' });
   const second = (await api('create', { name: 'Future' })).plans[1];
   const initial = await read();
@@ -76,7 +77,7 @@ test('Deploy User sees all plans, history and the current publication, cannot ed
   await api('live?clientId=' + crypto.randomUUID(), null, true, 403);
   assert.deepEqual(await api('state'), before);
 
-  await api('publish', second);
+  await api('publish', await reviewDraft(api,second));
   assert.equal((await read()).published.name,'Future');
   assert.deepEqual((await read()).plans.map(p => p.name), ['Draft renamed','Future']);
   await member('remove');

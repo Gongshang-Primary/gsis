@@ -27,6 +27,7 @@ const timetableLabel = (b) => b.timetableSource === 'suspended' ? 'Suspended tim
   b.timetableSource === 'baseline' ? 'Baseline timetable' : 'Timetable';
 function statusLabel(b) {
   if (b.status === 'Cancelled' && b.timetableConflict) {
+    if (b.timetableConflict === 'inventory') return 'Cancelled · Room retired. Please book another room.';
     const type = b.timetableConflict === 'suspended' ? 'Suspended' : 'Baseline';
     return 'Cancelled · ' + type + ' timetable conflict';
   }

@@ -1,3 +1,4 @@
+import { reviewedAction } from '../tests/fixtures/deploy.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -26,7 +27,7 @@ function fixture(t) {
   const plan = () => store.read(admin).plans[0];
   const save = (who, action, data={}) => {
     const p = plan();
-    return store.apply(who, action, {
+    return reviewedAction(store, who, action, {
       id:p?.id, revision:p?.revision, expectedActor:who.email, clientId:'browser', ...data,
     });
   };

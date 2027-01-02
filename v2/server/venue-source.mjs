@@ -300,7 +300,7 @@ function timetableConflicts(sql, before, after, starts, now) {
     cancelled.set(id,{...b,status:'Cancelled',timetableConflict:hit.timetableSource});
   }
   if (!cancelled.size) return;
-  return {previous,cancelled,revision:doc.revision,edition:snapshot?.edition || 0};
+  return {saved,previous,cancelled,revision:doc.revision,edition:snapshot?.edition || 0};
 }
 
 // Return counts only. Never transfer booking details into Roster.
@@ -321,12 +321,14 @@ export function cancelTimetableConflicts(sql, before, after, starts, actor, now,
       throw new Problem('Venue bookings changed or need review. Refresh the plan and check the cancellations before applying.',409);
   }
   if (!result) return;
-  const {previous,cancelled,revision}=result;
-  const data = {...previous,bookings:previous.bookings.map(b=>cancelled.get(b.id) || b)};
+  const {saved,previous,cancelled,revision}=result;
+  // Roster owns this cancellation only. Projection can close retired
+  // rooms or supply historical labels, neither of which is a Roster edit.
+  const data = {...saved,bookings:saved.bookings.map(b=>cancelled.get(b.id) || b)};
   const raw = JSON.stringify(data);
   if (new TextEncoder().encode(raw).length > 1800000) throw new Problem('Venue history exceeds storage capacity.');
   sql.exec("UPDATE suite_documents SET data=?,revision=revision+1 WHERE module='venues'",raw);
   sql.exec("INSERT INTO suite_history VALUES ('venues',?,?,?,?)",revision+1,actor,now,
     'Timetable change cancelled ' + cancelled.size + ' booking(s)');
-  notify(data,previous,revision+1);
+  notify({...previous,bookings:data.bookings},previous,revision+1);
 }

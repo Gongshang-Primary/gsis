@@ -1,3 +1,4 @@
+import { reviewDraft } from '../tests/fixtures/deploy.mjs';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { unstable_dev } from 'wrangler';
@@ -72,7 +73,7 @@ test('permissions, version conflicts, fresh audit, venue snapshot and frozen pub
   assert.deepEqual(copied.venues, fresh.venues);
   assert.equal(copied.audit.length, 1);
   assert.equal(copied.audit[0].sourcePlanId, original.id);
-  const { published, plans } = await api('publish', original, 200, true);
+  const { published, plans } = await api('publish', await reviewDraft((op,body)=>api(op,body,200,true),original), 200, true);
   assert.equal(published.publishedBy, kp);
   assert.equal(published.id, p.id);
   await api('delete', plans[0], 409);
@@ -803,7 +804,7 @@ test('deployment grids validate Plan links and replace only the selected saved g
   assert.deepEqual(copy.plts, plan.plts);
   assert.equal(copy.plts[1].imp, true);
   assert.deepEqual(copy.placements, plan.placements);
-  plan = (await api('publish', { id, revision })).plans.at(-2);
+  plan = (await api('publish', await reviewDraft(api,{ id, revision }))).plans.at(-2);
   assert.deepEqual(plan.placements, copy.placements);
   await save('departments', { [blue]: { members: [a] } });
   assert.deepEqual(plan.placements.departments, { [blue]: { members: [a] } });
@@ -892,6 +893,8 @@ test('Deploy retries return one receipt and never reinstate an edition after ano
   await api('publish', { ...publish, venueReview: { token: { unexpected: 'object' } } }, 409);
   await api('publish', { ...publish, contactsReview: { token: 'not a receipt' } }, 409);
   await api('republish', { edition: '1', operationId: crypto.randomUUID() }, 400);
+  await api('publish', publish,409);
+  Object.assign(publish, await api('publication-review',publish));
   const first = await api('publish', publish);
   const receipt = first.publicationReceipt;
   assert.equal(receipt.revision, draft.revision + 1);
@@ -908,6 +911,7 @@ test('Deploy retries return one receipt and never reinstate an edition after ano
   await api('republish', { edition: receipt.edition, operationId: publish.operationId }, 409);
 
   const republish = { edition: receipt.edition, operationId: crypto.randomUUID() };
+  Object.assign(republish, await api('publication-review',republish,200,true));
   const back = await api('republish', republish, 200, true);
   const again = await api('republish', republish, 200, true);
   assert.deepEqual(again.publicationReceipt, back.publicationReceipt);

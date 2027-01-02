@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../../server/store.mjs';
 import { Suite } from '../../server/suite.mjs';
@@ -144,11 +145,12 @@ export function school(t, { pending = false } = {}) {
       },
     });
   const occupied = () => timetableRows(state().occupancy, date).map((r) => r.room);
-  const request = (count = 0, republish = false, extra = {}) => ({
-    operationId: id(),
-    ...(republish ? { edition: old } : target()),
-    ...extra,
-  });
+  const request = (count = 0, republish = false, extra = {}) => {
+    const body = { operationId:id(), ...(republish ? { edition:old } : target()), ...extra };
+    const { venueReview } = deploy('publication-review',body);
+    assert.equal(venueReview.count,count);
+    return { ...body, venueReview:{ ...venueReview, acknowledged:count > 0 } };
+  };
   const commit = (payload) => deploy(payload.edition ? 'republish' : 'publish', payload);
   return {
     sql,

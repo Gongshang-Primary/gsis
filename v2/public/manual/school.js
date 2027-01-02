@@ -166,6 +166,8 @@ const deploy = {
         'In Checks, open the page named on each blocking row. Resolve overlapping safety duties, save and run the review again.',
         'For a room rename, edit the existing row in Deploy. If a room is still used by Roster, Publish and Republish stop you from moving its timetable to a different room by reusing its name or unit. Check the date shown with the Roster planner.',
         'Review remaining warnings, including teacher load, exclusions, class venues and fortnight splits. Decide whether each exception is acceptable.',
+        'Read the Venues review in Publish or Republish. It counts rooms added, renamed and retired. Check how many future bookings and pending requests would be cancelled. If you agree, tick the cancellation box. You can close the window without publishing.',
+        'If the review changes, reopen it and check the new figures. Started bookings and other dates in the series stay in place. Check delivery separately. Publication does not prove a message reached the booker.',
         'Choose Publish. Check the plan and warning count in the confirmation window. Select Publish again only when this revision should take effect.',
         'Wait for Snapshot published. Check the revision in Plans and refresh a connected module such as Contacts to verify a known change.'
       ], ['Warnings allow publication. A future start date does not delay it.']),

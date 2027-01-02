@@ -1,3 +1,4 @@
+import { reviewedAction } from '../tests/fixtures/deploy.mjs';
 import { timetableRows } from '../public/venue-time.js';
 import { clock, periodRange } from '../public/lord-schedule.js';
 import { emptyDay } from '../public/suite-roster-policy.js';
@@ -451,7 +452,7 @@ test('Deploy publisher preserves plan and room identifiers across renames despit
   const store=new Store(sql);
   const save=(action,values={})=>{
     const plan=store.read(admin).plans[0];
-    return store.apply(admin,action,{expectedActor:admin.email,id:plan?.id,revision:plan?.revision,...values});
+    return reviewedAction(store, admin,action,{expectedActor:admin.email,id:plan?.id,revision:plan?.revision,...values});
   };
   const id=save('create',{name:'Fixture plan'}).plans[0].id;
   assert.ok(store.read(admin).plans[0].venues.some(r=>r.id===lab.id));
