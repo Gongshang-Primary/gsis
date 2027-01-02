@@ -335,3 +335,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Published room inventory
 
 [Keep physical venue inventory under published Deploy control](v2-venues-published-directory-521.md)
+
+### 3 January 2027 · Concurrent room changes
+
+[Review conflicting venue edits and keep new room identities distinct](v2-deploy-room-edits-522.md)

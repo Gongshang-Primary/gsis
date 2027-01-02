@@ -544,3 +544,8 @@ All 32 synthetic Chromium cases passed, including deletion of a disabled test ro
 The owner confirmed landing page access. Earlier tests at `eeaa8d68` checked the previous image policy. Four updated route tests passed locally, including public GET and HEAD for the 34 reviewed filenames. [PR 369](https://github.com/Gongshang-Primary/gsis/pull/369) passed [all seven jobs](https://github.com/Gongshang-Primary/gsis/actions/runs/53093692827), including 886 service and 372 browser checks.
 
 After the 13:36:54 SGT release, anonymous GET requests matched all 42 expected file hashes, including the 34 WebP images and image index. The live index contained exactly 34 unique approved filenames. An unlisted image and the Roster and Venues state endpoints each returned HTTP 401. Dot 369A was requested. Independent browser acceptance remains pending.
+## Concurrent venue edits
+
+Open one Deploy room list as two authorised planners. Edit capacity in one draft and notes in the other. Save each and check both values after reload. Repeat with two different capacities. The second planner must review Saved and Mine before saving. Restore an unsaved draft and verify that the conflict persists. Try each decision and retain the separate notes change.
+
+Confirm a stale submission for two fields cannot partially update the room. An identical edit can converge. Reject an old editor that submits a conflicting value without an original or a current plan revision. An addition must not borrow a removed or previously published room ID. Verify the room identity again before publishing.

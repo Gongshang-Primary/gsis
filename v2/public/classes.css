@@ -479,3 +479,31 @@
     overflow: auto;
   }
 }
+.classes [data-venue-review]:not([hidden]) {
+  margin-block: .65rem;
+  padding: .75rem 1rem;
+  background: #fff5dc;
+  color: #593904;
+  border-inline-start: .22rem solid #bf7006;
+  max-height: 42vh;
+  overflow: auto;
+}
+.classes [data-venue-review] > div {
+  display: grid;
+  grid-template-columns: 1fr 2fr 2fr auto auto;
+  align-items: center;
+  gap: .5rem;
+  margin-top: .6rem;
+  padding-top: .6rem;
+  border-top: 1px solid #ecd49e;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 720px) {
+  .classes [data-venue-review] > div {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  .classes [data-venue-review] > div > strong {
+    grid-column: 1 / -1;
+  }
+}

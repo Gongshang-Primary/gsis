@@ -130,6 +130,8 @@ Check the chosen calendar, dates and selected events before confirming. The pare
 
 Only Deploy can add, rename, renumber and retire physical rooms. Publish the plan to update Venues and Layout. A missing or empty publication leaves no bookable rooms. A newly published room starts closed. An existing room keeps its settings under the same room ID. A reused unit number does not transfer those settings.
 
+In the Deploy List, different room fields can be saved independently. If two planners change the same field, compare **Saved** and **Mine** before choosing **Use saved** or **Keep mine**. Review the unit number and any linked classes. Save changes to commit the draft. Deleting a row and adding a new room creates a separate identity.
+
 In **Room settings**, History marks a room that is no longer published. It stays closed for new bookings, closures and timetable blocks. Review earlier bookings and shared space links before reopening a unit. Changing a link does not move a booking. Export All retains room IDs for Excel. Keep them and the published names and units. Change ownership in Venues.
 
 In **Room settings**, find the unit and choose **Edit**. Check the unit number even if the name matches another room. Choose **Room ownership**. For **Assigned owners**, select current Venues Power Users and choose the booking policy. Set **Open for bookings** to **Yes** when the room is ready. Save and reopen the unit to verify. New rooms from Deploy start closed.

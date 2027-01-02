@@ -16,7 +16,7 @@ import { mergeSplits, mergeSpecifics } from './splits.mjs';
 import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
 import { defaultSubjects } from './subjects.mjs';
-import { publishedVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
+import { checkNewVenues, publishedVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
 import { ambiguousPal, setupPal, palAccess, changePalAccess, canEditPal, requirePalAdmin, permittedPlans, palPlan, palRows } from './pal.mjs';
 import { manualPal, canOverridePal, overridesPal } from '../public/ip-policy.js';
 import { mergeOrderedRows, Problem, string } from './classes.mjs';
@@ -563,7 +563,8 @@ export class Store {
         break;
       }
       case 'venues': {
-        const { rows, changes } = mergeVenues(plan.venues, body.edits, checkLock);
+        checkNewVenues(this.sql,body.edits,originalState.venues,plans);
+        const { rows, changes } = mergeVenues(plan.venues, body.edits, checkLock, body.revision===plan.revision);
         changes.unshift(...removed);
         if (!changes.length) return this.read(user);
         plan.venues = rows;
