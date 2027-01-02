@@ -6,6 +6,10 @@ import { display,run,schedule } from '../public/suite-roster-policy.js';
 import { updateChoice } from '../public/roster-tools.js';
 
 for (const [reason,code,profile,extra] of [
+  ...['Support','Support Staff','Librarian','Library','Counsellor','Receptionist','SENO','CSO',
+    'AE','AM (ICT)','AM','OM','DE','Dentist','ICT A','ICT M','Reception','Recep','SC','Sci Lab']
+    .map(role=>[role,null,{directoryRole:role}]),
+  ['support group','Support'],
   ['MK','MK'],['school leader','SL'],['support','OSO'],['SAT','SAT'],
   ['matching inactive override',null,{contactsOverride:{status:'Inactive',edition:1}}],
   ['MK contact',null,{directoryMk:'MK'}],['acting VP',null,{directoryRole:'Ag. VP'}],
@@ -145,4 +149,16 @@ test('An explicit Excluded group prevents releasing a hidden duty after a draft 
   assert.throws(()=>save(next),/eligible for relief/);
   assert.equal(read().visibility[date],false);
   assert.deepEqual(read().published[date],rows);
+});
+test('A typed date only alias cannot qualify an excluded contact for classroom relief',async t=>{
+  const {reliefExclusions}=await import('../server/roster-eligibility.mjs');
+  const {withReliefExclusions}=await import('../public/suite-roster-policy.js');
+  const {sql}=school(t);
+  sql.exec('INSERT INTO contact_profiles VALUES(?,?)','auxiliary',
+    JSON.stringify({directoryName:'Sample aide',directoryRole:'Support'}));
+  const day={staff:[{id:'manual',name:'Ｓａｍｐｌｅ  aide',group:'Daily ad hoc',baseline:false,available:'1-3'}]};
+  const projected=withReliefExclusions(day,reliefExclusions(sql));
+  assert.deepEqual(projected.reliefExclusions,['manual']);
+  assert.equal(day.reliefExclusions,undefined);
+  assert.ok(!JSON.stringify(projected).includes('auxiliary'));
 });

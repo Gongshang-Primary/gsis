@@ -400,3 +400,9 @@ My lessons keeps instructions on the original lesson. If one period starts or an
 New log entries say Not required for No relief and Held for a manual blank. OPEN in the Auto report identifies an unfilled period. Older text retains its original wording. The separate full duty download includes Private duty history in its filename. Keep it with the authorised officers.
 
 A staged reservation alone cannot begin a write. Roster checks the current revision and visibility before authorising the create or append. Hiding a date before this step blocks the write. Once authorised, a write can finish even after Hide. Unverified uploads need a check against the original file. A pending update that may already have reached Drive cannot be repeated blindly.
+## Subject families and relief decisions
+
+1. In Review timetable relief check each lesson. A flat subject exclusion removes a lesson from relief. A family exemption keeps an individual lesson available for manual cover and excludes it from the number requiring relief.
+2. Check the family and group decision in Assign Relief. By default Chinese and Malay require relief. Tamil does not. An explicit rule for a compatible teaching group takes precedence over its assigned family. A class label alone cannot establish group membership. A broad language lesson without a unique compatible group gets no language preference.
+3. Auto, Fill and scheduled runs skip exempt lessons. A shared duty saved for several classes retains its original scope. A new duty can cover just the required classes. Check the subject decision in the run record and the status in the workbook.
+4. Teaching support and school operations roles stay outside classroom relief. Check any matching typed ad hoc name privately with Contacts. A name is never a staff link.

@@ -1,3 +1,4 @@
+import {subjectDecision} from './roster-subjects.js';
 import { peerHolds } from './roster-peer-clock.js';
 import { installTableScroll } from './table.js';
 import { enhanceStaffSelect } from './staff-picker.js';
@@ -352,7 +353,7 @@ function allocationHistory(date, events, selected) {
   dialog.show();
 }
 
-function selectedDetails(row, model, assign, date, trail) {
+function selectedDetails(row, model, assign, date, trail, rule) {
   const actions = el('div', null, 'ops-period-actions');
   const others = el('section', null, 'ops-coteachers');
   others.append(el('h4', 'Other teachers in the same venue'));
@@ -370,7 +371,10 @@ function selectedDetails(row, model, assign, date, trail) {
   clear.dataset.clearAssignment = '';
   clear.disabled = !row.coverStaffId;
   actions.append(others);
-  if (assign.direct && row.origin!=='peer') {
+  if (rule) actions.append(el('p',subjectDecision(rule)));
+  if (rule?.reliefRequired===false && !row.cover && row.origin!=='peer') {
+    actions.append(el('small','Automatic allocation skips this lesson. You can still choose a teacher for manual cover.'));
+  } else if (assign.direct && row.origin!=='peer') {
     function option(key,label) {
       const control=button(label,()=>assign.direct(row,key));
       control.dataset.pick=key+':';
@@ -379,7 +383,8 @@ function selectedDetails(row, model, assign, date, trail) {
     if (row.origin!=='Manual blank') option('clear',row.coverStaffId?'Clear assignment':'Hold unassigned');
     if (row.origin!=='No relief') option('skip','No relief needed');
     if (['smc','manual','No relief','Manual blank'].includes(row.origin)) option('resume','Return to auto');
-    actions.append(el('small','Clearing holds this gap open. No relief removes it from demand. Return to auto reopens it for the next run.'));
+    if (rule?.reliefRequired===false) actions.append(el('small','After clearing this cover, the subject rule still applies.'));
+    else actions.append(el('small','Clearing holds this gap open. No relief removes it from demand. Return to auto reopens it for the next run.'));
   } else if (row.origin === 'peer') actions.append(el('span','Agreed peer cover'));
   else if (row.origin === 'No relief') {
     actions.append(button('Resume cover', () => assign(row, null, '', 'resume')));
@@ -658,16 +663,17 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       const pending=selected && holds.get(selected.id);
       const locked=live && selected && (pending || live.started.has(selected.period) ||
         schedule.assignments.some(a=>a.demandId===selected.id && a.protected));
+      const rule=selected && schedule.demands.find(d=>d.id===selected.id)?.subjectRule;
       if (locked) {
-        const info=selectedDetails(selected,model,assign,day.date,allocationTrail);
+        const info=selectedDetails(selected,model,assign,day.date,allocationTrail,rule);
         info.querySelector('.ops-period-actions').remove();
         edit.append(info,el('p',pending ? 'Awaiting a colleague. Reserved until '+deadline(pending)+'.' :
           'This duty has started or is protected. Review its history before changing the schedule.'));
       }
       if (selected && assign && !locked)
         edit.append(
-          selectedDetails(selected, model, assign, day.date, allocationTrail),
-          ...((selected.origin==='peer' || (!live && selected.origin==='No relief')) ? [] : [candidates(day, schedule, model, selected, assign)]),
+          selectedDetails(selected, model, assign, day.date, allocationTrail,rule),
+          ...((selected.origin==='peer' || (!live && selected.origin==='No relief' && rule?.reliefRequired!==false)) ? [] : [candidates(day, schedule, model, selected, assign)]),
         );
       if (!selected) detail.append(el('p', 'No cover needed.'));
       ui.render(

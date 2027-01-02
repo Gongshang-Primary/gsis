@@ -1,3 +1,4 @@
+import {subjectRules,subjectDecision} from './roster-subjects.js';
 import {
   defaultPolicy,
   matches,
@@ -11,7 +12,7 @@ import {
 } from './suite-roster-engine.js';
 import { recordedCover } from './roster-daily-log.js';
 import { decisionReview } from './roster-allocation-review.js';
-import { classNames, validMembership, lessonTextLimit, combinedLabelLimit, classListLimit } from './roster-membership.js';
+import { membership, classNames, validMembership, lessonTextLimit, combinedLabelLimit, classListLimit } from './roster-membership.js';
 import { lessonOrigins } from './roster-lesson-origin.js';
 import { periods,reliefPeriods } from './roster-periods.js';
 import { recessSlots, validateRecess } from './roster-rules.js';
@@ -60,10 +61,10 @@ export function timetableTeacher(day, staff) {
 }
 // Only intersect the published exclusions with identities on this date.
 // This temporary projection must never replace the teacher's saved group.
-export function withReliefExclusions(day,{blocked,datedOnly,defaults}) {
+export function withReliefExclusions(day,{blocked,datedOnly,defaults,collision}) {
   if (defaults) day={...day,reliefDefaults:defaults};
   if (!blocked?.size || !day.staff?.length) return day;
-  const ids=day.staff.filter(p=>blocked.has(p.id) && !(datedOnly?.has(p.id) &&
+  const ids=day.staff.filter(p=>collision?.(p) || blocked.has(p.id) && !(datedOnly?.has(p.id) &&
     p.group==='Daily ad hoc' && p.baseline===false && p.available?.trim())).map(p=>p.id);
   return ids.length ? {...day,reliefExclusions:ids} : day;
 }
@@ -123,6 +124,8 @@ export function snapshot(day, runId = 'preview') {
   const staffIds = new Set(staff.map((r) => r.id));
   const occupied = new Map(staff.map((r) => [r.id, []]));
   const levels = new Map(staff.map((r) => [r.id, new Set()]));
+  const resolveSubject=subjectRules(policy);
+  const subjectKeys=new Map(staff.map(p=>[p.id,new Set()]));
   const timetable = [];
   const seen = new Set();
   const names = new Set();
@@ -137,6 +140,8 @@ export function snapshot(day, runId = 'preview') {
         l.teachers.every((id) => staffIds.has(id)),
       'Check lesson subject, class, venue and teachers.',
     );
+    const groupName=membership(l)[1];
+    const rule=resolveSubject(l);
     const taught = l.groupOnly ? [] : [...new Set(classNames(l).map(name =>
       Number(name.match(/^(?:P(?:ri(?:mary)?)?\s*)?([1-6])(?!\d)/i)?.[1]) || 0).filter(Boolean))];
     for (const period of periods(l.periods, false)) {
@@ -146,6 +151,7 @@ export function snapshot(day, runId = 'preview') {
         requireThat(!seen.has(key), 'Teacher already timetabled in period ' + period + '.');
         seen.add(key);
         occupied.get(id).push({ period, subject: l.subject });
+        if (rule.key) subjectKeys.get(id).add(rule.key);
         for (const level of taught) levels.get(id).add(level);
       }
       const lessonId=origin(l.id,period);
@@ -154,6 +160,7 @@ export function snapshot(day, runId = 'preview') {
         lessonId,
         subject: l.subject,
         classId: l.className,
+        ...(groupName && {groupName}),
         venueId: l.venue || null,
         level: taught[0] || 0,
         levels: taught,
@@ -204,6 +211,7 @@ export function snapshot(day, runId = 'preview') {
         .get(p.id)
         .map((o) => ({ ...o, occupied: !absentPeriods.get(p.id)?.has(o.period) })),
       available: (needsEvidence(day,p) ? defaultPeriods(day,p,match) : periods(p.available)).filter(n=>window.has(n)),
+      subjectKeys:[...subjectKeys.get(p.id)],
       subjects: occupied.get(p.id).map((o) => o.subject).filter(Boolean),
       levels: [...levels.get(p.id)],
     };
@@ -450,7 +458,7 @@ export function display(day, s = schedule(day)) {
       absent: d.absentStaffIds.map(name).join(', '),
       cover: name(a?.staffId),
       coverStaffId: a?.staffId || null,
-      origin: a?.origin || (skipped.has(d.id) ? 'No relief' : s.manualBlank?.includes(d.id) ? 'Manual blank' : 'Unfilled'),
+      origin: a?.origin || (skipped.has(d.id) || d.subjectRule?.reliefRequired===false ? 'No relief' : s.manualBlank?.includes(d.id) ? 'Manual blank' : 'Unfilled'),
       ...(a?.charge === 0 ? { charge: 0 } : {}),
     };
   });
@@ -600,9 +608,10 @@ export function run(day, id, mode, at, countsForDate) {
     '',
     'Period | Class or TG | Subject | Venue | Absent | Cover | Source',
   ];
+  const decisions=new Map(s.demands.filter(d=>d.subjectRule).map(d=>[d.id,subjectDecision(d.subjectRule)]));
   for (const r of display(next))
     lines.push(
-      [r.period, r.className, r.subject, r.venue, r.absent, recordedCover(r), r.origin].join(' | '),
+      [r.period, r.className, r.subject, r.venue, r.absent, recordedCover(r), r.origin+(decisions.has(r.id) ? ' · '+decisions.get(r.id) : '')].join(' | '),
     );
   lines.push(
     '',

@@ -816,3 +816,6 @@ Run the dated staff cases in `tests/stapler-staff.test.mjs` and the two original
 ### Inactive teacher creation
 
 Use a synthetic mobile only. In the original editor, check an exact name, a similar name, the distinct person confirmation and a lost server reply. Retry the same request. Verify one inactive Contacts record, one receipt, one draft revision and no mobile in the plan or history. Check rejection of duplicate normalized mobiles, MK, stale source, lost lease and plan conflicts. Keep Add guest teacher local. Recheck existing Contacts admin creation and the ad hoc picker.
+### Subject family decisions
+
+Run the subject and eligibility suites with synthetic classes. Match Classic on a broad language lesson, classless group, incompatible group, ambiguous label, removed family and explicit required exception. Check that a manual choice is still possible. Under limited capacity verify that Auto, Fill and the scheduler use the slot for the outstanding lesson. Check mixed shared duties after saving with the exempt colleague present and absent. Check the status, R charge, teacher and class exports. Include an excluded role and a typed name that collides with the private directory. No real assignments or publication.
