@@ -23,7 +23,7 @@ const rules = {
   smc_attention: ['Cover review', 'Changes requiring duty officer attention.'],
   lse_notice: ['LSE absence', 'LSE reports for duty officers.'],
   capacity_warning: ['Capacity warnings', 'New gaps or reduced availability.'],
-  relief_evening: ['Evening summary', 'Next school day review.'],
+  relief_evening: ['Evening summary', 'Tomorrow’s timetable, if it is a verified school day.'],
   relief_morning: ['Morning summary', 'Overnight changes for duty officers.'],
   relief_final: ['Final allocation', 'Report a completed morning run.'],
   relief_manual_review: ['Manual review', 'Allocation needs attention.'],

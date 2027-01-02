@@ -314,3 +314,8 @@ In Staff, the administrator or officer for a verified school day can choose Revi
 For several entries download a fresh template. Fill only Approved periods and keep the file inside approved school storage. Load it in the same review. Check all staff in Preview periods including any hidden by search, verify exceptions, confirm once and reload Staff. If Roster, Deploy or school bells changed, review against the current records. The server matches stable staff IDs and rejects the entire change if any row fails. A confirmed schedule applies only to that date. It does not copy forward, set R, grant relief eligibility by itself, publish or notify.
 
 Apply R separately for each date after earlier days are final. It subtracts earlier published relief in that week. The engine counts assignments on the working date. Review later openings again after correcting an earlier publication.
+### Next day summary window
+
+Use the next calendar date in Singapore for both the evening draft and its duty summary. A Friday evening does not start a Monday plan. A missing timetable, explicit closure, unverified day or fully suspended day cannot move the check to a later date. A verified weekend teaching day still qualifies. An empty demand list can still produce an initial duty summary. Never infer publication or a successful draft from this message.
+
+Check the actual recipients and delivery history before enabling notices. Existing uncertain, sent or delivered records stay in force. A timing change does not automatically resend an earlier submission.

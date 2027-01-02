@@ -70,19 +70,19 @@ test('Scheduled draft retains all cover and metadata, fills only gaps, logs once
   assert.equal(sql.exec('SELECT * FROM suite_history').length, 1);
   assert.equal(noticeRoster(sql, date, date).runs[0].at, data.runs[0].at);
 });
-test('No run for an empty, suspended, or explicitly closed date', (t) => {
-  const { sql, saved, day } = fixture(t);
-  day.assignments = [];
-  for (const d of [
-    emptyDay(date),
-    { ...day, schoolDay: false },
-    { ...day, lessons: day.lessons.map((l) => ({ ...l, suspended: true })) },
-  ]) {
+for (const status of ['empty','unverified','closed','suspended'])
+  test('No scheduled draft for a date marked '+status, (t) => {
+    // A slot receipt prevents a second run. Each case must start unclaimed.
+    const { sql, saved, day } = fixture(t);
+    day.assignments = [];
+    const d=status==='empty' ? emptyDay(date) : day;
+    if(status==='unverified') d.verified=false;
+    if(status==='closed') d.schoolDay=false;
+    if(status==='suspended') for(const lesson of d.lessons) lesson.suspended=true;
     writeRoster(sql, { ...saved, days: { [date]: d } });
     assert.equal(runScheduledDraft(sql, slot), false);
     assert.equal(readRoster(sql).runs.length, 0);
-  }
-});
+  });
 test('Configured school day without lesson gaps records a successful empty review', (t) => {
   const { sql, saved, day } = fixture(t);
   day.assignments = [];
@@ -147,5 +147,6 @@ test('The officer sees the same draft window as the Worker including the final m
   assert.match(draftStatus({...day,date:'2027-01-05'},when('23:59')),/00:00/);
   assert.match(draftStatus({...day,date:'2027-01-06'},when('16:01')),/2027-01-05.*16:00/);
   assert.match(draftStatus({...day,schoolDay:false},when('05:44')),/closed/);
+  assert.match(draftStatus({...day,verified:false},when('05:44')),/unverified/);
   assert.match(draftStatus({...day,lessons:[{suspended:true}]},when('05:44')),/active lessons/);
 });

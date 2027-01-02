@@ -297,11 +297,13 @@ test('A duty list alone never schedules routine reports for closed, suspended or
   }
 });
 
-test('Report windows expire at handover boundaries even when the next teaching date follows a weekend',()=>{
+test('Report windows respect the preceding calendar date and expire at handover boundaries',()=>{
   const data=fixture();
   const friday='2027-01-01';
-  const [evening]=plan(data,'scheduled','16:00',{now:at('16:00',friday),nextSchoolDay:date});
-  assert.equal(evening.expiresAt,at('21:30',friday));
+  const sunday='2027-01-03';
+  assert.deepEqual(plan(data,'scheduled','16:00',{now:at('16:00',friday),nextSchoolDay:date}),[]);
+  const [evening]=plan(data,'scheduled','16:00',{now:at('16:00',sunday),nextSchoolDay:date});
+  assert.equal(evening.expiresAt,at('21:30',sunday));
   const [morning]=plan(data,'scheduled','05:45');
   assert.equal(morning.expiresAt,at('06:30'));
   const [handover]=plan(data,'scheduled','06:30');
