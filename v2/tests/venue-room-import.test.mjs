@@ -102,13 +102,14 @@ test('Missing room fields and blank numeric settings cannot silently erase previ
 test('The standard Excel reader returns room IDs and rejects an omitted Shared space column',async t=>{
   const {data,studio,hall,replacement,deployed}=fixture();
   const headers=['Unit','Venue','Open','Capacity','Buffer (min)','Shared space','Booking conditions',
-    'Source','Always require approval','Special venue','Room owners'];
+    'Source','Booking policy','Room owners'];
+  const legacy=[...headers.slice(0,8),'Always require approval','Special venue','Room owners'];
   // Use the real workbook parser with only the script loader replaced.
   globalThis.window={ExcelJS};
   globalThis.document={createElement:()=>({}),head:{append:script=>script.onload()}};
   t.after(()=>{delete globalThis.window;delete globalThis.document;});
   const book=new ExcelJS.Workbook(),sheet=book.addWorksheet('Room settings');
-  sheet.addRow([...headers,'_PlanRowId']);
+  sheet.addRow([...legacy,'_PlanRowId']);
   sheet.getColumn(12).hidden=true;
   for (const r of [hall,replacement,studio])
     sheet.addRow([...row(r,r===studio?hall.unit:'',r===studio?'Notes only':''),r===hall?'Local':'Deploy','No','No','',r.id]);
@@ -117,6 +118,14 @@ test('The standard Excel reader returns room IDs and rejects an omitted Shared s
   assert.deepEqual(matrix.map(r=>r.rowId),[hall.id,replacement.id,studio.id]);
   const plan=roomSettingsImport(data.rooms,deployed,matrix);
   assert.deepEqual(plan.rooms,[{...studio,notes:'Notes only'},replacement,hall]);
+  assert.equal(matrix[2].length,headers.length);
+  sheet.getCell(1,10).value='Unexpected';
+  await assert.rejects(parse(),/template|column/i);
+  sheet.spliceColumns(10,1);
+  sheet.getCell(1,9).value='Booking policy';
+  const current=await parse();
+  assert.deepEqual(current.map(r=>r.rowId),[hall.id,replacement.id,studio.id]);
+  assert.deepEqual(roomSettingsImport(data.rooms,deployed,current).rooms,plan.rooms);
   sheet.spliceColumns(6,1);
   await assert.rejects(parse(),/template|column/i);
 });

@@ -1,5 +1,5 @@
 import { check, text, list, date, time } from './suite-calendar.mjs';
-import { dayMinutes, firstOccurrences, interval, spaceMatcher, venueConflict } from '../public/venue-time.js';
+import { bookingEnded, dayMinutes, firstOccurrences, interval, requiresApproval, roomPolicy, spaceMatcher, venueConflict } from '../public/venue-time.js';
 import { period, periodCount } from '../public/lord-schedule.js';
 import { uuid } from './classes.mjs';
 
@@ -25,12 +25,13 @@ function assignments(rooms, user, powerUsers) {
 // A historical Power grant may no longer be current. Close the room in the
 // response without changing saved data or exposing its owners to other users.
 function availableRooms(rooms, powerUsers) {
-  return rooms.map(r => r.enabled && r.special && !hasCurrentOwner(r, powerUsers)
+  return rooms.map(r => r.enabled && roomPolicy(r) !== 'free' && !hasCurrentOwner(r, powerUsers)
     ? { ...r, enabled:false } : r);
 }
 function visibleRooms(rooms, user, assigned) {
   return rooms.map(r => r.owners
-    ? { ...r, owners: assigned.has(r.id) ? [user.email] : [] }
+    ? { ...r, owners: assigned.has(r.id) ? [user.email] : [],
+        ...(r.owners.length && !assigned.has(r.id) ? { hasOwners:true } : {}) }
     : r);
 }
 const readable = (b, user, assigned) => b.owner === user.email ||
@@ -44,7 +45,7 @@ export function view(data, user, { powerUsers = [] } = {}) {
   const bookings = data?.bookings || [];
   const first = firstOccurrences(bookings);
   const approvalOnAmend = bookings.filter(b => b.kind === 'Booking' && b.series &&
-    b.owner === user.email && b.status === 'Confirmed' && first.get(b.series).owner !== user.email)
+    b.owner === user.email && active(b) && first.get(b.series).owner !== user.email)
     .map(b => b.id);
   return {
     ...(approvalOnAmend.length && { approvalOnAmend }),
@@ -61,7 +62,7 @@ function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
     names = new Set();
   for (const r of rooms) {
     keys(r, ['id', 'unit', 'name', 'enabled', 'capacity', 'buffer', 'link', 'notes', 'restricted', 'special', 'owners']);
-    check(r.special === undefined || typeof r.special === 'boolean', 'Choose whether this is a special room.');
+    check(r.special === undefined || typeof r.special === 'boolean', 'Choose a valid room policy.');
     check(r.restricted === undefined || typeof r.restricted === 'boolean', 'Choose whether approval is required.');
     if (r.owners !== undefined) {
       check(Array.isArray(r.owners) && new Set(r.owners).size === r.owners.length,
@@ -70,8 +71,8 @@ function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
       if (!same(r.owners, prior?.owners))
         check(r.owners.every(email => powerUsers.includes(email)), 'Assign existing Venues Power Users only.');
     }
-    if (r.enabled && r.special && !same(r, priorRooms.get(r.id)))
-      check(hasCurrentOwner(r, powerUsers), 'Assign a current Venues Power User before opening a special room.');
+    if (r.enabled && roomPolicy(r) !== 'free' && !same(r, priorRooms.get(r.id)))
+      check(hasCurrentOwner(r, powerUsers), 'Assign a current Venues Power User before opening this room.');
     text(r.unit, 200);
     text(r.name, 200);
     text(r.notes, 500, true);
@@ -111,11 +112,12 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
     next.rooms = next.rooms.map((room, index) => {
       const prior = previousRooms[index];
       if (same(room, visible[index])) return prior;
-      if (prior.special && prior.enabled && !visible[index].enabled)
+      if (prior.enabled && !visible[index].enabled)
         throw Error('This room has no current approver. Contact the Venues administrator.');
-      check(assigned.has(prior.id) && !prior.special && typeof room.restricted === 'boolean' &&
-        same(room, { ...visible[index], restricted: room.restricted }), denied);
-      return { ...prior, restricted: room.restricted };
+      const policy = { restricted:room.restricted, ...(prior.special && { special:false }) };
+      check(assigned.has(prior.id) && typeof room.restricted === 'boolean' &&
+        same(room, { ...visible[index], ...policy }), denied);
+      return { ...prior, ...policy };
     });
   }
   const rooms = validateRooms(next.rooms, priorRooms, powerUsers, deployedIds);
@@ -197,6 +199,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
         ['Confirmed', 'Declined'].includes(b.status) && same({ ...b, status: prior.status }, prior);
       if (decision) {
         check(admin || assigned.has(b.room), 'Only an assigned room owner or administrator can decide this request.');
+        check(b.status !== 'Confirmed' || !bookingEnded(b), 'This booking has ended. You can only decline it.');
       } else {
         check(!prior || admin || prior.owner === user.email, 'Booking owner required.');
         check(admin || b.owner === user.email, 'You can only book for yourself.');
@@ -205,7 +208,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
         check(decision || (prior && b.status === 'Cancelled' && same({ ...b, status: prior.status }, prior)),
           'Invalid cancellation or decision.');
       } else {
-        if (room.special && b.kind === 'Booking')
+        if (roomPolicy(room) !== 'free' && b.kind === 'Booking')
           check(hasCurrentOwner(room, powerUsers),
             'This room has no current approver. Contact the Venues administrator.');
         check(room.enabled || b.kind !== 'Booking', 'This venue is closed to bookings.');
@@ -215,8 +218,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
             'Choose whole periods between 07:00 and 18:00.');
           // Older series can already be out of order. An amendment to a pending
           // occurrence must never substitute for a separate approval.
-          const pending = room.special || room.restricted !== false ||
-            (b.series && (prior?.status === 'Pending' || first.get(b.series)?.id !== b.id));
+          const pending = requiresApproval(room, b.series && first.get(b.series)?.id !== b.id, prior);
           check(b.status === (pending ? 'Pending' : 'Confirmed'),
             pending ? 'This booking requires approval.' : 'This booking is confirmed immediately.');
         }

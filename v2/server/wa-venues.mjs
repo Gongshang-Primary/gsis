@@ -1,5 +1,6 @@
-// V1 six-field notice plan. Approval of a matching Meta template and
+// Approval of a matching Meta template and
 // checking the latest booking are the dispatcher's responsibility.
+import { roomPolicy } from '../public/venue-time.js';
 import { period, periodCount } from '../public/lord-schedule.js';
 import { lseTeacher, noticeDirectory } from './wa-roster.mjs';
 const email = (v) =>
@@ -34,9 +35,15 @@ export function venueMembers(sql) {
 }
 
 // The room assignment alone grants no access after a role change.
+function currentOwners(room, members) {
+  return members.filter(m => m.role === 'power' && room?.owners?.includes(m.email)).map(m => m.email);
+}
 export function approvalOwners(booking, room, members) {
-  if (booking.kind !== 'Booking' || booking.status !== 'Pending' || !room?.special) return [];
-  return members.filter(m => m.role === 'power' && room.owners?.includes(m.email)).map(m => m.email);
+  return booking.kind === 'Booking' && booking.status === 'Pending' ? currentOwners(room, members) : [];
+}
+export function notifiedOwners(booking, room, members) {
+  if (booking.kind !== 'Booking' || booking.status !== 'Confirmed' || roomPolicy(room) !== 'notify') return [];
+  return currentOwners(room, members).filter(address => address !== booking.owner);
 }
 
 export function approvalFields(booking, room, requesterName) {
@@ -54,6 +61,11 @@ export function approvalFields(booking, room, requesterName) {
     start: boundary(booking.from,0), end: boundary(booking.to,-1),
     booking_suffix: encodeURIComponent(booking.id),
   };
+}
+
+export function cancellationFields(booking, room) {
+  const {venue, day, booking_suffix} = approvalFields(booking, room);
+  return {venue, day, time:booking.from + ' to ' + booking.to, reason:cancellationReason(booking), booking_suffix};
 }
 
 export function venueNotices({
@@ -85,7 +97,7 @@ export function venueNotices({
       // newly responsible reviewers, never repeat the requester's notice.
       const priorRoom = priorRooms.get(b.room);
       if (!priorRoom) continue;
-      if (priorRoom.special) for (const owner of priorRoom.owners || []) reviewers.delete(owner);
+      for (const owner of priorRoom.owners || []) reviewers.delete(owner);
       if (!reviewers.size) continue;
     }
     const until = Date.parse(b.date + 'T' + b.to + ':00+08:00');
@@ -103,16 +115,23 @@ export function venueNotices({
       recipients.add(address);
       onApproval?.(b, address, until);
     }
+    // An approval decision is not an immediate booking. Reassigning a
+    // room must not replay every confirmed reservation to its new owner.
+    const moved = old && old.room !== b.room;
+    const notified = new Set(event === 'booked' || event === 'amended' || moved ? notifiedOwners(b, room, members) : []);
+    for (const address of notified) recipients.add(address);
     for (const address of recipients) {
       const recipient = resolve(address, true);
       if (!recipient) {
         missing('Missing, inactive or ambiguous contact or mobile.', address);
         continue;
       }
-      const approval = reviewers.has(address);
-      const fields = approval ? approvalFields(b, room, lseTeacher(contacts,b.owner)?.name) : {
+      const templateKey = reviewers.has(address) ? 'venue_approval'
+        : notified.has(address) ? 'venue_owner' : reason ? 'venue_cancellation' : 'venue_booking';
+      const fields = templateKey === 'venue_cancellation' ? cancellationFields(b,room)
+        : templateKey !== 'venue_booking' ? approvalFields(b, room, lseTeacher(contacts,b.owner)?.name) : {
         recipient_name: recipient.name,
-        event: reason ? 'cancelled because ' + reason : event,
+        event,
         venue: room.unit || room.name,
         date: b.date,
         status: b.status,
@@ -120,8 +139,8 @@ export function venueNotices({
       };
       jobs.push({
         key: ['venues', b.id, revision, event || 'assigned', recipient.id].map((x) => encodeURIComponent(x)).join(':'),
-        templateKey: approval ? 'venue_approval' : 'venue_booking',
-        ...(approval && {ruleKey:'venue_booking'}),
+        templateKey,
+        ...(templateKey !== 'venue_booking' && {ruleKey:'venue_booking'}),
         date: b.date,
         recipient,
         fields,

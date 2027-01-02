@@ -8,7 +8,7 @@ import {
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { unitKey } from './venue-fields.js';
-import { firstOccurrences, interval, spaceMatcher, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
+import { bookingEnded, firstOccurrences, interval, spaceMatcher, requiresApproval, roomPolicy, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
   today,
@@ -115,7 +115,16 @@ export function roomSettingsImport(current, deployedIds, matrix) {
 const slots = Array.from({ length: periodCount }, (_, i) => ({ from: clock(i), to: clock(i + 1) }));
 const options = (key) => slots.map((slot, i) => [slot[key], 'P' + i + ' · ' + slot[key]]);
 const display = (key, time) => options(key).find(([value]) => value === time)?.[1] || time;
-const approval = (r) => r?.restricted !== false || r.special;
+const policies = [
+  ['approval', 'Require owner approval'],
+  ['notify', 'Confirm and notify owners'],
+];
+const policyLabel = (r) => policies.find(([id]) => id === roomPolicy(r))?.[1] || 'No owner';
+const policyHelp = {
+  free: 'Every available date confirms immediately, including repeats.',
+  notify: 'The first date confirms immediately and appears in Owner notices. Later dates require approval.',
+  approval: 'An owner or administrator must approve each date, including the first.',
+};
 const tone = (label) =>
   ({ Booked: 'confirmed', Pending: 'pending', Timetable: 'tt', Buffer: 'buffer', Closed: 'closed' })[label];
 const matchesRoom = (r, search) => {
@@ -186,8 +195,10 @@ export function mount(root, ctx) {
     notice.hidden = !message;
     if (notice.textContent !== message) notice.textContent = message;
   }
-  let refreshGrid, refreshDialog;
+  let refreshGrid, refreshDialog, refreshNotices;
   function checkDay() {
+    refreshNotices?.();
+    if (reviewing && pendingReviewLink && bookingEnded(pendingReviewLink)) draw();
     const day = today();
     if (day === clockDay) return;
     if (refreshDialog) refreshDialog();
@@ -282,8 +293,8 @@ export function mount(root, ctx) {
     const fields = [
       ['unit', 'Unit number', 'text', { readOnly: fixed, required: true }],
       ['name', 'Venue name', 'text', { readOnly: fixed, required: true }],
-      ['restricted', 'Always require approval', ['No', 'Yes']],
-      ['special', 'Special venue', ['No', 'Yes']],
+      ['ownership', 'Room ownership', [['none','No owner'],['assigned','Assigned owners']]],
+      ['policy', 'Booking policy', policies],
       ['enabled', 'Open for bookings', ['No', 'Yes']],
       ['capacity', 'Capacity (0 if unknown)', 'number', { min: 0 }],
       ['buffer', 'Buffer (minutes)', 'number', { min: 0, max: 180 }],
@@ -310,17 +321,21 @@ export function mount(root, ctx) {
       fields,
       {
         ...(row || blankRoom()),
-        special: row?.special ? 'Yes' : 'No',
-        restricted: row && approval(row) ? 'Yes' : 'No',
+        ownership: roomPolicy(row) === 'free' ? 'none' : 'assigned',
+        policy: roomPolicy(row) === 'notify' ? 'notify' : 'approval',
         enabled: row?.enabled ? 'Yes' : 'No',
       },
       (v) =>
         save((data) => {
           const target = row ? data.rooms.find((r) => r.id === row.id) : blankRoom();
-          Object.assign(target, v, {
-            restricted: v.restricted === 'Yes',
-            special: v.special === 'Yes',
-            owners: choices.filter((box) => box.checked).map((box) => box.value),
+          const {ownership, policy, ...settings} = v;
+          const assigned = ownership === 'assigned';
+          const selected = assigned ? choices.filter(box => box.checked).map(box => box.value) : [];
+          if (assigned && !selected.length) throw Error('Select at least one Venues Power User or choose No owner.');
+          Object.assign(target, settings, {
+            restricted: assigned && policy === 'approval',
+            special: false,
+            owners: selected,
             enabled: v.enabled === 'Yes',
             capacity: Number(v.capacity),
             buffer: Number(v.buffer),
@@ -338,36 +353,38 @@ export function mount(root, ctx) {
       inputs.unit.form.onsubmit = (event) => event.preventDefault();
       return;
     }
-    inputs.special
-      .closest('label')
-      .after(
-        el(
-          'p',
-          'Special venues always require approval and need a Power User as room owner. For other rooms, weekly repeats require approval after the first date.',
-          'helper',
-        ),
-        owners,
-      );
-    const setSpecial = () => {
-      inputs.restricted.disabled = inputs.special.value === 'Yes';
-      if (inputs.restricted.disabled) inputs.restricted.value = 'Yes';
+    const guidance = el('p', '', 'helper');
+    guidance.setAttribute('aria-live', 'polite');
+    const policyField = inputs.policy.closest('label');
+    policyField.after(guidance, owners);
+    const update = () => {
+      const assigned = inputs.ownership.value === 'assigned';
+      inputs.policy.disabled = !assigned;
+      policyField.hidden = owners.hidden = owners.disabled = !assigned;
+      guidance.textContent = policyHelp[assigned ? inputs.policy.value : 'free'];
+      if (!assigned && row?.owners?.length)
+        guidance.textContent += ' Saving removes the current owners. Existing bookings keep their status.';
     };
-    inputs.special.addEventListener('change', setSpecial);
-    setSpecial();
+    inputs.ownership.addEventListener('change', update);
+    inputs.policy.addEventListener('change', update);
+    update();
     if (fixed) inputs.unit.closest('label').before(el('p', 'Deploy sets the unit number and venue name.'));
   }
   function editPolicy(r) {
-    form(
+    const {policy} = form(
       'Booking policy',
-      [['restricted', 'Always require approval', ['No', 'Yes']]],
-      { restricted: r.restricted === false ? 'No' : 'Yes' },
+      [['policy', 'Booking policy', policies]],
+      { policy: roomPolicy(r) },
       (v) =>
         save((data) => {
-          data.rooms.find((x) => x.id === r.id).restricted = v.restricted === 'Yes';
+          const target = data.rooms.find((x) => x.id === r.id);
+          target.restricted = v.policy === 'approval';
+          if (target.special) target.special = false;
         }, 'Booking policy saved.'),
-    )
-      .restricted.closest('label')
-      .before(el('p', roomLabel(r)), el('p', 'Dates after the first in a series require approval.'));
+    );
+    const help = el('p', policyHelp[policy.value], 'helper');
+    policy.closest('label').before(el('p', roomLabel(r)), help);
+    policy.onchange = () => { help.textContent = policyHelp[policy.value]; };
   }
   function setupHint(visible) {
     if (!visible.length && published()) return 'No rooms are listed in the published Deploy plan.';
@@ -445,9 +462,9 @@ export function mount(root, ctx) {
       owner: ctx.user.email,
       ...draft,
     };
-    const review = regular && b?.series && (b.status === 'Pending' ||
-      ctx.data.approvalOnAmend?.includes(b.id) || firstOccurrences(ctx.data.bookings).get(b.series)?.id !== b.id);
-    const pending = (id, n = 0) => regular && (approval(room(id)) || review || n > 0);
+    const later = regular && b?.series && (ctx.data.approvalOnAmend?.includes(b.id) ||
+      firstOccurrences(ctx.data.bookings).get(b.series)?.id !== b.id);
+    const pending = (id, n = 0) => regular && requiresApproval(room(id), later || n > 0, b);
     const action = (id) => (pending(id) ? 'Request approval' : 'Save');
     const inputs = form(
       b ? 'Amend ' + kind.toLowerCase() : regular ? 'Book venue' : 'Add ' + kind.toLowerCase(),
@@ -488,7 +505,7 @@ export function mount(root, ctx) {
           },
           pending(v.room)
             ? 'Submitted for approval.'
-            : regular && occurrences > 1
+            : occurrences > 1 && pending(v.room, 1)
               ? 'First date confirmed. Later dates submitted for approval.'
               : 'Booking saved.',
           () => {
@@ -530,13 +547,15 @@ export function mount(root, ctx) {
       const update = () => {
         const count = Number(inputs.repeat?.value || 1);
         inputs.room.form.querySelector('button.primary').textContent = action(inputs.room.value);
-        result.textContent = review
+        result.textContent = (later || b?.status === 'Pending') && pending(inputs.room.value)
           ? 'Changes to this occurrence need approval.'
           : pending(inputs.room.value)
             ? 'Approval required for each date.'
             : count > 1
-              ? 'The first date confirms immediately. Later dates require approval.'
-              : 'Confirms immediately if available.';
+              ? policyHelp[roomPolicy(room(inputs.room.value))]
+              : roomPolicy(room(inputs.room.value)) === 'notify'
+                ? 'Confirms immediately if available. The booking appears in Owner notices.'
+                : 'Confirms immediately if available.';
         if (b?.series) result.textContent += ' Keep the first occurrence ahead of all later dates.';
         const clashes = reviewSeries(seriesReview, inputs, count, pending);
         if (inputs.repeat) inputs.repeat.setCustomValidity(clashes ? 'Resolve the marked dates before booking.' : '');
@@ -619,6 +638,7 @@ export function mount(root, ctx) {
       status === 'Cancelled' ? (series ? 'Cancel series' : 'Cancel booking') : verb,
       async () => {
         if (stale || ctx.revision !== revision) requireReview();
+        if (status === 'Confirmed' && bookingEnded(b)) throw Error('This booking has ended. You can only decline it.');
         try {
           await save(data => {
             for (const item of data.bookings) if (ids.has(item.id)) item.status = status;
@@ -789,7 +809,7 @@ export function mount(root, ctx) {
       rows.set(r.id, tr);
       label.scope = 'row';
       label.append(el('span', r.name, 'venue-name'));
-      if (approval(r)) label.append(el('span', 'Approval required', 'venue-name'));
+      if (requiresApproval(r)) label.append(el('span', 'Approval required', 'venue-name'));
       tr.append(label);
       for (const i of slots.keys()) {
         const cell = button('', () => choose(r, i));
@@ -882,8 +902,9 @@ export function mount(root, ctx) {
       summary.replaceChildren(el('strong', r ? roomLabel(r) : 'Choose a room'));
       if (r) {
         summary.append(el('div', date + ' · ' + periodRange({ from, to })));
-        if (approval(r)) summary.append(el('strong', 'Approval required'));
-        else if (repeating) summary.append(el('strong', 'Approval required after the first date'));
+        if (requiresApproval(r)) summary.append(el('strong', 'Approval required'));
+        else if (repeating && requiresApproval(r, true)) summary.append(el('strong', 'Approval required after the first date'));
+        else if (roomPolicy(r) === 'notify') summary.append(el('strong', 'Confirm and notify owners'));
         if (r.capacity) summary.append(el('div', 'Capacity ' + r.capacity));
         if (r.notes) summary.append(el('p', r.notes));
         if (repeating && validWeeks) {
@@ -1086,6 +1107,7 @@ export function mount(root, ctx) {
   // and room assignment determine whether this view can offer a decision.
   const links = new URLSearchParams(location.search).getAll('booking');
   let reviewing = links.length > 0;
+  let pendingReviewLink;
   function leaveReview() {
     if (!reviewing) return;
     reviewing = false;
@@ -1096,7 +1118,7 @@ export function mount(root, ctx) {
   function approvalButtons(b, conflict) {
     const r = room(b.room);
     if (b.status !== 'Pending' || !canApprove(r)) return [];
-    const approve = r?.enabled && button('Approve', () => decide(b, 'Confirmed'), 'primary');
+    const approve = r?.enabled && !bookingEnded(b) && button('Approve', () => decide(b, 'Confirmed'), 'primary');
     if (approve && conflict(b)) {
       approve.disabled = true;
       approve.title = approvalBlocked;
@@ -1104,6 +1126,9 @@ export function mount(root, ctx) {
     }
     return [approve, button('Decline', () => decide(b, 'Declined'))];
   }
+  const notifyRoom = r => ctx.user.role === 'power' && canApprove(r) && roomPolicy(r) === 'notify';
+  const ownerNotice = b => b.kind === 'Booking' && b.status === 'Confirmed' &&
+    notifyRoom(room(b.room)) && !bookingEnded(b);
   function review(dates, conflict) {
     const id = links[0];
     const valid = links.length === 1 && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
@@ -1113,10 +1138,12 @@ export function mount(root, ctx) {
       r &&
       b.status === 'Pending' &&
       canApprove(r) &&
-      Date.parse(b.date + 'T' + b.to + ':00+08:00') > Date.now();
+      !bookingEnded(b);
+    pendingReviewLink = pending ? b : null;
     const own = b && b.owner === ctx.user.email;
     const card = el('section', null, 'card');
-    if (!pending && !own) {
+    const ownerView = b && ownerNotice(b);
+    if (!pending && !own && !ownerView) {
       tab = 'Book a venue';
       card.append(
         el('h2', 'Booking unavailable'),
@@ -1127,8 +1154,8 @@ export function mount(root, ctx) {
       );
       return card;
     }
-    tab = pending ? 'Approvals' : 'My bookings';
-    const heading = el('h2', pending ? 'Review booking' : 'Your booking');
+    tab = pending ? 'Approvals' : own ? 'My bookings' : 'Owner notices';
+    const heading = el('h2', pending ? 'Review booking' : own ? 'Your booking' : 'Confirmed booking');
     card.append(heading, bookingSummary(b));
     if (b.status === 'Pending' && conflict(b)) card.append(clashBadge(), el('p', approvalBlocked));
     if (pending && !r.enabled) card.append(el('p', 'This room is closed. You can only decline this request.'));
@@ -1151,12 +1178,24 @@ export function mount(root, ctx) {
     // Deploy can retire the last visible room assigned to a Power User.
     // They can still decline a pending request in the authorised projection.
     const pendingReview = dates.some(b => b.kind === 'Booking' && b.status === 'Pending' && canApprove(room(b.room)));
+    const notices = dates.filter(ownerNotice);
+    let badge;
+    refreshNotices = notices.length ? () => {
+      const remaining = notices.filter(ownerNotice);
+      if (remaining.length === notices.length) return;
+      if (tab === 'Owner notices') return draw();
+      notices.splice(0, notices.length, ...remaining);
+      badge.textContent = String(notices.length);
+      badge.hidden = !notices.length;
+      badge.parentElement.setAttribute('aria-description', notices.length + ' current or upcoming confirmed bookings');
+    } : null;
     const tabs = [
       'Book a venue',
       'My bookings',
       'Room dashboard',
       ...(admin ? ['All bookings'] : []),
       ...(admin || visible.some(canApprove) || pendingReview ? ['Approvals'] : []),
+      ...(visible.some(notifyRoom) || notices.length ? ['Owner notices'] : []),
       ...(admin ? ['Room settings'] : []),
     ];
     if (!tabs.includes(tab)) tab = 'Book a venue';
@@ -1171,6 +1210,12 @@ export function mount(root, ctx) {
           draw();
           nav.querySelector('[aria-current]').focus({ preventScroll: true });
         });
+        if (name === 'Owner notices' && notices.length) {
+          badge = el('span', String(notices.length), 'badge confirmed');
+          badge.setAttribute('aria-hidden', 'true');
+          item.setAttribute('aria-description', notices.length + ' current or upcoming confirmed bookings');
+          item.append(' ',badge);
+        }
         if (tab === name) item.setAttribute('aria-current', 'page');
         return item;
       }),
@@ -1205,8 +1250,7 @@ export function mount(root, ctx) {
         ['link', 'Shared space', null, (r) => room(r.link)?.unit || ''],
         ['notes', 'Booking conditions'],
         ['source', 'Source', null, (r) => (deployed(r.id) ? 'Deploy' : 'Local')],
-        ['restricted', 'Always require approval', null, (r) => (approval(r) ? 'Yes' : 'No')],
-        ['special', 'Special venue', null, (r) => (r.special ? 'Yes' : 'No')],
+        ['policy', 'Booking policy', null, policyLabel],
         ['owners', 'Room owners', null, (r) => (r.owners || []).join(', ')],
         [
           'actions',
@@ -1312,6 +1356,7 @@ export function mount(root, ctx) {
         ['name', 'Venue'],
         ['state', 'Availability', (r) => el('strong', r.state)],
         ['capacity', 'Capacity', null, (r) => r.capacity || ''],
+        ['policy', 'Booking policy', null, policyLabel],
         ['schedule', 'Occupied times'],
         ['buffer', 'Buffer (min)'],
         ['notes', 'Booking conditions'],
@@ -1322,7 +1367,7 @@ export function mount(root, ctx) {
             actions(
               r.state === 'Available' && button('Book', () => editBooking(r)),
               admin && button('Settings', () => editRoom(r)),
-              !admin && !r.special && canApprove(r) && button('Booking policy', () => editPolicy(r)),
+              !admin && canApprove(r) && button('Booking policy', () => editPolicy(r)),
             ),
         ],
       ]);
@@ -1385,7 +1430,9 @@ export function mount(root, ctx) {
         }),
       );
     }
-    if (visible.some((r) => r.enabled))
+    if (tab === 'Owner notices') {
+      board.tabs.append(el('p', 'Current and upcoming confirmations for rooms you manage. No decision is needed. Check Approvals for requests.'));
+    } else if (visible.some((r) => r.enabled))
       tools.append(button('Book venue', () => editBooking(visible.find((r) => r.enabled)), 'primary'));
     const notice = el('p');
     notice.setAttribute('role', 'status');
@@ -1393,7 +1440,7 @@ export function mount(root, ctx) {
     renderBookings();
     function renderBookings() {
       const current = today();
-      const entries = dates
+      const entries = (tab === 'Owner notices' ? notices : dates)
         .filter((b) =>
           tab === 'My bookings'
             ? b.owner === ctx.user.email &&
@@ -1411,6 +1458,7 @@ export function mount(root, ctx) {
       function emptyMessage() {
         if (entries.length) return 'No bookings match the column filters. Clear the filters in the column headings.';
         if (tab === 'Approvals') return 'No bookings await your approval.';
+        if (tab === 'Owner notices') return 'No current or upcoming confirmations for these rooms.';
         if (tab === 'All bookings') return 'There are no bookings.';
         return dates.some((b) => b.owner === ctx.user.email)
           ? 'No bookings match these filters. Select Clear filters to see all your bookings.'
@@ -1435,7 +1483,7 @@ export function mount(root, ctx) {
           'actions',
           'Actions',
           (b) => {
-            if (!active(b) || (b.kind !== 'Booking' && !admin)) return '';
+            if (tab === 'Owner notices' || !active(b) || (b.kind !== 'Booking' && !admin)) return '';
             const editable = admin || b.owner === ctx.user.email;
             return actions(
               ...approvalButtons(b, conflict),

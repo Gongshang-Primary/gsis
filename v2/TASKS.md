@@ -1,5 +1,13 @@
 # GSiS V2 task register
 
+## SRC 283 to 286 · Room owners and live messaging · 2 January 2027 SGT
+
+Model: Codex. The [owner task](../docs/coordination/tasks/v2-venue-owners-419.md) follows [PR 419](https://github.com/Gongshang-Primary/gsis/pull/419). No owner confirms all available dates. Confirm and notify owners confirms the first and holds later repeats. Require owner approval holds each date. An existing pending request keeps its status when the policy changes. Only a current assigned owner or Admin can decide it.
+
+Meta confirmed the approval and timetable cancellation templates in Gongshang Primary. Venue notices in the app are independent of provider approval. Do not claim that automatic dispatch is active or a message was delivered without the corresponding evidence. [Dot 418A](https://docs.google.com/document/d/15y3RLRg9VvZpEjWzLgikpIm1LfRgUZFOuyoy8KFFSKo/edit) tracks the live check. No school data import or legacy handover.
+
+[PR 418](https://github.com/Gongshang-Primary/gsis/pull/418) is live at version 182. [CI](https://github.com/Gongshang-Primary/gsis/actions/runs/53236993553) passed 2095 service and 837 browser checks and four regression groups. Public asset verification passed. Signed in UAT is separate.
+
 ## SRC 282 · Venues register and date filters · 2 January 2027 SGT
 
 Model: Codex. Dot 417B confirmed the year filter lost focus after the first digit. Both date fields now keep native input through the full year. A local reproduction also allowed a duplicate booking after Deploy replaced a room identifier. Use the same ID first, a unique unit or one previously open candidate second. Leave an ambiguous replacement closed without borrowing owners. Test active holds, cancellation with an empty register, old closures and reciprocal links. See the [Venues handoff](../docs/coordination/tasks/v2-venue-identity-418.md). No production bookings changed.

@@ -68,6 +68,10 @@ function fixture(t) {
 test('A rejected reorder writes no revision or decision and only a fresh explicit approval is audited', async (t) => {
   const { admin, call, rooms } = fixture(t);
   const user = { role: 'user', email: 'requester@gsps.edu.sg' };
+  const owner='owner@gsps.edu.sg';
+  const access=(await call(admin,'state')).access;
+  await call(admin,'members',{revision:access.revision, operation:'add', role:'power', emails:owner});
+  rooms[0].owners=[owner];
   rooms[0].restricted = false;
   await call(admin, 'save', { revision: 0, data: { rooms, bookings: [] } });
   const first = {
@@ -75,7 +79,8 @@ test('A rejected reorder writes no revision or decision and only a fresh explici
     kind: 'Booking', status: 'Confirmed', date: '2099-01-05', from: '08:00', to: '08:30', size: 4, purpose: 'Practice',
   };
   const later = { ...first, id: crypto.randomUUID(), date: '2099-01-12', status: 'Pending' };
-  const hold = await call(user, 'save', { revision: 1, data: { rooms, bookings: [first, later] } });
+  const visible=(await call(user,'state')).data.rooms;
+  const hold = await call(user, 'save', { revision: 1, data: { rooms:visible, bookings: [first, later] } });
   assert.equal(hold.revision, 2);
   hold.data.bookings[0].date = '2099-01-19';
   const blocked = await call(user, 'save', { revision: 2, data: hold.data });
@@ -86,7 +91,7 @@ test('A rejected reorder writes no revision or decision and only a fresh explici
   assert.deepEqual(reviewed.data.bookings, [first, later]);
   assert.deepEqual(reviewed.history.map(entry => entry.action), ['save', 'save']);
   const amended = { ...later, purpose: 'Updated practice' };
-  const change = await call(user, 'save', { revision: 2, data: { rooms, bookings: [first, amended] } });
+  const change = await call(user, 'save', { revision: 2, data: { rooms:visible, bookings: [first, amended] } });
   assert.equal(change.revision, 3);
   reviewed.data.bookings[1].status = 'Confirmed';
   assert.equal((await call(admin, 'save', { revision: 2, data: reviewed.data })).status, 409);
@@ -113,7 +118,7 @@ test('Thirty staff requests for a shared room leave one booking and 29 stale rev
   const requests = staff.map(({ email }, i) => ({
     id: crypto.randomUUID(),
     kind: 'Booking',
-    status: 'Pending',
+    status: 'Confirmed',
     date: '2098-12-31',
     series: '',
     room: rooms[i % 2].id,
