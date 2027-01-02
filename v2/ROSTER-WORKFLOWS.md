@@ -4,6 +4,18 @@
 
 Reference build [dd51f4a2](https://github.com/Gongshang-Primary/gsis/tree/dd51f4a2d0147ae0f6c1a75f6ef4877b41da153f/roster-update/public). This is a source inspection and a checklist for a signed in reviewer. A matching tile does not prove the workflow works. Record each path as passed, blocked, changed or missing with build, role and evidence. Use disposable data in an isolated environment for mutations. Stop before any write during production inspection.
 
+## Absence intake before relief cutover
+
+The school must first approve one intake channel, a start time in Singapore and a named duty team. Until then use the existing route. Classic remains official for relief. Never ask a teacher to report twice.
+
+With the Worker binding `ROSTER_MODE=intake`, open Report Absence. Save the absence once. Check My save receipts and reopen Manage my absences. Use the same report for a correction or cancellation. A receipt records a save only. Tell the duty officer directly about urgent changes. V2 sends no absence or cover alerts in this phase.
+
+Before the next school day, before each Classic run and after any late change, the duty officer opens Manage school-wide absences, selects a single date, refreshes and downloads the private duty register. Keep it only in the approved school location. Check date, revision, total and report IDs against the previous register and Classic. Verify changed periods, notes, moved dates and missing IDs against the saved reports. An absent ID can mean a move or cancellation. Unknown hours need manual review. A second officer checks exceptions and the final totals. Record the revision, time and reviewer. Refresh before release and repeat if anything changed. Only transfer confirmed changes when the school has authorised that bridge. No automated copying or messages.
+
+The binding pauses the draft scheduler, Apply to Roster, relief saves, peer requests, duty mail, Roster messaging and shared WhatsApp menu replies. Due Roster jobs become blocked and cannot replay. Venue notices remain independent. Review pending jobs, mail and any in flight delivery before changing mode. Private STAPLER planning stays available to managers. Existing reports and receipts stay in the same store. Do not test operational changes on real plans.
+
+Before enabling intake, preserve and rehearse a current backup, reconcile the existing register and receipts, check normal teacher access, verify the banner and paused scheduler, and obtain release and intake approval. If a check fails, stop new submissions and reconcile the final delta before returning intake to the existing route. Keep the pause in place until the school approves resuming operations. Removing the binding or setting it to `full` resumes normal behaviour. Never roll back by replacing the school database.
+
 ## Staff and duty workflows
 
 The [original allocation guide](../roster-update/public/roster-learning.js) includes [personal calculations](../roster-update/public/roster-calculations.js), ordered rules and a prompt for reading the log. V2 How relief works keeps these on one page. My calculations uses the same account and dated quota request as Relief calculations. The guide does not permit editing or applying R. Missing publication evidence is not a zero. Personal figures and duty history are excluded from the copy prompt. The log is the evidence for a past choice. Keep any completion rate unavailable without verified completion records.

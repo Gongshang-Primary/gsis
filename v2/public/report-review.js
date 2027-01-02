@@ -22,7 +22,7 @@ export function instructionGroups(lessons, notes) {
   return result;
 }
 
-function instructionTable(draft, starts, changed) {
+function instructionTable(draft, starts, changed, intakeOnly) {
   const wrap = el('div', null, 'review-table');
   const table = el('table');
   table.setAttribute('aria-label', 'Relief instructions');
@@ -59,7 +59,7 @@ function instructionTable(draft, starts, changed) {
       cell.append(text,noteCounter(text).counter);
     }
   }
-  wrap.append(table,el('p',instructionDelivery,'hint'));
+  wrap.append(table,el('p',intakeOnly ? 'Saved with your report for the duty team. No message is sent.' : instructionDelivery,'hint'));
   return wrap;
 }
 
@@ -172,7 +172,8 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       panel.dispatchEvent(new Event('input',{bubbles:true}));
     });
     const own = button('Own arrangements', choose);
-    toolbar.append(skip, own);
+    toolbar.append(skip);
+    if (!ctx.intakeOnly) toolbar.append(own);
     const content = el('div');
     const status = el('p', null, 'hint');
     status.setAttribute('role', 'status');
@@ -294,11 +295,11 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       own.hidden = !active.lessons.length;
       submit.disabled = false;
       status.textContent = active.message || (active.lessons.length ? '' : 'No lessons need relief instructions.');
-      if (active.lessons.some(l=>l.shared))
+      if (!ctx.intakeOnly && active.lessons.some(l=>l.shared))
         status.append(el('p','Shared lessons need cover only when all their teachers are confirmed absent. Each teacher can add instructions. Choose one colleague per shared period.'));
       content.replaceChildren();
       earlierDrafts();
-      if (active.lessons.length) content.append(instructionTable(active, starts, remember));
+      if (active.lessons.length) content.append(instructionTable(active, starts, remember, ctx.intakeOnly));
       describe();
     }
 
@@ -608,7 +609,7 @@ export async function editReportInstructions(ctx, row, starts, command, refresh)
     }
     const {general,label}=generalField(row);
     panel.replaceChildren(el('p', 'Only lesson instructions go to relief teachers. Leave a field blank to clear it.'),
-      instructionTable({lessons:view.lessons,notes}, starts, () => {}), label,
+      instructionTable({lessons:view.lessons,notes}, starts, () => {}, ctx.intakeOnly), label,
       el('p', 'The general note stays with the absence report. Saving does not send a request or confirm relief.'),
       choices);
     // A report-wide omission cannot override started or confirmed periods.

@@ -660,7 +660,7 @@ test('Reassigning a pending room back before dispatch leaves one approval and on
   assert.deepEqual(jobs().map(j=>j.status),['blocked','cancelled','cancelled','blocked']);
 });
 
-for (const scenario of ['current','cancelled','revoked','changed requester']) {
+for (const scenario of ['current','intake','cancelled','revoked','changed requester']) {
   test('Room rename refreshes only eligible queued notices: '+scenario, async t=>{
     const {school,sql,call}=fixture(t);
     const {venueTemplate,venueApprovalTemplate}=await import('../server/wa-catalog.mjs');
@@ -686,6 +686,7 @@ for (const scenario of ['current','cancelled','revoked','changed requester']) {
     room.unit='B1';
     room.name='New Lab';
     if (scenario==='cancelled') data.bookings[0].status='Cancelled';
+    if (scenario==='intake') school.env.ROSTER_MODE='intake';
     if (scenario==='revoked') sql.exec('DELETE FROM module_members WHERE email=?',replacement);
     if (scenario==='changed requester') sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.directoryName','Different') WHERE staff='staff'");
     sql.exec("INSERT INTO suite_documents VALUES('venues',?)",JSON.stringify(data));
@@ -697,7 +698,7 @@ for (const scenario of ['current','cancelled','revoked','changed requester']) {
       return ok();
     });
     const requester=['6580000000','B1'], approval=['6580000021','B1 · New Lab'];
-    assert.deepEqual(rendered.sort(),scenario==='current' ? [requester,approval] : scenario==='revoked' ? [requester] : []);
+    assert.deepEqual(rendered.sort(),['current','intake'].includes(scenario) ? [requester,approval] : scenario==='revoked' ? [requester] : []);
   });
 }
 

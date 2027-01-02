@@ -779,7 +779,7 @@ export function mount(root, ctx) {
   let warningTimer, warningCache;
   function rosterWarnings() {
     clearTimeout(warningTimer);
-    if (offline || !(admin || power || canPublish(today()))) {
+    if (offline || ctx.intakeOnly || !(admin || power || canPublish(today()))) {
       warningCache = undefined;
       return;
     }
@@ -1305,7 +1305,8 @@ export function mount(root, ctx) {
       ctx.rosterInbox ?? (admin || power),
       !!ctx.exchange,
       admin,
-    );
+    ).filter(item=>!ctx.intakeOnly || ['Report','Mine','Absences','Health'].includes(item.key) ||
+      (item.key==='Stapler' && (power || admin)));
     if (offline) {
       ctx.offlineDate = date;
       const tabs = [
@@ -1332,7 +1333,12 @@ export function mount(root, ctx) {
       checkDay();
       const back = document.querySelector('#rosterHome');
       if (back) back.onclick = () => go('Home');
-      if (tab !== 'Home') breadcrumb(ui, items, tab, go);
+      if (ctx.intakeOnly) {
+        if (tab==='Home') tab='Report';
+        ui.tabs.append(...items.map(({key,label})=>button(key==='Stapler' ? 'STAPLER drafts' : label,
+          ()=>go(key),key===tab ? 'primary' : '')));
+        ui.tools.before(el('p','Absence intake only. A receipt confirms your report. Classic handles relief. No cover requests or messages are sent here.','banner'));
+      } else if (tab !== 'Home') breadcrumb(ui, items, tab, go);
     }
     ui.tools.replaceChildren(requiredDate('Roster date', () => date, (d) => changeDate(d, tab==='Stapler' ? {staplerMode:'open'} : draft)));
     rosterWarnings();
@@ -1347,7 +1353,7 @@ export function mount(root, ctx) {
       if (tab === 'Absences' && draft.until) reportView.until = draft.until;
       if (tab === 'Report') activeReport = draft;
       absenceCalendar(ctx, ui, date, changeDate, tab, reportView.until, draft, reportView);
-      if (tab === 'Mine') myReleases(ctx, ui, render);
+      if (tab === 'Mine' && !ctx.intakeOnly) myReleases(ctx, ui, render);
       return;
     }
     if (!offline && tab === 'Stapler') {

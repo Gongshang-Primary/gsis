@@ -135,3 +135,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Write and search instructions
 
 [Planning notes](v2-stapler-write-instructions-470.md) supports private dates and team duties without a file. Saved notes stay out of relief messages.
+
+### 2 January 2027 · Intake phase
+
+[Separate absence intake from relief and reconcile by report ID](v2-absence-intake-471.md)

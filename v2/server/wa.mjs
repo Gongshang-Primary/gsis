@@ -1,4 +1,5 @@
 import { configuredSchoolDay } from './suite-roster-days.mjs';
+import { intakeOnly, intakeMessage } from './roster-mode.mjs';
 import { publicationAuthors } from './roster-allocation-log.mjs';
 import { dutyAudience, linkedPublication, uniqueAccounts } from './roster-duty-accounts.mjs';
 import { lessonLabel } from '../public/roster-arrangements.js';
@@ -225,6 +226,7 @@ export async function whatsapp(school, user, body, send = fetch) {
   if (!body || body.expectedActor !== email || !role || suite.role('roster', email) !== role)
     throw new Problem('Access changed.', 403);
   const op = body.operation;
+  if (intakeOnly(env) && !['state','rosterWarnings'].includes(op)) throw new Problem(intakeMessage,409);
   if (op === 'publicationPreview' || op === 'dailyNotices' || op === 'dailySend' || op === 'dailyBatch')
     return dailyNotices(school, user, body, Date.now());
   if (op === 'rosterWarnings') return rosterWarnings(sql, user);
@@ -658,7 +660,7 @@ export async function dispatch(school, send = fetch, now = Date.now()) {
     school.lastNoticeTick = tick;
     if (tick % 60 === 0) recover(sql, now);
     else sql.exec('DELETE FROM wa_retry WHERE expires<=?', now);
-    timedNotices(sql, now);
+    if (!intakeOnly(env)) timedNotices(sql, now);
   }
   const rows = [
     ...sql.exec(
@@ -674,6 +676,12 @@ export async function dispatch(school, send = fetch, now = Date.now()) {
       const row = first(sql, "SELECT payload FROM wa_jobs WHERE id=? AND status='queued'", id);
       if (!row) continue;
       const job = JSON.parse(row.payload);
+      // A due job from an earlier release must not replay after intake.
+      // Venue bookings use this same outbox and continue independently.
+      if (intakeOnly(env) && !(job.bookingId && job.templateKey?.startsWith('venue_'))) {
+        finish(sql,id,{status:'blocked',detail:intakeMessage});
+        continue;
+      }
       if (!valid(sql, job, Math.max(now,Date.now()))) {
         finish(sql, id, {
           status: 'cancelled',
@@ -867,6 +875,7 @@ export function verifiedUrgentSender(sql, from, date) {
 // Only trusted, deduplicated webhook events reach this transaction.
 export function inboxAlert(school, event) {
   const { sql, env } = school;
+  if (intakeOnly(env)) return;
   if (!ready(env) || !config(sql).enabled) return;
   const now = Date.now(),
     date = singapore(now);

@@ -286,6 +286,7 @@ async function start() {
     });
     ctx.dailyReport = input => api('daily-report',{revision:ctx.revision,...input,expectedActor:user.email});
     ctx.rosterHealth = () => api('health');
+    ctx.intakeRegister = reviewDate => api('intake-register',{reviewDate,expectedActor:user.email,expectedRole:user.role});
     ctx.schedulerArchive = (month,before,kind) => api('scheduler-archive',{month,before,kind,expectedActor:user.email,expectedRole:user.role});
     ctx.teacherPattern = (date,teacher,type) => api('timetable',{date,teacher,type,weekly:true,
       ...(type==='mine' && {daily:true,expectedRole:user.role}),expectedActor:user.email});

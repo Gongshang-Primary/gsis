@@ -6,6 +6,7 @@ import { quotaInputs } from '../public/roster-quota.js';
 import { Problem } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
 import { draftWindow, nextDraftAlarm } from './suite-roster-scheduler.mjs';
+import { intakeOnly } from './roster-mode.mjs';
 
 function administrator(user) {
   if (user.role !== 'admin') throw new Problem('Administrator access required.', 403);
@@ -38,10 +39,10 @@ export function importBaseline(sql, previous, user, command) {
 
 // Only aggregate counts and scheduling evidence leave this endpoint.
 // Never return a report, log text, staff identifier or a contact detail.
-export function rosterHealth(sql,user,revision,now=Date.now()) {
+export function rosterHealth(sql,user,revision,now=Date.now(),env) {
   administrator(user);
   const tables = new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('roster_slots','suite_roster_data','roster_report_receipts','roster_absence_rows','roster_public_timetables')")].map(r=>r.name));
-  const next = nextDraftAlarm(sql,now);
+  const next = nextDraftAlarm(sql,now,env);
   const [size] = tables.has('suite_roster_data')
     ? sql.exec('SELECT coalesce(sum(length(CAST(content AS BLOB))),0) AS bytes, count(distinct part) AS records FROM suite_roster_data')
     : [{bytes:0,records:0}];
@@ -69,7 +70,8 @@ export function rosterHealth(sql,user,revision,now=Date.now()) {
     configured: dates.includes(date),
     nextSaved: dates.find(day => day > date) || null,
   }]));
-  return {revision, checked:now, next:Number.isFinite(next) ? next : null, target, timetable, ...size, receipts, slots};
+  return {revision, checked:now, next:Number.isFinite(next) ? next : null, target, timetable, ...size, receipts, slots,
+    ...(intakeOnly(env) && {intakeOnly:true})};
 }
 
 // Preserve each idempotency key. Join the original receipt to the same

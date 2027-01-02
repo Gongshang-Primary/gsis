@@ -14,7 +14,7 @@ import { proposalPanel } from './roster-exchange.js';
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel } from './roster-arrangements.js';
 import { confirmationReview, eligibleRelief, previewRelief, reportedAway } from './roster-confirm.js';
 import { typePeriods, validateAbsenceType, requiresReasonDetail } from './roster-rules.js';
-import { excelExport } from './excel.js';
+import { download, excelExport } from './excel.js';
 import { display, periods } from './suite-roster-policy.js';
 
 const cancellationLimit = 366;
@@ -192,6 +192,36 @@ const timeLabel = row => row.periods?.length
 
 const rowLabel = row => row.date + ' ' + row.email + ' · ' + timeLabel(row);
 const needsRelief = row => row.reliefRequired !== false;
+
+// A fresh, single date snapshot. Never use a filtered page or substitute today's
+// bell times for a legacy report. Each instruction gets its own Excel cell.
+function reconciliation(ctx,date) {
+  const control=button('Download duty register',async()=>{
+    control.disabled=true;
+    try {
+      const result=await ctx.intakeRegister(date);
+      if (!control.isConnected || result.date!==date) return;
+      const {rows,revision,checked}=result;
+      const sgt=value=>new Date(value).toLocaleString('en-SG',{timeZone:'Asia/Singapore'});
+      const periods=[...new Set(rows.flatMap(r=>r.plan?.filter(i=>i.text).map(i=>i.period) || []))].sort((a,b)=>a-b);
+      const columns=[
+        ['Date',()=>date],['Revision',()=>revision],['Checked SGT',()=>sgt(checked)],
+        ['Active reports',()=>rows.length],['Report ID',r=>r.id],['Absentee',r=>r.email],
+        ['Absent for',r=>r.id ? timeLabel(r) : 'No active reports'],
+        ['Saved hours SGT',r=>r.periods?.length ? r.periods.map(p=>'P'+p+' '+(r.periodTimes?.[p] || 'Check hours')).join('\n') : r.id ? timeLabel(r) : ''],
+        ['Relief required',r=>r.id ? needsRelief(r) ? 'Yes' : 'No' : ''],
+        ['Reported by',r=>r.by],['Reported SGT',r=>r.at && sgt(r.at)],
+        ['Edited by',r=>r.editedBy],['Edited SGT',r=>r.editedAt && sgt(r.editedAt)],
+        ['General note',r=>r.generalNote],['Instructions omitted',r=>r.instructionsNA ? 'Yes' : ''],
+        ...periods.map(p=>['P'+p+' instructions',r=>r.plan?.find(i=>i.period===p)?.text]),
+      ].map(([label,value])=>({label,value}));
+      await download('Absences '+date,columns,rows.length ? rows : [{}]);
+      ctx.status('Duty register · '+date+' · '+rows.length+' active reports · revision '+revision);
+    } catch(error) { ctx.status(error.message); }
+    finally { control.disabled=false; }
+  });
+  return control;
+}
 const reasonDetail = row => (row.otherReason || '').trim();
 const sameDetails = (a,b) => needsRelief(a) === needsRelief(b) && reasonDetail(a) === reasonDetail(b);
 const reportDetails = row => (needsRelief(row) ? 'Relief required' : 'No relief required') +
@@ -1105,7 +1135,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (row.periods?.length && row.reliefRequired !== false && ctx.arrangementPreview) {
       choices.append(button('Edit relief instructions', () =>
         editReportInstructions(ctx, saved, starts, reportSubmitter(ctx), refresh)));
-      choices.append(button('Edit own arrangements', () =>
+      if (!ctx.intakeOnly) choices.append(button('Edit own arrangements', () =>
         editOwnArrangements(ctx, saved, starts, reportSubmitter(ctx), refresh)));
     }
     if (report) {
@@ -1116,7 +1146,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const menu = el('details', null, 'ops-row-menu'),
       summary = el('summary', '⋯');
     summary.setAttribute('aria-label', 'Actions for ' + rowLabel(row));
-    if (school && row.periods?.length && (role === 'admin' || ctx.data.onDuty?.[row.date]?.includes(email)) &&
+    if (!ctx.intakeOnly && school && row.periods?.length && (role === 'admin' || ctx.data.onDuty?.[row.date]?.includes(email)) &&
         eligibleRelief(row, ctx.data.days?.[row.date], ctx.absenceContacts || [], starts))
       choices.append(button('Review timetable relief', () => review(row)));
     choices.append(editButton,remove);
@@ -1158,7 +1188,8 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     let busy;
     ui.reportsBusy = () => view.assignments || start.value !== date || end.value !== until || busy?.();
     for (const tabButton of [teachers, relief]) tabButton.setAttribute('role', 'tab');
-    tabs.append(teachers, relief);
+    tabs.append(teachers);
+    if (!ctx.intakeOnly) tabs.append(relief);
     function show(assignments) {
       view.assignments = assignments;
       const active = assignments ? relief : teachers;
@@ -1171,15 +1202,20 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       if (assignments) {
         assignmentReview(area,ctx,date,until,view);
       } else {
-        area.append(el('p', 'All reports are listed. The duty team can review relief for matching lessons that have yet to start.', 'hint'));
-        for (const d of Object.keys(ctx.exchange || {}).sort())
+        if (ctx.intakeOnly) {
+          area.append(el('p',date===until && canManage(date)
+            ? 'Private duty register includes every active report and instruction for '+date+'. Compare report IDs with the previous register. Check missing or changed entries before updating Classic.'
+            : 'Select one authorised date to download its duty register.', 'hint'));
+          if (date===until && canManage(date)) area.append(reconciliation(ctx,date));
+        } else area.append(el('p', 'All reports are listed. The duty team can review relief for matching lessons that have yet to start.', 'hint'));
+        if (!ctx.intakeOnly) for (const d of Object.keys(ctx.exchange || {}).sort())
           if (d >= date && d <= until && (role === 'admin' || ctx.data.onDuty?.[d]?.includes(email)))
             proposalPanel(area, ctx, d);
         busy = records(area, title, rows, columns, { school, actions, remove: cancel, view, scope:date+' to '+until });
         if (date>=today() && canManage(date)) area.querySelector('.ops-toolbar').append(button('Record absence', () => edit(), 'primary'));
       }
     }
-    show(!!view.assignments);
+    show(!ctx.intakeOnly && !!view.assignments);
     return;
   }
   // After a confirmed merge, take the reporter to the currently authorised

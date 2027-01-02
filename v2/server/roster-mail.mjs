@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { uuid } from './classes.mjs';
 import { claimDailyMail, acknowledgeDailyMail } from './roster-daily-report.mjs';
+import { intakeOnly } from './roster-mode.mjs';
 
 const google = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const endpoint = 'https://gsis.gsps.edu.sg/v2/roster-mail';
@@ -12,7 +13,7 @@ const reply = (status, data={ok:false}) => Response.json(data,{
 
 export function rosterMailConnected(env) {
   const { ROSTER_MAIL_ENABLED, ROSTER_MAIL_EMAIL:email, ROSTER_MAIL_AUDIENCE:audience } = env;
-  return ROSTER_MAIL_ENABLED === 'true' &&
+  return !intakeOnly(env) && ROSTER_MAIL_ENABLED === 'true' &&
     typeof audience === 'string' && /^[a-zA-Z0-9._-]{1,256}$/.test(audience) &&
     ![env.GOOGLE_CLIENT_ID,env.CALENDAR_CLIENT_ID,env.LORD_SCRIPT_AUDIENCE]
       .some(other=>other?.trim()===audience) &&

@@ -27,7 +27,7 @@ function excel() {
     });
   return loader;
 }
-async function download(name, columns, rows, blank, rowIds) {
+export async function download(name, columns, rows, blank, rowIds) {
   const lib = await excel();
   const book = new lib.Workbook(),
     tab = book.addWorksheet(name);
