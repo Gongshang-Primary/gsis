@@ -85,3 +85,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 14:44 Singapore. [Keep dated staff eligibility offline](v2-offline-eligibility-446.md) follows PR 446. Check staff restrictions, dated exceptions and the saved local file.
 
 2 January 2027 at 14:50 Singapore. [Keep the current absence check across both planner views](v2-stapler-absence-refresh-447.md) follows PR 447. Old replies must not change the warnings after Undo.
+
+2 January 2027 at 14:56 Singapore. [Review recess defaults and relief links on import](v2-stapler-import-review-448.md) follows PR 448. Include changes which leave the visible grid intact.

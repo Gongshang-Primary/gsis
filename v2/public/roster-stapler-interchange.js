@@ -11,6 +11,52 @@ import { classicMarkerIssue, classicPlan, restoreClassic } from './roster-staple
 import { resolveRelief } from './roster-stapler-relief.js';
 import { periods } from './suite-roster-policy.js';
 
+const periodList=value=>periods(value).map(n=>'P'+n).join(', ');
+
+// An import can change a future reset or restoration without moving a
+// single tile. Resolve file references locally before comparing the cards.
+function reviewRecovery(host,current,incoming,names) {
+  const defaults=new Map(), links=new Map();
+  const signature=row=>[row.subject,plannerScope(row),row.venue || '',!!row.groupOnly,
+    row.teachers,periods(row.periods),!!row.pit];
+  const label=row=>[row.subject,row.groupOnly?'TG '+row.className:row.className,row.venue].filter(Boolean).join(' · ');
+  function collect(rows,side) {
+    const cards=new Map(rows.map(row=>[row.id,row]));
+    for (const row of rows) {
+      if (row.recess) {
+        const key=legacyClassKey(row.className);
+        if (!defaults.has(key)) defaults.set(key,{name:row.className});
+        defaults.get(key)[side]=periodList(row.defaultPeriods);
+      }
+      row.coverRefs?.forEach((ref,i)=>{
+        if (!ref?.displaced && !ref?.original) return;
+        const target=cards.get(ref.displaced || ref.original);
+        if (!target) throw Error('Check the original and displaced cards in Review existing relief.');
+        const key=JSON.stringify([signature(row),i,row.coverFor[i],ref.period,signature(target)]);
+        if (!links.has(key)) {
+          const who=(names.get(row.teachers[i]) || 'Replacement')+' covering '+(names.get(row.coverFor[i]) || 'original teacher');
+          const kind=ref.displaced?'Card Pit':'Original lesson';
+          const text=[who,row.pit?'Cover in Card Pit':periodList(row.periods),label(row),kind,label(target),'P'+ref.period].join(' · ');
+          links.set(key,{text,balance:0});
+        }
+        links.get(key).balance+=side==='before'?-1:1;
+      });
+    }
+  }
+  collect(current,'before');
+  collect(incoming,'after');
+  const list=el('ul');
+  for (const {name,before,after} of defaults.values()) if (before!==after)
+    list.append(el('li',name+' · Reset recesses · '+(before || 'None')+' → '+(after || 'None')));
+  for (const {text,balance} of links.values()) if (balance)
+    list.append(el('li',(balance<0?'Removed link':'New link')+' · '+text+
+      (Math.abs(balance)>1?' × '+Math.abs(balance):'')));
+  if (!list.childElementCount) return;
+  host.append(el('h4','Relief links and recess defaults'),list);
+  if ([...links.values()].some(link=>link.balance<0))
+    host.append(el('p','Removing a link changes what happens when you restore the original teacher. A displaced lesson without its link stays in Card Pit.','ops-warning'));
+}
+
 // Include every displaced period, including unplaced cards and blocks.
 // Grouping and row identifiers can change on an otherwise identical import.
 function reviewDisplaced(host,current,incoming,names,represented) {
@@ -316,8 +362,10 @@ export function interchange(tools,options) {
               for (const row of rows) list.append(el('li',[
                 row.pit ? 'Card Pit' : row.suspended ? 'Suspended' : '',row.periods && 'P'+row.periods,
                 row.teachers.map(id=>names.get(id)).join(', '),row.subject,row.className,row.venue,
+                row.recess && 'Reset to '+periodList(row.defaultPeriods),
                 row.coverFor && 'Original team · '+row.coverFor.map(id=>names.get(id)).join(', '),
               ].filter(Boolean).join(' · ')));
+              reviewRecovery(incoming,lessons,rows,names);
               reviewDisplaced(incoming,lessons,rows,names,scope==='keep' ? undefined : candidate.represented);
               incoming.append(details);
               result={lessons:rows,classImport};

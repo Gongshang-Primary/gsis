@@ -553,3 +553,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Run the [delayed response scenario](tests/roster-stapler.spec.js). Hold the P2 reply, move a teaching card and check again with a P4 report. Return the P2 reply. Undo and Redo must retain only P4. No save, confirmation or application should occur.
 2. Return to Plan management and verify P4. Check a P5 report and return to the grids. Only P5 should be marked. Fail the next check. Neither view should mark the period until a successful retry.
 3. Use [the overlay cases](tests/stapler-absences.spec.js) to check the editing lock, reported periods, denied access, recovery JSON, pending requests and placement warnings.
+
+## JSON review for reset periods and relief · 2 January 2027 SGT
+
+1. Use the [import cases](tests/stapler-interchange.spec.js). Keep 4A recess at P6 and change its default from P5 to P7. Check the visible comparison and the incoming lesson. Repeat from Card Pit. Cancel without changing the draft.
+2. Renumber a linked cover and displaced Art card. Check no change is reported. Remove the link alone. Verify the preview identifies the teachers, period, both cards and the effect on Card Pit. Replacement requires consent.
+3. Link P4 cover to the original P1 lesson. Check the incoming link and both periods. No internal identifiers or private comments should appear.
