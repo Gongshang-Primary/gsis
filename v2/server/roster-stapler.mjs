@@ -5,7 +5,7 @@ import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
 import {mySuspensions,teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
-import {planTiming} from '../public/stapler-times.js';
+import {planTiming,sameBreakMinutes} from '../public/stapler-times.js';
 import {schoolInterval} from '../public/roster-period-time.js';
 import {currentAbsences} from './stapler-absences.mjs';
 import {weeklyLoad} from './stapler-workload.mjs';
@@ -172,8 +172,17 @@ function planPeriods(value,count,blank=false) {
   check(slots.every(p=>p<count),'Only P0 to P'+(count-1)+' have configured timings in this plan.');
   return slots;
 }
+// Without a clock in the saved revision, a later school timing change
+// could make a valid placement impossible to recover from the backup.
+function pinBreakClock(sql,plan,rows) {
+  if (hasTiming(plan) || !Array.isArray(rows) || rows.length>5000) return plan;
+  const changed=rows.some(row=>row?.recess===true &&
+    planPeriods(row.periods,17).length!==planPeriods(row.defaultPeriods,17).length);
+  return changed ? {...plan,starts:reviewedClock(sql)} : plan;
+}
 function validated(date,staff,rows,plan={}) {
   const count=timing(plan).starts?.length ?? 17;
+  let bells;
   check(Array.isArray(rows) && rows.length<=5000,'Use at most 5000 lessons.');
   const occupied=new Map(), recessClasses=new Set(), aliases=new Set(staff.map(p=>p.id));
   const lessons=rows.map(r=>{
@@ -198,8 +207,13 @@ function validated(date,staff,rows,plan={}) {
     if (r.recess!==undefined || r.defaultPeriods!==undefined) {
       const original=planPeriods(r.defaultPeriods,count);
       check(r.recess===true && !r.mat && !r.suspended && !r.teachers.length &&
-        groups.length===1 && !recessClasses.has(group) && r.subject==='Recess' && original.length===slots.length &&
+        groups.length===1 && !recessClasses.has(group) && r.subject==='Recess' &&
         [original,slots].every(block=>block.at(-1)-block[0]+1===block.length),'Check the recess class and periods.');
+      if (original.length!==slots.length) {
+        check(plan.starts,'Check the period times before moving recess.');
+        bells ??= planTiming(plan).periods;
+        check(sameBreakMinutes(original,slots,bells),'Check the recess duration and gaps between periods.');
+      }
       recessClasses.add(group);
     }
     if (!r.pit && !r.suspended) for (const group of groups) for (const p of slots) {
@@ -997,6 +1011,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           try { plan=changeClass(plan,body.classEdit); }
           catch (error) { throw new Problem(error.message); }
         } else plan=configure(plan,body,{directory:body.link===true ? published() : null});
+        plan=pinBreakClock(sql,plan,plan.lessons);
         plan.lessons=validated(date,plan.staff,plan.lessons,plan);
         save(sql,date,state.version+1,user.email,now,'configure',null,plan);
         state=current(sql,date);
@@ -1026,8 +1041,9 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           proposedSetup=restoreSetup(selected,body.classImport);
           output.previewSetup=previewSetup(selected,proposedSetup,true);
         }
-        const setup=proposedSetup || selected;
-        const lessons=validated(date,setup.staff,target || confirm ? selected.lessons : body.lessons,setup);
+        const rows=target || confirm ? selected.lessons : body.lessons;
+        const setup=pinBreakClock(sql,proposedSetup || selected,rows);
+        const lessons=validated(date,setup.staff,rows,setup);
         if (proposedSetup) {
           const catalogue=plannerClasses(lessons,[...setup.customClasses,...setup.emptyClasses]);
           check(validClasses(catalogue,1000),'Imported class names conflict with the timetable.');
@@ -1177,7 +1193,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   const conflict=placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,availability);
   check(!conflict,conflict,409);
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
-  const lessons=operationalLessons(validated(date,plan.staff,plan.lessons)).map(row=>({...row,teachers:row.teachers.map(id=>{
+  const lessons=operationalLessons(validated(date,plan.staff,plan.lessons,plan)).map(row=>({...row,teachers:row.teachers.map(id=>{
     check(teachers.has(id),'Check teacher links before applying this version.',409);
     return teachers.get(id);
   })}));

@@ -13,6 +13,17 @@ export function planTime(period,starts,ends) {
   return ends ? [starts[period],ends[period]] : periodTime(period,starts);
 }
 
+// The original planner stores a break in minutes. Changing the number of
+// cells is safe only when both ranges cover the same uninterrupted time.
+export function sameBreakMinutes(original,current,slots) {
+  const duration=block=>{
+    if (!block.every((p,i)=>slots[p] && (!i || slots[p].startMinutes===slots[block[i-1]].endMinutes)))
+      return NaN;
+    return slots[block.at(-1)].endMinutes-slots[block[0]].startMinutes;
+  };
+  return duration(original)===duration(current);
+}
+
 export function planTiming({starts,ends,endOfDayMinutes}) {
   const count=planCount(starts);
   if (!starts || count<1 || count>40 ||

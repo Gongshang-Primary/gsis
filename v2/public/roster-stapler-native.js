@@ -7,7 +7,7 @@ import {legacyClassKey,validClasses} from './stapler-classes.js';
 // Never copy that envelope, staff credentials or confirmation into a draft.
 import { periods, schedule } from './suite-roster-policy.js';
 import { nativeRelief, privateText, validateCoverRefs } from './roster-stapler-relief.js';
-import { planTiming, planCount } from './stapler-times.js';
+import { planTiming, planCount, sameBreakMinutes } from './stapler-times.js';
 
 const check=(ok,error)=>{if (!ok) throw Error(error);};
 const key=name=>name.trim().normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
@@ -45,7 +45,7 @@ function unique(rows,field) {
   }
 }
 const rowFields=['id','teachers','periods','subject','venue','className','groupOnly','pit','suspended','mat','recess','defaultPeriods','coverFor','coverRefs'];
-function validateRows(rows,staff,count) {
+function validateRows(rows,staff,count,bells) {
   check(rows.length<=5000,'V2 supports up to 5000 lessons.');
   unique(rows,'id');
   const occupied=new Map(), recesses=new Set();
@@ -84,8 +84,9 @@ function validateRows(rows,staff,count) {
         row.subject==='Recess' && typeof row.defaultPeriods==='string' && row.defaultPeriods.length<=240,
         'Check the class recess card.');
       const base=periods(row.defaultPeriods,false);
-      check(slots.length===base.length && base.at(-1)<count &&
-        [base,slots].every(list=>list.at(-1)-list[0]+1===list.length),'Check the recess duration and default periods.');
+      check(base.at(-1)<count && [base,slots].every(list=>list.at(-1)-list[0]+1===list.length) &&
+        (slots.length===base.length || (bells && sameBreakMinutes(base,slots,bells))),
+        'Check the recess duration and default periods.');
       recesses.add(name);
     }
     if (row.pit || row.suspended) continue;
@@ -117,7 +118,7 @@ export function nativePlan(options,{separateIncomplete=false,individualLevels}={
   const {date,staff,lessons,customClasses=[],emptyClasses=[],formLevels}=options;
   check(lessons.length || customClasses.length || emptyClasses.length || options.ends || staff.some(p=>p.guest),'Add a lesson or class before downloading recovery JSON.');
   const {periods:slots,endOfDayMinutes}=planTiming(options);
-  validateRows(lessons,staff,slots.length);
+  validateRows(lessons,staff,slots.length,slots);
   const teachers=staff.map(({name},i)=>({staffId:'v2:'+i,name,timetableName:name}));
   check(teachers.length<=500 && teachers.every(p=>p.name?.trim()) &&
     new Set(teachers.map(t=>key(t.name))).size===teachers.length,'Native recovery needs up to 500 unique timetable names.');
@@ -313,7 +314,7 @@ function restoreRecess(t,plan,classes,index) {
   const saved=notation(t.v2Periods), savedBase=notation(t.v2DefaultPeriods);
   const current=span(pit ? saved[0] ?? base : t.period,duration);
   const original=span(t.source?.period ?? base,duration);
-  check(current.length===original.length && (!pit || !saved.length || saved.join()===current.join()) &&
+  check((!pit || !saved.length || saved.join()===current.join()) &&
     (!savedBase.length || savedBase.join()===original.join()),'Check the saved recess block and default periods.');
   return {id:code(t.v2Id)?t.v2Id:'recess_'+index,recess:true,className,subject:'Recess',
     venue:label(t.venue ?? '',lessonTextLimit),teachers:[],periods:saved.join()===current.join()?t.v2Periods:current.join(','),
@@ -411,7 +412,7 @@ export function recoveryPlan(options) {
     } else reason='The older planner cannot fit this timetable in one file.';
   } catch (error) { reason=error.message; }
   const times=planTiming(options);
-  validateRows(lessons,staff,times.periods.length);
+  validateRows(lessons,staff,times.periods.length,times.periods);
   const positions=new Map(staff.map(({id},i)=>[id,i]));
   const plan={format:compactFormat,date,...times,names:staff.map(p=>p.name),
     lessons:lessons.map(row=>mapTeam(row,id=>positions.get(id))),customClasses,emptyClasses,
@@ -449,7 +450,7 @@ function restoreCompact(file,options) {
   }));
   const represented=refs.filter(Boolean);
   check(new Set(represented).size===represented.length,'Choose one unique current teacher for each match.');
-  validateRows(rows,staff,times.periods.length);
+  validateRows(rows,staff,times.periods.length,times.periods);
   return {lessons:rows,customClasses,emptyClasses,...(formLevels ? {formLevels} : {}),...(represented.length<staff.length ? {represented} : {}),
     warnings:['V2 recovery only. Review class names and groups before saving. Older planners cannot read this file.']};
 }
@@ -643,7 +644,7 @@ export function restorePlan(payload,options) {
     warnings.push('Individual recess settings restored in V2 only: '+plan.v2Recesses.length+'.');
   }
   lessons.push(...recess);
-  validateRows(lessons,staff,plan.periods.length);
+  validateRows(lessons,staff,plan.periods.length,plan.periods);
   if (plan.v2Order!==undefined && plan.v2Groups!==undefined && !separateCards) {
     const index=new Map(lessons.map(row=>[row.id,row]));
     const order=plan.v2Order;

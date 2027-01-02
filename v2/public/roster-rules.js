@@ -211,16 +211,26 @@ function followedBreak(day, form, markers, times, issues) {
   const marker = markers.get(form.key);
   if (marker) {
     const {periods:ps,defaultPeriods:original} = marker;
-    if (!recessBlock(ps) || !recessBlock(original) || ps.length!==original.length) {
+    if (!recessBlock(ps) || !recessBlock(original)) {
       issues.add(form.name+' has an invalid STAPLER break. Review its periods and original timing.');
       return;
     }
     // Removing and recreating a marker resets its own default. A verified
-    // level break still defines the required period count and duration.
+    // level break still defines the reset span. The new placement may
+    // use a different number of bells for the same checked minutes.
     const verified=applied.defaults?.[form.level];
-    if (verified?.length && (!recessBlock(verified) || ps.length!==verified.length)) {
+    if (verified?.length && (!recessBlock(verified) || original.length!==verified.length)) {
       issues.add(form.name+' has changed its recess period count. Match the verified timetable break.');
       return;
+    }
+    // Saved duties can be read without the current school clock. A break
+    // with a different cell count still needs evidence for both spans.
+    if (!times && ps.length!==original.length) {
+      times=applied.periodStarts;
+      if (!times) {
+        issues.add(form.name+' has no verified times for the changed recess period count.');
+        return;
+      }
     }
     if (times) {
       const current = duration(ps,times,form.name,issues);

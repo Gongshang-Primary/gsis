@@ -192,6 +192,25 @@ test('A class mat parks the chosen cards, retains a stable marker and allows rem
   assert.equal(save(removed,input).lessons.some(r=>r.mat),false);
 });
 
+test('Classic places a parked break from two fifteen minute periods into one, reopens and resets it',()=>{
+  const input={...data,starts:['07:00','07:30','08:00','08:15','08:30','09:00'],
+    ends:['07:30','08:00','08:15','08:30','09:00','09:30'],endOfDayMinutes:570,
+    emptyClasses:['4A'],formLevels:[{name:'4A',level:4}],
+    lessons:[lesson('m',{periods:'4',teachers:['T0'],className:'4A'}),
+      {...recess('break','4A'),periods:'2,3',defaultPeriods:'2,3',pit:true}]};
+  const plan=to(input);
+  const tileId=plan.tiles.find(t=>t.kind==='recess').id;
+  const moved=apply(plan,{type:'recessMove',tileId,period:4});
+  const saved=save(moved,input);
+  const [music,marker]=saved.lessons;
+  assert.equal(music.pit,true);
+  assert.deepEqual(marker,{...recess('break','4A'),periods:'4',defaultPeriods:'2,3'});
+  const next={...input,...saved,version:4};
+  const reopened=to(next);
+  const reset=save(apply(reopened,{type:'resetRecesses'}),next);
+  assert.deepEqual(reset.lessons,[music,{...marker,periods:'2,3'}]);
+});
+
 test('Classic recess cohort moves respect explicit form records and preserve rooms, defaults and Pit state',()=>{
   const input={...data,emptyClasses:['4A','Orchid'],formLevels:['4A','Orchid'].map(name=>({name,level:4})),
     lessons:[card,recess('r1','4A'),recess('r2','Orchid')]};
