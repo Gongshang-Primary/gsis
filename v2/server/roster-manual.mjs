@@ -1,3 +1,4 @@
+import { uniqueAccounts } from './roster-duty-accounts.mjs';
 import { Problem } from './classes.mjs';
 import { confirmationDay,readRoster,writeRoster } from './suite-roster-storage.mjs';
 import { schoolInterval } from '../public/roster-period-time.js';
@@ -5,7 +6,7 @@ import { capReader } from './roster-caps.mjs';
 import { preferences } from './wa-settings.mjs';
 import { planningClock } from './roster-duty-times.mjs';
 import { providerAvailability } from './roster-availability.mjs';
-import { withPeerReservations, retireCovered } from './roster-exchange.mjs';
+import { withPeerReservations, retireCovered, replaceAgreement } from './roster-exchange.mjs';
 import { setupAllocationLogs,recordManualCell } from './roster-allocation-log.mjs';
 import { lockStarts } from '../public/roster-issued-hours.js';
 import { freezeStarted,schedule } from '../public/suite-roster-policy.js';
@@ -21,8 +22,8 @@ function command(body,user) {
       !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date ||
       typeof id!=='string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) ||
       typeof demandId!=='string' || !demandId ||
-      !['assign','combine','skip','resume','clear'].includes(action) ||
-      (['assign','combine'].includes(action) ? typeof staffId!=='string' || !staffId : staffId!==null) ||
+      !['assign','combine','replacePeer','skip','resume','clear'].includes(action) ||
+      (['assign','combine','replacePeer'].includes(action) ? typeof staffId!=='string' || !staffId : staffId!==null) ||
       Object.keys(cell).some(k=>!['id','date','demandId','action','staffId'].includes(k)))
     throw new Problem('Submit one valid manual decision.');
   return {date,id,demandId,action,staffId};
@@ -45,7 +46,7 @@ function changesSince(sql,date,demandId,from,to) {
 // or notification scheduling are part of a draft allocation decision.
 export function manualCommit(sql,user,body,revision,now=Date.now(),checkLock) {
   const c=command(body,user);
-  const {date,demandId,id,action,staffId}=c;
+  const {date,demandId,id,action}=c;
   const scoped=confirmationDay(sql,date);
   const data=scoped?.data ?? readRoster(sql);
   const day=data.days?.[date];
@@ -60,8 +61,47 @@ export function manualCommit(sql,user,body,revision,now=Date.now(),checkLock) {
       throw new Problem('Receipt belongs to another edit. Refresh Roster.',409);
     return {revision,replay:true,manualReceipt:JSON.parse(prior.receipt)};
   }
-  checkLock?.(c);
+  if (action==='replacePeer') {
+    if (body.revision!==revision) throw new Problem('Roster changed. Review the peer cover again.',409);
+  } else checkLock?.(c);
   const changes=changesSince(sql,date,demandId,body.revision,revision);
+  const {change,next,demand,exchange,review}=planCell(sql,user,c,revision,now,data,day);
+  if (!change) return {unchanged:true,revision,changes};
+  if (review) {
+    if (!checkLock) throw new Problem('Review the peer replacement first.',409);
+    checkLock({...c,review:review.stamp});
+  }
+  const receipt={id,revision:revision+1,date,at:now,actor:user.email.split('@')[0],...change};
+  if (scoped) scoped.saveAssignments(next,exchange);
+  else {
+    const previous={...data,exchange,days:{...data.days,[date]:next}};
+    writeRoster(sql,previous,data);
+  }
+  setupAllocationLogs(sql);
+  receipt.event=recordManualCell(sql,day,demand,receipt);
+  sql.exec('INSERT INTO roster_manual_receipts VALUES(?,?,?,?,?,?,?)',id,receipt.revision,date,demandId,
+    user.email,key,JSON.stringify(receipt));
+  sql.exec('INSERT OR REPLACE INTO suite_documents VALUES (?,?,?)','roster',receipt.revision,'{}');
+  sql.exec('INSERT INTO suite_history VALUES (?,?,?,?,?)','roster',receipt.revision,user.email,now,
+    'Manual relief · '+date+' · P'+demand.period+' · '+receipt.action);
+  return {revision:receipt.revision,manualReceipt:receipt,changes:[...changes,receipt],
+    ...((review || data.exchange?.requests?.some(r=>r.date===date && r.status==='pending')) && {refreshPeers:true})};
+}
+
+// The socket sends a preview, never a receipt. Rebuild it from current
+// records at commit, including account and timing changes outside Roster.
+export function reviewPeerCell(sql,user,{date,demandId,id,staffId},now) {
+  const data=confirmationDay(sql,date)?.data ?? readRoster(sql);
+  const day=data.days?.[date];
+  if (!day || (user.role!=='admin' && !data.onDuty?.[date]?.includes(user.email)))
+    throw new Problem('Review your duty access.',403);
+  const [doc]=sql.exec("SELECT revision FROM suite_documents WHERE module='roster'");
+  const command={date,demandId,id,staffId,action:'replacePeer'};
+  return planCell(sql,user,command,doc?.revision,now,data,day).review;
+}
+
+function planCell(sql,user,c,revision,now,data,day) {
+  const {date,demandId,id,action,staffId}=c;
   if (date<new Date(now+28800000).toISOString().slice(0,10) || day.schoolDay===false)
     throw new Problem('Choose a current or future school day.',409);
   const starts=preferences(sql).timing.periodStarts;
@@ -80,10 +120,29 @@ export function manualCommit(sql,user,body,revision,now=Date.now(),checkLock) {
   const demand=state.demands.find(d=>d.id===demandId);
   if (!demand || !schoolInterval(starts,demand.period))
     throw new Problem('Check the lesson, relief window and period times.',409);
-  let change,next;
+  let change,next,review,exchange=data.exchange;
   try {
     change=cellChange(available,state,demand,action,staffId);
-    if (!change) return {unchanged:true,revision,changes};
+    if (!change) return {};
+    if (action==='replacePeer') {
+      const decision=replaceAgreement(exchange,day,state,demand,starts,project,now);
+      exchange=decision.exchange;
+      change.agreement=decision.agreement;
+      const {period,retainedPeriods,decidedAt}=change.agreement;
+      const time=schoolInterval(starts,period);
+      const balances=change.accounting.map(({staffId,before,after})=>({
+        staffId,before:before.remaining,after:after.remaining,warnings:after.warnings,
+        daily:!!state.staff.find(p=>p.staffId===staffId)?.dailyAdhoc
+      }));
+      const profiles=project.profiles();
+      const recipient=profiles.find(p=>p.id===staffId);
+      if (recipient?.email && uniqueAccounts(profiles).get(recipient.email.trim().toLowerCase())!==staffId)
+        throw new Error('Review the replacement teacher’s school account before assigning cover.');
+      const details={revision,period,time,retainedPeriods,decidedAt,balances};
+      const stamp=JSON.stringify([change.agreement.id,recipient?.email,details,
+        change.accounting.map(({after:a})=>[a.relief,a.total,a.consecutive,a.weekly,a.limits])]);
+      review={stamp,details:{...details,load:change.accounting[1].after}};
+    }
     // Keep the server identity of a completed decision through subsequent
     // drafts and publications. A generic save cannot mint or repurpose it.
     if (change.after?.staffId) change.after.manualReceiptId=id;
@@ -92,20 +151,5 @@ export function manualCommit(sql,user,body,revision,now=Date.now(),checkLock) {
   } catch (error) {
     throw new Problem(error.message,409);
   }
-  const receipt={id,revision:revision+1,date,at:now,actor:user.email.split('@')[0],...change};
-  const exchange=retireCovered(data.exchange,data.days,{[date]:next},now,project);
-  if (scoped) scoped.saveAssignments(next,exchange);
-  else {
-    const previous={...data,exchange,days:{...data.days,[date]:next}};
-    writeRoster(sql,previous,data);
-  }
-  setupAllocationLogs(sql);
-  receipt.event=recordManualCell(sql,day,demand,receipt);
-  sql.exec('INSERT INTO roster_manual_receipts VALUES(?,?,?,?,?,?,?)',id,receipt.revision,date,demandId,
-    user.email,key,JSON.stringify(receipt));
-  sql.exec('INSERT OR REPLACE INTO suite_documents VALUES (?,?,?)','roster',receipt.revision,'{}');
-  sql.exec('INSERT INTO suite_history VALUES (?,?,?,?,?)','roster',receipt.revision,user.email,now,
-    'Manual relief · '+date+' · P'+demand.period+' · '+receipt.action);
-  return {revision:receipt.revision,manualReceipt:receipt,changes:[...changes,receipt],
-    ...(data.exchange?.requests?.some(r=>r.date===date && r.status==='pending') && {refreshPeers:true})};
+  return {change,next,demand,exchange:retireCovered(exchange,data.days,{[date]:next},now,project),review};
 }

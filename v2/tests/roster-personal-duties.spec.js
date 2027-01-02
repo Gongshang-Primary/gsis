@@ -239,7 +239,7 @@ test('A revised peer agreement lists only the remaining periods without offering
   const row={id:'synthetic',label:'P2 to P4 · 4A · Art',from:'A',to:'B',incoming:true,
     status:'replaced',retainedPeriods:[2,4]};
   await open(page,{},true,{[monday]:{requests:[row]}});
-  await expect(page.getByText('Partly replaced · Cover remains for P2, P4')).toBeVisible();
+  await expect(page.getByText('Agreement partly replaced · Remaining periods P2, P4')).toBeVisible();
   await expect(page.getByRole('button',{name:'Accept',exact:true})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Decline',exact:true})).toHaveCount(0);
 });

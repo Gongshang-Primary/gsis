@@ -52,16 +52,17 @@ export function manualRanks(day,state,demandId) {
     if (!away.has(a.staffId)) away.set(a.staffId,new Set());
     for (const n of a.periods) away.get(a.staffId).add(n);
   }
+  const peer=state.assignments.find(a=>a.demandId===demandId && a.origin==='peer');
   const list=[];
   for (const [order,p] of state.staff.entries()) {
-    if (!p.eo) continue;
+    if (!p.eo || p.staffId===peer?.staffId) continue;
     const id=p.staffId;
     const tier=resolveLayer(p,policy);
     const layer=policy.layers.find(l=>l.id===tier);
     const own=byStaff.get(id) || [];
     const before=manualLoad(p,own,policy);
     const block=manualAvailability(day,state,demand,p);
-    const combine=!!block && !manualAvailability(day,state,demand,p,true);
+    const combine=!peer && !!block && !manualAvailability(day,state,demand,p,true);
     const unavailable=!!block && !combine;
     const after=unavailable ? before : manualLoad(p,[...own,{staffId:id,period,charge:combine?0:1}],policy);
     const occupied=new Set(p.occupied.filter(o=>o.occupied!==false).map(o=>o.period));

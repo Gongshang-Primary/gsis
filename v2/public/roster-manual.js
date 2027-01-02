@@ -30,13 +30,16 @@ export function manualAvailability(day,state,d,p,combine=false) {
 
 export function cellChange(day,state,d,action,staffId) {
   const before=cellValue(day,d.id);
-  requireThat((!d.retainedOnly || action==='resume') && !before?.protected && before?.origin!=='peer',
+  const replacing=action==='replacePeer';
+  if (replacing) requireThat(before?.origin==='peer' && before.staffId!==staffId,
+    'Choose a different teacher for an accepted peer duty.');
+  requireThat((!d.retainedOnly || action==='resume') && !before?.protected && (replacing || before?.origin!=='peer'),
     'This commitment is protected. Review the timetable or colleague arrangement first.');
   requireThat(!state.startedPeriods.includes(d.period),'This period has started.');
   const skip=before?.origin==='No relief';
   const combine=action==='combine';
   let after=null;
-  if (action==='assign' || combine) {
+  if (action==='assign' || replacing || combine) {
     if (before?.staffId===staffId && !!staffId && (before.charge===0)===combine) return null;
     const blocked=manualAvailability(day,state,d,state.staff.find(p=>p.staffId===staffId),combine);
     requireThat(!blocked,blocked);

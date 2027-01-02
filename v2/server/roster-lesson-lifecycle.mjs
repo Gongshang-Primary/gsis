@@ -1,4 +1,4 @@
-import { periods } from '../public/suite-roster-policy.js';
+import { periods, schedule } from '../public/suite-roster-policy.js';
 
 // A demand ID is stable across different absences. For each participant,
 // retain the actual confirmed absences that formed this block, privately.
@@ -26,6 +26,16 @@ export function boundTo(item,block) {
 
 export const sameBlock=(item,block)=>item.block===block.id && boundTo(item,block);
 
+// Retain the actual period numbers while the dated draft is available.
+// Historical staff views omit that draft. A second release can only
+// subtract from the already retained commitments.
+export function retainedAgreement(item,retainedRows,retiredAt,periods) {
+  return {...item,status:'replaced',retiredAt:item.retiredAt || retiredAt,retainedRows,
+    retainedPeriods:retainedRows.map(id=>periods.get(id))};
+}
+
+export const demandPeriods=state=>new Map(state.demands.map(d=>[d.id,d.period]));
+
 // The request concerns one exact block and must never shrink silently. A
 // teaching note can continue on untouched periods of the original lesson.
 // New note IDs also invalidate queued messages listing a released period.
@@ -48,17 +58,19 @@ export function retireLessons(exchange, prior, revised, removed, selected, affec
     return {...item,retiredAt};
   });
   const retired=new Set(proposals?.filter(p=>p.retiredAt).map(p=>p.id));
+  let numbers;
+  const keep=(item,rows)=>retainedAgreement(item,rows,retiredAt,numbers ??= demandPeriods(schedule(prior)));
   const requests=exchange.requests?.map(item=>{
     if (item.date!==date) return item;
     if (item.retainedRows?.some(id=>affected.has(id)))
-      return {...item,retainedRows:item.retainedRows.filter(id=>!affected.has(id))};
+      return keep(item,item.retainedRows.filter(id=>!affected.has(id)));
     if (!['pending','accepted'].includes(item.status) || !touches(item)) return item;
     const same=item.bindings && find(currentBlocks,revised,item.from).some(b=>sameBlock(item,b));
     if (same && !retired.has(item.proposalId) && !item.rows.some(id=>affected.has(id))) return item;
     if (item.status==='pending') return {...item,retiredAt,status:'expired'};
     const retainedRows=item.rows.filter(id=>revised.assignments.some(a=>
       a.origin==='peer' && a.staffId===item.to && a.demandId===id));
-    return {...item,retiredAt,status:'replaced',...(retainedRows.length && {retainedRows})};
+    return keep(item,retainedRows);
   });
   const confirmations=exchange.confirmations?.map(c=>c.date===date && c.absenceId===removed.id && c.waiting
     ? {...c,waiting:c.waiting.filter(w=>!selected.has(w.period))} : c);

@@ -34,6 +34,7 @@ export function dutyCells(ctx,api,wire,refresh) {
     (trail[change.date] ??= []).push(change.event);
     ctx.revision=change.revision;
     emit({type:'changed',change});
+    if (change.agreement) refresh(change.revision,true);
     return true;
   }
   function receive(m) {
@@ -52,26 +53,37 @@ export function dutyCells(ctx,api,wire,refresh) {
     if (!m.ok) return cancel(m.message || 'This lesson is being edited.');
     if (m.action!=='acquire' || !edit.resolve) return;
     clearTimeout(deadline);
-    const {resolve,id}=edit;
+    const {resolve,reject,id}=edit;
     delete edit.resolve;
     delete edit.reject;
     heartbeat=setInterval(()=>send('renew',{id}),5000);
-    resolve(id);
+    if (edit.replacement && (m.review?.revision!==edit.revision ||
+        m.review?.balances?.[0]?.staffId!==edit.before?.staffId ||
+        m.review?.balances?.[1]?.staffId!==edit.replacement)) {
+      const message='Peer cover changed. Refresh and review this period again.';
+      reject(Error(message));
+      cancel(message);
+      refresh(ctx.revision,true);
+      return;
+    }
+    resolve(edit.replacement ? m.review : id);
   }
-  function acquire(demandId) {
+  function acquire(demandId,replacement) {
     if (!view || sending || pending || ctx.rosterSaving) return Promise.reject(Error('Complete the current duty edit first.'));
     cancel();
     const id=crypto.randomUUID(),date=view.date;
     return new Promise((resolve,reject)=>{
       const before=cellValue(ctx.data.days[date],demandId);
-      edit={date,id,demandId,before,revision:ctx.revision,resolve,reject};
+      edit={date,id,demandId,before,replacement,revision:ctx.revision,resolve,reject};
       deadline=setTimeout(()=>cancel('No editing lock received. Check the connection and try again.'),15000);
-      if (!send('acquire',{id,demandId})) cancel('Reconnect before editing this lesson.');
+      if (!send('acquire',{id,demandId,...(replacement && {staffId:replacement})})) cancel('Reconnect before editing this lesson.');
     });
   }
   function choose(action,staffId=null) {
     if (!edit || edit.resolve || sending) throw Error('Select this lesson again.');
     const {date,id,demandId,before}=edit;
+    if (action==='replacePeer' ? !edit.replacement || staffId!==edit.replacement : edit.replacement)
+      throw Error('Review this peer replacement first.');
     const same=action==='assign' || action==='combine'
       ? !!staffId && before?.staffId===staffId && (before.charge===0)===(action==='combine')
       : action==='skip' ? before?.origin==='No relief'

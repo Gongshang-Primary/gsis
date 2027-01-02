@@ -66,7 +66,7 @@ function captureRun(sql, day, run, revision, actor, previous) {
 // accounting belongs to reviewers. The staff copy shows the final choice.
 export function recordManualCell(sql,day,demand,receipt) {
   const {actor,revision,at,before,after,accounting,id,action}=receipt;
-  const label={assign:'Assigned',reassign:'Reassigned',combine:'Combined lesson',
+  const label=receipt.agreement ? 'Replaced peer cover' : {assign:'Assigned',reassign:'Reassigned',combine:'Combined lesson',
     clear:'Cleared and held',skip:'No relief',resume:'Returned to Auto'}[action];
   const heading=label+' by '+actor+signed(revision,at);
   const name=choice=>['No relief','Manual blank'].includes(choice?.origin) ? choice.origin :
@@ -79,7 +79,10 @@ export function recordManualCell(sql,day,demand,receipt) {
       ...(a.limits.weekly!=null ? [measure('Weekly','weekly')] : []),...warnings].join(' · ');
   });
   const transition=name(before)+' → '+name(after);
-  const change=[transition,...facts,'Receipt '+id].join(' | ');
+  const kept=receipt.agreement?.retainedPeriods || [];
+  const agreement=receipt.agreement ? ['Accepted '+receipt.agreement.decidedAt,
+    kept.length ? 'Peer keeps '+kept.map(p=>'P'+p).join(', ') : 'No peer periods left in this agreement'] : [];
+  const change=[transition,...agreement,...facts,'Receipt '+id].join(' | ');
   const text=heading+' | '+name(after);
   const labelText=lesson({period:demand.period,className:demand.classId,subject:demand.subject,venue:demand.venueId});
   sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)',day.date,demand.id,revision,

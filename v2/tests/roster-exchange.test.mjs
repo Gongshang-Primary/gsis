@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { reviewPeerCell, manualCommit } from '../server/roster-manual.mjs';
 import { Suite } from '../server/suite.mjs';
 import { emptyDay, display } from '../public/suite-roster-policy.js';
 import { dispatch, whatsapp } from '../server/wa.mjs';
@@ -808,4 +809,105 @@ for (const p of [3,4]) test('The volunteer returns after an absence at P'+p,t=>{
   const accept=()=>act('b','accept',{id:request.id});
   if (p===3) assert.throws(accept,/expired/);
   else accept();
+});
+function replacement(t) {
+  const {sql,act,state}=setup(t);
+  const [request]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  act('b','accept',{id:request.id});
+  const read=()=>readRoster(sql);
+  const saved=read();
+  const [first,second]=saved.days[date].assignments;
+  const c={date,id:crypto.randomUUID(),action:'replacePeer',staffId:'c',demandId:first.demandId};
+  const actor=user('admin'),now=Date.now(),revision=state('admin').revision;
+  const review=()=>reviewPeerCell(sql,actor,c,now);
+  const body={expectedRole:'admin',data:{manualCell:c},revision};
+  function commit(stamp,rev=revision) {
+    sql.exec('BEGIN');
+    try {
+      const result=manualCommit(sql,actor,body,rev,now,choice=>assert.equal(choice.review,stamp));
+      sql.exec('COMMIT');
+      return result;
+    } catch (error) {
+      sql.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  return {read,saved,first,second,c,revision,sql,state,review,commit};
+}
+
+test('A reviewed peer change transfers one R, retains consent and remaining periods, and replays once',t=>{
+  const {sql,read,saved,first,second,review,commit,state,revision}=replacement(t);
+  const before=saved.exchange.requests[0];
+  const queued=()=>sql.exec('SELECT count(*) AS n FROM wa_jobs')[0].n;
+  const count=queued();
+  const {stamp,details}=review();
+  assert.deepEqual(details.retainedPeriods,[3]);
+  assert.deepEqual(details.balances.map(p=>[p.staffId,p.before,p.after]),[['b',2,3],['c',4,3]]);
+  assert.doesNotMatch(JSON.stringify(details),/Private reason|@gsps/);
+  assert.deepEqual(read(),saved);
+  const result=commit(stamp);
+  const {manualReceipt:receipt}=result;
+  assert.equal(result.refreshPeers,true);
+  assert.deepEqual(receipt.before,first);
+  assert.equal(receipt.after.origin,'smc');
+  assert.equal(receipt.after.staffId,'c');
+  assert.equal(receipt.agreement.id,before.id);
+  assert.match(receipt.event.heading,/Replaced peer cover by admin/);
+  assert.doesNotMatch(JSON.stringify(receipt),/Private reason|@gsps/);
+  const after=read();
+  const request=after.exchange.requests[0];
+  for (const k of ['id','at','decidedAt','from','to','rows','bindings','acceptedWork'])
+    assert.deepEqual(request[k],before[k]);
+  assert.equal(request.status,'replaced');
+  assert.deepEqual(request.retainedRows,[second.demandId]);
+  assert.deepEqual(after.days[date].assignments,[second,receipt.after]);
+  for (const id of ['a','b','admin']) assert.deepEqual(state(id).exchange[date].requests[0].retainedPeriods,[3]);
+  assert.deepEqual(after.published,saved.published);
+  assert.deepEqual(after.archive,saved.archive);
+  const replay=commit(undefined,revision+1);
+  assert.equal(replay.replay,true);
+  assert.deepEqual(replay.manualReceipt,receipt);
+  assert.deepEqual(read(),after);
+  assert.equal(queued(),count);
+});
+
+test('An old peer preview cannot merge through another officer’s decision',t=>{
+  const {review,commit,revision,saved,read}=replacement(t);
+  const {stamp}=review();
+  assert.throws(()=>commit(stamp,revision+1),/Roster changed/);
+  assert.deepEqual(read(),saved);
+});
+
+test('A failed peer replacement receipt rolls back the agreement, assignment and allocation event',t=>{
+  const {review,commit,saved,read,sql}=replacement(t);
+  const {stamp}=review();
+  sql.exec('CREATE TABLE IF NOT EXISTS roster_manual_receipts(id TEXT PRIMARY KEY,revision INTEGER UNIQUE,date TEXT,demand TEXT,actor TEXT,command TEXT,receipt TEXT)');
+  sql.exec("CREATE TRIGGER fail_receipt BEFORE INSERT ON roster_manual_receipts BEGIN SELECT RAISE(ABORT,'Synthetic failure'); END");
+  const edits=()=>Array.from(sql.exec('SELECT * FROM roster_edits'));
+  const previous=edits();
+  assert.throws(()=>commit(stamp),/Synthetic failure/);
+  assert.deepEqual(read(),saved);
+  assert.deepEqual(edits(),previous);
+  sql.exec('DROP TRIGGER fail_receipt');
+  assert.equal(commit(stamp).manualReceipt.action,'reassign');
+});
+
+for (const [reason,edit] of [
+  ['reused absence',(r,d)=>d.absences[0].id='new'],
+  ['different team',(r,d)=>d.lessons[0].teachers.push('c')],
+  ['unverified date',(r,d)=>d.verified=false],
+  ['missing period',r=>r.rows.pop()],
+  ['missing decision',r=>delete r.decidedAt],
+  ['late acceptance',r=>r.expiresAt=Date.parse(r.decidedAt)],
+  ['changed account',r=>r.toEmail=user('other').email],
+  ['unaccepted request',r=>r.status='declined'],
+  ['duplicated request',(r,d,rows)=>rows.push({...r})],
+]) test('No peer replacement after '+reason,t=>{
+  const {review,sql,saved,read}=replacement(t);
+  const {requests}=saved.exchange;
+  edit(requests[0],saved.days[date],requests);
+  writeRoster(sql,saved);
+  const before=read();
+  assert.throws(review,/agreement|pending|teacher|booked/);
+  assert.deepEqual(read(),before);
 });

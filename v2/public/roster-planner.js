@@ -183,7 +183,8 @@ function candidateCard(person, row, times, balance, tier, eligible, assign, rank
       'Teach both together with ' + (lesson.className || lesson.subject) + '. No extra relief period is charged.');
   }
   if (rank) {
-    const choice=combine?'combine':'assign';
+    const choice=row.origin==='peer'?'replacePeer':combine?'combine':'assign';
+    if (choice==='replacePeer' && eligible) action.textContent='Review';
     if (!rank.unavailable) action.dataset.pick=choice+':'+person.id;
     action.onclick=()=>assign.direct(row,choice,person,rank);
   }
@@ -203,7 +204,8 @@ function candidates(day, schedule, model, row, assign) {
   search.type = 'search';
   search.placeholder = 'Search teachers…';
   label.append(search);
-  header.append(el('h3', 'Assign Teacher · P' + row.period), label);
+  const choice=row.origin==='peer'?'replacePeer':'assign';
+  header.append(el('h3', (choice==='replacePeer'?'Review replacement · P':'Assign Teacher · P') + row.period), label);
   const list = el('div', null, 'ops-candidate-scroll');
   const grid=assign.direct ? el('div',null,'ops-candidate-grid') : list;
   if (grid!==list) {
@@ -275,9 +277,9 @@ function candidates(day, schedule, model, row, assign) {
         n++;
         if (layer !== null && picks.childElementCount < 3) {
           const pick=button(person.name+' · Tier '+layer,()=>rank ?
-            assign.direct(row,'assign',person,rank) : confirmCover(row,person,assign));
+            assign.direct(row,choice,person,rank) : confirmCover(row,person,assign));
           if (rank) {
-            pick.dataset.pick='assign:'+person.id;
+            pick.dataset.pick=choice+':'+person.id;
             pick.append(el('small',loadText(rank.after,rank.daily)));
             const warning=warningText(rank.after);
             if (warning) pick.append(el('small',warning,'ops-limit'));
@@ -385,7 +387,10 @@ function selectedDetails(row, model, assign, date, trail, rule) {
     if (['smc','manual','No relief','Manual blank'].includes(row.origin)) option('resume','Return to auto');
     if (rule?.reliefRequired===false) actions.append(el('small','After clearing this cover, the subject rule still applies.'));
     else actions.append(el('small','Clearing holds this gap open. No relief removes it from demand. Return to auto reopens it for the next run.'));
-  } else if (row.origin === 'peer') actions.append(el('span','Agreed peer cover'));
+  } else if (row.origin === 'peer') {
+    actions.append(el('span','Agreed peer cover'));
+    if (assign.direct) actions.append(el('small','Choose a teacher below to review a replacement for this period only.'));
+  }
   else if (row.origin === 'No relief') {
     actions.append(button('Resume cover', () => assign(row, null, '', 'resume')));
   } else {
@@ -673,7 +678,8 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       if (selected && assign && !locked)
         edit.append(
           selectedDetails(selected, model, assign, day.date, allocationTrail,rule),
-          ...((selected.origin==='peer' || (!live && selected.origin==='No relief' && rule?.reliefRequired!==false)) ? [] : [candidates(day, schedule, model, selected, assign)]),
+          ...(!live && (selected.origin==='peer' || (selected.origin==='No relief' && rule?.reliefRequired!==false))
+            ? [] : [candidates(day, schedule, model, selected, assign)]),
         );
       if (!selected) detail.append(el('p', 'No cover needed.'));
       ui.render(

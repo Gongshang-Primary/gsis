@@ -222,7 +222,11 @@ function responseControls(row, date, save) {
 
 function requestStatus(row) {
   const status = el('div', row.retainedPeriods?.length ?
-    'Partly replaced · Cover remains for '+row.retainedPeriods.map(p=>'P'+p).join(', ') : row.status);
+    'Agreement partly replaced · Remaining periods '+row.retainedPeriods.map(p=>'P'+p).join(', ') : row.status);
+  if (row.status==='replaced') {
+    if (!row.retainedPeriods?.length) status.textContent='Agreement replaced';
+    status.append(el('br'),el('small','Check My Relief Duties for published cover.'));
+  }
   if (row.status==='pending' && cutoff(row)) {
     row.statusNode=status;
     status.append(el('br'),el('small',cutoff(row)));

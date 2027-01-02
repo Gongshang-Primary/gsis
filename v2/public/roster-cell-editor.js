@@ -46,14 +46,17 @@ export function cellEditor(cells,date,root,area,changed) {
   const bar=el('div',null,'roster-cell-status');
   const status=el('span');
   status.setAttribute('role','status');
+  status.tabIndex=-1;
   const cancel=button('Discard choice',()=>cells.cancel('Choice discarded.'));
   const retry=button('Retry decision',()=>finish(true));
-  bar.append(status,cancel,retry);
+  const confirm=button('Replace peer cover',()=>finish(false,true),'primary');
+  bar.append(status,confirm,cancel,retry);
   area.before(bar);
   let active,writing=false,closed=false;
   function tell(message) {
     status.textContent=message;
     cancel.hidden=!active || writing;
+    confirm.hidden=writing || !active?.reviewed;
     retry.hidden=writing || !cells.uncertain();
     bar.hidden=!message && retry.hidden;
   }
@@ -79,8 +82,10 @@ export function cellEditor(cells,date,root,area,changed) {
       finish();
       return;
     }
+    const peer=action==='replacePeer';
+    if (peer && active) cells.cancel();
     if (!active) {
-      const ready=cells.acquire(row.id);
+      const ready=cells.acquire(row.id,peer ? person.id : undefined);
       active={row,ready};
       ready.catch(error=>{if (active?.ready===ready) release(error.message);});
     }
@@ -90,11 +95,38 @@ export function cellEditor(cells,date,root,area,changed) {
       rank && loadText(rank.after,rank.daily),rank && warningText(rank.after)].filter(Boolean).join(' · ');
     Object.assign(active,{action,staffId:person?.id,key:action+':'+(person?.id || ''),text});
     mark();
-    tell(text+'. Leave this lesson or press Enter to apply. Esc discards.');
+    if (peer) {
+      const draft=active;
+      tell('Checking the agreement and both workloads…');
+      draft.ready.then(review=>{
+        if (draft!==active || closed || writing) return;
+        if (review.period!==row.period || review.balances[0].staffId!==row.coverStaffId) {
+          cells.cancel('Refresh to check the current agreement.');
+          return;
+        }
+        const balance=b=>b.daily ? 'no R entitlement' :
+          'R '+(b.before ?? 'unverified')+' → '+(b.after ?? 'unverified');
+        const [prior,next]=review.balances;
+        const retained=review.retainedPeriods.map(p=>'P'+p).join(', ');
+        const details=['P'+row.period,review.time,row.className,row.subject,row.venue].filter(Boolean).join(' · ');
+        const message=[details,row.cover+' ('+balance(prior)+') to '+person.name+' ('+balance(next)+')',
+          retained ? row.cover+' keeps '+retained : 'No other periods in this agreement',
+          warningText(review.load),'Draft only. No message until publication'].filter(Boolean).join('. ')+'.';
+        draft.reviewed=true;
+        confirm.textContent='Replace '+row.cover+' with '+person.name+' for P'+row.period;
+        tell(message);
+        status.focus({preventScroll:true});
+        bar.scrollIntoView({block:'nearest'});
+      },()=>{});
+    } else tell(text+'. Leave this lesson or press Enter to apply. Esc discards.');
   }
-  async function finish(replay=false) {
+  async function finish(replay=false,confirmed=false) {
     if (writing || (!active && !replay)) return;
     const draft=active;
+    if (draft?.action==='replacePeer' && (!confirmed || !draft.reviewed)) {
+      cells.cancel('Replacement discarded.');
+      return;
+    }
     writing=true;
     observer.paint();
     tell(replay?'Checking receipt…':'Applying '+draft.text+'…');
@@ -125,7 +157,7 @@ export function cellEditor(cells,date,root,area,changed) {
   function key(event) {
     if (!active || writing) return;
     if (event.key==='Escape') cells.cancel('Choice discarded.');
-    else if (event.key==='Enter' && (!event.target.closest('button') ||
+    else if (active.action!=='replacePeer' && event.key==='Enter' && (!event.target.closest('button') ||
       event.target.closest('[data-pick]')?.dataset.pick===active.key)) finish();
     else return;
     event.preventDefault();
@@ -163,8 +195,9 @@ export function cellEditor(cells,date,root,area,changed) {
   }
   close.canLeave=()=>{
     if (!active && !writing && !cells.uncertain()) return true;
+    const discarding=active?.action==='replacePeer' && !writing;
     finish();
-    return false;
+    return discarding;
   };
   return {pick,close,paint(){observer.paint();mark();}};
 }

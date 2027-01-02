@@ -936,3 +936,55 @@ test('A recovered split must match its exact parent, period and applied revision
     else assert.equal((await rehearsal).restore.appliedDays,1);
   }
 });
+for (const [label,damage] of [
+  ['intact'],
+  ['different action',"UPDATE roster_manual_receipts SET command=json_set(command,'$[1].action','assign')"],
+  ['missing agreement',"UPDATE roster_manual_receipts SET receipt=json_remove(receipt,'$.agreement')"],
+  ['different consent',"UPDATE roster_manual_receipts SET receipt=json_set(receipt,'$.agreement.id','other')"],
+  ['different teacher',"UPDATE roster_manual_receipts SET receipt=json_set(receipt,'$.before.staffId','p2')"],
+  ['altered number of charges',"UPDATE roster_manual_receipts SET receipt=json_set(receipt,'$.accounting[0].after.charged',2)"],
+]) test('restoring a peer replacement checks its acceptance and one period transfer · '+label,async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+    const date='2099-01-14',day=emptyDay(date);
+    const staff=['p0','p1','p2'];
+    const person=id=>({role:'user',email:id+'@gsps.edu.sg'});
+    for (const id of staff) {
+      sql.exec('INSERT INTO contact_profiles VALUES(?,?)',id,JSON.stringify({directoryName:id,directoryStatus:'Active',email:person(id).email}));
+      day.staff.push({id,name:id,group:'EO',available:'1-12',quota:'5'});
+    }
+    day.lessons=[{id:'art',className:'5C',subject:'Art',venue:'Hall',teachers:['p0'],periods:'2-3'},
+      {id:'math',className:'5D',subject:'Math',venue:'Room',teachers:['p1'],periods:'4'},
+      {id:'eng',className:'5D',subject:'EL',venue:'Room',teachers:['p2'],periods:'5'}];
+    const data=readRoster(sql);
+    data.days[date]=day;
+    sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({
+      name:'Synthetic',revision:3,teachers:staff.map(id=>({id,staffId:id,status:'Deploy',ttbName:id})),
+      groups:[],subjects:[{id:'EL',short:'EL'}],loads:[{level:'P1',EL:'10'}],
+      ip:{assignments:staff.map(id=>({rowId:'1'+id,teacherId:id,level:'P1',subjectId:'EL'}))}
+    }));
+    rememberBaseline(sql,admin,{date,week:'even',staffIds:staff},data.days);
+    writeRoster(sql,data);
+    const state=user=>suite.run('roster','state',user);
+    const save=(actor,data,check)=>suite.run('roster','save',actor,{expectedActor:actor.email,
+      expectedRole:actor.role,revision:state(actor).revision,data},check);
+    const who=person('p0');
+    const response=suite.run('roster','report',who,{requestId:crypto.randomUUID(),revision:state(who).revision,
+      expectedActor:who.email,absenceEntry:{date,alias:who.email,periods:[2,3]}});
+    const report=response.rows.find(r=>r.email===who.email);
+    save(admin,{confirmRelief:{date,id:report.id,staffId:'p0',periods:[2,3],confirmed:true}});
+    const block=state(who).exchange[date].blocks[0];
+    const id=block.id;
+    const [request]=save(person('p0'),{lessonAction:{date,action:'ask',id,recipientId:'p1'}}).exchange[date].requests;
+    save(person('p1'),{lessonAction:{date,action:'accept',id:request.id}});
+    const manualCell={date,demandId:schedule(readRoster(sql).days[date]).demands[0].id,id:crypto.randomUUID(),action:'replacePeer',staffId:'p2'};
+    const receipt=save(admin,{manualCell},choice=>assert.ok(choice.review)).manualReceipt;
+    assert.deepEqual(receipt.agreement.retainedPeriods,[3]);
+    if (damage) db.exec(damage);
+  });
+  const manifest=await runRecovery(['inspect',f.original]);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  const check=runRecovery(['rehearse',f.copy,f.witness]);
+  if (damage) await assert.rejects(check,/stopped at manual decision receipts/);
+  else assert.equal((await check).restore.appliedDays,1);
+});
