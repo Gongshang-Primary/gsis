@@ -3228,6 +3228,54 @@ for (const embedded of [false,true]) test('Typing a year keeps the '+(embedded?'
   } finally {model.db.close();}
 });
 
+test('V2 offline shared classes import into the original grids as one card with a reversible move',async({page})=>{
+  const {staplerSnapshot}=await import('../public/suite-stapler.js');
+  const model=school([],false,day=>{day.formClasses=[{name:'4A',level:4},{name:'5B',level:5}];});
+  model.writes=[];
+  page.on('dialog',d=>d.accept());
+  try {
+    const original=model.read(), source=structuredClone(original.days[date]);
+    const className='4A, 5B · Blue, Green';
+    Object.assign(source.lessons[0],{className,subject:'SS',periods:'2'});
+    const file=staplerSnapshot(source);
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const action=name=>frame.getByRole('button',{name,exact:true}).click();
+    const cell=(name,p)=>frame.locator('[data-target=class][data-row="form:'+name+'"][data-period="'+p+'"]');
+    const upload=page.getByRole('dialog',{name:'Import JSON'});
+    const choose=data=>upload.getByLabel('Recovery JSON').setInputFiles({
+      name:'day.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data)),
+    });
+    await action('Import JSON');
+    const missing=structuredClone(file);
+    delete missing.data.days[date].formClasses;
+    await choose(missing);
+    await expect(upload).toContainText('ambiguous class');
+    await expect(upload.getByRole('button',{name:'Replace draft'})).toBeDisabled();
+    await choose(file);
+    await expect(upload.getByText('Review incoming lessons')).toBeVisible();
+    await upload.getByRole('checkbox',{name:/Replace my current draft/}).check();
+    await upload.getByRole('button',{name:'Replace draft'}).click();
+    for (const name of ['4a','5b']) await expect(cell(name,2).locator('[data-tile]')).toContainText('SS');
+    await cell('5b',2).locator('[data-tile]').click();
+    await cell('5b',3).click();
+    await expect(cell('4a',3)).toContainText('SS');
+    await action('Undo');
+    await expect(cell('4a',2)).toContainText('SS');
+    await action('Redo');
+    await action('Save to online');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft · Revision 1');
+    const saved=model.request(admin,'stapler',{action:'read',date});
+    expect(saved.lessons).toMatchObject([{className,periods:'3',subject:'SS'}]);
+    expect(model.read()).toEqual(original);
+    expect(model.writes).toEqual(['save']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
 test('A shared class move from an upload survives V2 save, confirmation and reload without touching the source',async({page})=>{
   const className='4A, 4B · Blue';
   const model=school([],true,day=>{day.lessons[0].className=className;});

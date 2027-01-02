@@ -106,6 +106,7 @@ Clear **Use school periods** to specify 1 to 40 periods. Enter the start and end
 3. An original card is blue. A change is green. A known transfer or relief card is orange. Recess is purple. Suspensions remain separate. The card description also gives the status. Use **Compare day timetable** or **Compare plan start** for prior details.
 4. To place one period from a longer parked lesson, select it, choose **Edit selected**, then **Split into single periods**. Select one resulting card and its destination. Review linked relief separately.
 5. Before accepting an offline file, check teacher names and timing. An administrator managing this date can review suggested matches. Only select a verified identity. Changing a match clears earlier choices. Planning guests remain separate from school staff.
+   A V2 offline lesson shared by several classes stays on one card. For example, **4A, 5B · Blue, Green** belongs to 4A and 5B. The text after the dot is the group name. Both classes and their levels must appear in the offline file and the dated plan. If a class is ambiguous, keep the original file and check the dated class lists before importing.
 6. After an interruption, check the online outcome and compare copies available in this tab. Keep a recovery file before discarding work. Storage can retain up to five copies, less when space is limited. The app does not repeat a save, confirmation or application on its own.
 
 ## Reviewing a change before release
