@@ -85,6 +85,7 @@ test('Joint Form cover only when all absent', () => {
 });
 test('Ad hoc prioritised, restricted employment periods, blank R and unavailable staff', () => {
   const d = baseline();
+  d.policy.reliefPeriods = [13]; // Test employment rules inside an explicitly extended window.
   d.lessons[0].periods = '13';
   d.staff[1].group = 'FAJT';
   d.staff[2].quota = '';
