@@ -451,3 +451,28 @@ nav button:disabled:after {
 }
 .school-equation .school-math { font-size: 1.1em; }
 .school-math math { white-space: nowrap; }
+.contact-pull {
+  max-height: 45dvh;
+  overflow: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.contact-pull section {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  align-items: center;
+  gap: 10px;
+  padding: 12px 4px;
+  border-top: 1px solid #c6d7e0;
+}
+.contact-pull summary {
+  padding: 12px 4px;
+  cursor: pointer;
+}
+.contact-pull input[type=checkbox] {
+  width: auto;
+  justify-self: start;
+}
+dialog.wide form:has(.contact-pull) {
+  grid-template-columns: minmax(0, 1fr);
+}

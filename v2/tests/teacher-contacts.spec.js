@@ -103,3 +103,64 @@ for (const keep of [false,true]) test('Teachers review a simultaneous name chang
     values:{notes:'My notes',...(keep?{basicName:'My name'}:{})},
   }]);
 });
+test('The saved pull protects edits, compares on mobile and retries one receipt after a lost response',async({page})=>{
+  await page.setViewportSize({width:390,height:820});
+  await loadTeachers(page);
+  await page.addStyleTag({url:'https://deploy.test/base.css'});
+  await page.evaluate(()=>{
+    window.ctx.request=async (op,body)=>{
+      window.calls.push([op,body]);
+      return {source:{epoch:'source',revision:17},revision:1,draftOnly:0,unlinked:1,rows:[
+        {id:'Alpha',name:'Alpha',sourceName:'Alpha',preferred:'Token',incoming:'Other',conflict:true,removes:true,
+          fields:[{key:'status',choice:'',saved:'Deploy',incoming:'Inactive'}]},
+        {id:'Beta',name:'Beta',sourceName:'Beta',preferred:'',incoming:'',fields:[]}
+      ]};
+    };
+    window.ctx.mutate=async (op,body)=>{
+      window.calls.push([op,body]);
+      if(window.calls.length===2) throw Error('Reply lost');
+      return {pullReceipt:{plan:'plan',matched:2,source:17,revision:2,saved:Date.now()}};
+    };
+    window.ctx.status=msg=>window.notice=msg;
+  });
+  const pull=page.getByRole('button',{name:'Pull latest Contacts'});
+  await pull.click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('Latest revision 17');
+  await expect(dialog).toContainText('2 matched');
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
+  const save=dialog.getByRole('button',{name:'Save pull to draft'});
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('Choose');
+  await dialog.getByLabel('Alpha · Status').selectOption('contacts');
+  await expect(dialog).toContainText('clear affected assignments');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('preferred name');
+  await dialog.getByRole('checkbox').check();
+  await dialog.getByLabel('Alpha · Preferred Name').fill('Chosen');
+  page.once('dialog',d=>d.dismiss());
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('retained');
+  page.once('dialog',d=>d.accept());
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('Reply lost');
+  await expect(dialog.getByLabel('Alpha · Preferred Name')).toBeDisabled();
+  await dialog.getByRole('button',{name:'Retry save'}).click();
+  await expect(dialog).toHaveCount(0);
+  const [review,first,replay]=await page.evaluate(()=>window.calls);
+  expect(review).toEqual(['contact-pull-review',{id:'plan',revision:1}]);
+  expect(first).toEqual(replay);
+  expect(first[1].decisions[0].preferred).toEqual('Chosen');
+  expect(first[1].clearAssignmentsRevision).toEqual(1);
+  expect(await page.evaluate(()=>window.notice)).toContain('revision 17');
+});
+
+test('Only an administrator with a saved draft can start a complete pull',async({page})=>{
+  await loadTeachers(page);
+  const pull=page.getByRole('button',{name:'Pull latest Contacts'});
+  await expect(pull).toBeEnabled();
+  await page.locator('td[data-row="Alpha"][data-field="basicName"] textarea').first().fill('Local edit');
+  await expect(pull).toBeDisabled();
+  await page.evaluate(()=>{window.ctx.user.role='power'; window.sheetView.update();});
+  await expect(pull).toHaveCount(0);
+});
