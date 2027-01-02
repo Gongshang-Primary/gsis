@@ -129,6 +129,27 @@ test('Placing a single parked team member retains every original cell through su
   }
 });
 
+test('Several parked periods move before one save without merging their source identities',()=>{
+  for(const teachers of [['T0'],['T1'],['T0','T1']]) for(const targets of [[8,9],[9,8],[9,8,7]]) {
+    const input={...data,lessons:[{...card,pit:true}]};
+    let plan=to(input);
+    for (const [i,destination] of targets.entries()) for (const id of teachers) {
+      const tile=plan.tiles.find(t=>t.source.period===i+1 && t.teacherId===id);
+      plan=move(plan,tile,destination);
+    }
+    const {lessons}=save(plan,input);
+    const read={...input,version:input.version+1,lessons:copy(lessons).reverse()};
+    const reopened=to(read);
+    assert.equal(reopened.baseline.tiles.length,6,JSON.stringify(lessons));
+    for(const tile of reopened.tiles.filter(t=>t.location==='grid')) {
+      assert.equal(tile.source.period,targets.indexOf(tile.period)+1);
+      assert.equal(tile.source.teacherId,tile.teacherId);
+    }
+    for(const row of lessons.filter(r=>!r.pit))assert.deepEqual(row.teachers,teachers);
+    assert.deepEqual(save(reopened,read),{lessons:read.lessons});
+  }
+});
+
 test('A parked split needs its exact original anchor, unchanged content and a unique destination',()=>{
   const read={...data,lessons:[{...card,pit:true}]};
   const plan=to(read);
