@@ -34,10 +34,11 @@ test('Tab recovery seals only edits and revision, isolates sessions and clears d
   t.after(()=>delete globalThis.sessionStorage);
   const key=await read(), draft=tabDraft(date,key);
   const row={version:3,lessons:[{id:'a',teachers:['one'],subject:'Private Art'}],
+    worksheet:{date,notes:['Private guidance'],entries:[{ref:'A2',teachers:['one'],periods:'3',subject:'Private Art',venue:'',className:'',instruction:'Collect paper'}]},
     classImport:{customClasses:['Private Band'],emptyClasses:['Orchid'],formLevels:[{name:'Orchid',level:4}]}};
   await draft.write({...row,token:'Not a token'});
   assert.equal(items.size,1);
-  assert.doesNotMatch(JSON.stringify([...items]),/Private Art|Private Band|Orchid|Not a token|@/);
+  assert.doesNotMatch(JSON.stringify([...items]),/Private Art|Private Band|Orchid|Not a token|Private guidance|Collect paper|@/);
   assert.deepEqual(await tabDraft(date,key).read(),row);
   await assert.rejects(tabDraft(date,await read(crypto.randomUUID())).read());
   const later=draft.write(row);

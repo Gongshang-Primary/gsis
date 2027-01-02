@@ -289,6 +289,21 @@ function install(s,data) {
   checks.className='planner-checks';
   workspace.before(checks);
   checks.append(...s.ctx.container.querySelectorAll('[data-comparison],[data-plan-warnings],[data-current-absences]'));
+  const instructions=s.ctx.planningNotes?.();
+  if(instructions) {
+    const open=document.createElement('button');
+    open.type='button';
+    open.textContent='Planning notes';
+    open.onclick=()=>{
+      if(!live(s) || s.accessBlocked)return;
+      const notes=s.ctx.planningNotes();
+      if(!notes)return;
+      const panel=dialog(s,'Planning notes','');
+      notes.open=true;
+      panel.append(notes);
+    };
+    s.ctx.container.querySelector('.planner-pills').append(open);
+  }
   workspace.style.setProperty('--slots',s.plan.periods.length);
   function fit() {
     const top=workspace.getBoundingClientRect().top+window.scrollY;

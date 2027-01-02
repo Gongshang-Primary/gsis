@@ -1,0 +1,182 @@
+import {periods} from './suite-roster-policy.js';
+import {plannerClasses,plannerClassNames,validMembership,lessonTextLimit} from './roster-membership.js';
+
+const requireThat=(ok,message)=>{if (!ok) throw Error(message);};
+function fields(object,allowed) {
+  requireThat(object && typeof object==='object' && !Array.isArray(object),'Expected an object.');
+  const unknown=Object.keys(object).filter(k=>!allowed.includes(k));
+  requireThat(!unknown.length,'Unknown fields: '+unknown.join(', '));
+}
+function text(value,name,limit=lessonTextLimit,blank=false) {
+  requireThat(typeof value==='string' && (blank || value.trim()) && value.trim()===value &&
+    !/[\x00-\x1f\x7f]/.test(value) && value.length<=limit,
+    'Check '+name+' (one line, up to '+limit+' characters, no outer spaces).');
+  return value;
+}
+function unique(values,name) {
+  requireThat(Array.isArray(values) && new Set(values).size===values.length,'Use a list of distinct '+name+'.');
+  return values;
+}
+function note(value) {
+  requireThat(typeof value==='string' && value.trim() && !/[\x00-\x08\x0b-\x1f\x7f]/.test(value),
+    'Check instruction or note text. Use line feeds for new lines.');
+}
+const slot=(teacher,p)=>teacher+':'+p;
+const active=row=>!row.recess && !row.mat && !row.suspended && !row.pit;
+function index(rows) {
+  const map=new Map();
+  for (const row of rows) if (active(row))
+    for (const id of row.teachers) for (const p of periods(row.periods,false)) map.set(slot(id,p),row);
+  return map;
+}
+// Match the duty independently of generated card IDs. A later edit can split
+// a block. Never move an instruction to a different duty by position alone.
+export function instructionStatus(sheet,lessons) {
+  const current=index(lessons);
+  return sheet.entries.map(e=>e.teachers.every(id=>periods(e.periods,false).every(p=>{
+    const row=current.get(slot(id,p));
+    return row && row.subject===e.subject && row.className===e.className &&
+      !!row.groupOnly===!!e.groupOnly && (row.venue || '')===e.venue &&
+      row.teachers.length===e.teachers.length && row.teachers.every(t=>e.teachers.includes(t));
+  })));
+}
+
+// The server stores only the notes and their original duty coordinates in
+// the dated revision. They never become subjects or operational directions.
+export function checkWorksheet(sheet,date,lessons) {
+  fields(sheet,['date','notes','entries']);
+  requireThat(sheet.date===date && Array.isArray(sheet.notes) && Array.isArray(sheet.entries),
+    'Check the planning notes and their date.');
+  sheet.notes.forEach(note);
+  const refs=new Set(),seen=new Set();
+  for(const e of sheet.entries) {
+    fields(e,['ref','teachers','periods','className','groupOnly','subject','venue','instruction']);
+    text(e.ref,'source reference');
+    requireThat(!refs.has(e.ref),'Duplicate instruction reference.');
+    refs.add(e.ref);
+    note(e.instruction);
+    requireThat(unique(e.teachers,'teachers').length && typeof e.periods==='string' &&
+      typeof e.className==='string' && validMembership(e),'Check duty details for '+e.ref+'.');
+    const slots=periods(e.periods,false);
+    for(const id of e.teachers) for(const p of slots) {
+      const key=slot(id,p);
+      requireThat(typeof id==='string' && !seen.has(key),'Repeated duty instruction at '+e.ref+'.');
+      seen.add(key);
+    }
+  }
+  requireThat(instructionStatus(sheet,lessons).every(Boolean),
+    'An instruction no longer matches the duty. Review the dated rows before saving.');
+}
+
+export function prepareRows(file,plan) {
+  const issues=[];
+  try {
+    fields(file,['format','date','mode','notes','rows','represented']);
+    requireThat(file.format==='gsis-stapler-rows-v1','Choose a STAPLER dated rows file.');
+    requireThat(file.date===plan.date,'Wrong date. Open the file for '+plan.date+'.');
+    requireThat(['replace','overlay','teachers'].includes(file.mode),'Choose replace, overlay or teachers explicitly.');
+    requireThat(file.mode==='teachers' || file.represented===undefined,'Only teachers mode accepts a represented list.');
+    requireThat(Array.isArray(file.rows) && file.rows.length,'Include at least one timetable row.');
+    requireThat(file.notes===undefined || Array.isArray(file.notes),'Use a list for notes.');
+    const worksheet={date:plan.date,notes:file.notes ?? [],entries:[]};
+    worksheet.notes.forEach(note);
+    const prior=plan.lessons;
+    requireThat(!prior.some(r=>r.coverFor || r.coverRefs),'Review existing relief first. Linked cover cannot be replaced by a worksheet.');
+    const names=new Map();
+    for (const teacher of plan.staff) names.set(teacher.name,names.has(teacher.name)?null:teacher.id);
+    function teacherId(name) {
+      requireThat(names.get(name),'Unknown or ambiguous teacher “'+name+'”. Use the exact plan name.');
+      return names.get(name);
+    }
+    const represented=file.mode==='teachers' ? new Set(unique(file.represented,'represented teachers').map(teacherId)) : null;
+    const classes=new Set(plannerClasses(prior,plan.knownClasses));
+    const incoming=[],refs=new Set(),taken=new Map(),moves=new Map();
+    const breaks=new Map(prior.filter(r=>r.recess).map(r=>[r.className,r]));
+    for (const [i,r] of file.rows.entries()) {
+      let ref='Row '+(i+1);
+      try {
+        fields(r,r?.recess===true ? ['ref','periods','classes','recess'] :
+          ['ref','teachers','periods','subject','classes','group','venue','instruction']);
+        ref=text(r.ref,'source reference');
+        requireThat(!refs.has(ref),'Duplicate source reference.');
+        refs.add(ref);
+        const slots=unique(r.periods,'period numbers');
+        requireThat(slots.length && slots.every((p,j)=>Number.isInteger(p) && p>=0 && p<plan.count &&
+          (!j || slots[j-1]+1===p)),'Choose consecutive periods from P0 to P'+(plan.count-1)+'.');
+        const members=unique(r.classes,'classes');
+        for (const name of members) requireThat(classes.has(name),'Unknown class “'+name+'”. Check the plan class list.');
+        const block=slots.join(',');
+        if (r.recess) {
+          const name=members[0];
+          requireThat(members.length===1 && breaks.has(name) && !moves.has(name),
+            'Identify one existing class recess once. Use Manage recess to add a missing break.');
+          moves.set(name,block);
+          continue;
+        }
+        const teachers=unique(r.teachers,'teacher names').map(teacherId);
+        requireThat(teachers.length,'Choose a teacher for this duty.');
+        requireThat(!represented || teachers.every(id=>represented.has(id)),'Include each incoming teacher in represented.');
+        const subject=text(r.subject,'subject or duty');
+        const venue=text(r.venue===undefined?'':r.venue,'venue',lessonTextLimit,true);
+        const group=text(r.group===undefined?'':r.group,'teaching group',lessonTextLimit,true);
+        const className=[members.join(', '),group].filter(Boolean).join(' · ');
+        const row={teachers,periods:block,subject,className,venue,...(!members.length && group ? {groupOnly:true}:{})};
+        requireThat(!group.includes(' · ') && validMembership(row) &&
+          JSON.stringify(plannerClassNames(row))===JSON.stringify(members),'Check classes and teaching group.');
+        if (r.instruction!==undefined && r.instruction!=='') {
+          note(r.instruction);
+          worksheet.entries.push({...row,ref,instruction:r.instruction});
+        }
+        for (const id of teachers) for (const p of slots) {
+          const key=slot(id,p);
+          requireThat(!taken.has(key),'Teacher already listed at '+taken.get(key)+' for P'+p+'.');
+          taken.set(key,ref);
+        }
+        incoming.push({ref,row:{...row,id:crypto.randomUUID(),suspended:false}});
+      } catch(error) {issues.push(ref+' · '+error.message);}
+    }
+    if(issues.length) return {issues};
+    requireThat(incoming.length || file.mode==='overlay','A replacement must include teaching or duty rows.');
+    const retained=[],removed=[],partial=file.mode!=='replace';
+    const replaces=(id,p)=>represented ? represented.has(id) : taken.has(slot(id,p));
+    for(const row of prior) {
+      if(row.recess && moves.has(row.className)) {
+        retained.push({...row,periods:moves.get(row.className)});
+        continue;
+      }
+      if(!active(row)) { retained.push(row);continue; }
+      const keep=partial ? periods(row.periods,false).filter(p=>{
+        const hits=row.teachers.filter(id=>replaces(id,p));
+        if(hits.length && hits.length!==row.teachers.length) issues.push('P'+p+' · '+row.subject+' '+row.className+
+          ' is shared. Include all the teachers for this period.');
+        return !hits.length;
+      }) : [];
+      if(keep.length===periods(row.periods,false).length) retained.push(row);
+      else {
+        removed.push(row);
+        if(keep.length) retained.push({...row,periods:keep.join(',')});
+      }
+    }
+    const recess=new Set();
+    for (const row of retained) if (row.recess)
+      for (const p of periods(row.periods,false)) recess.add(slot(row.className,p));
+    function checkBreak(row,ref) {
+      for (const name of plannerClassNames(row)) for (const p of periods(row.periods,false))
+        if (recess.has(slot(name,p))) issues.push(ref+' · '+name+' has recess at P'+p+'. Review the class break.');
+    }
+    for (const {row,ref} of incoming) checkBreak(row,ref);
+    for (const row of retained) if (active(row)) checkBreak(row,row.subject);
+    if(issues.length)return {issues};
+    const lessons=retained.concat(incoming.map(x=>x.row));
+    requireThat(lessons.length<=5000,'The resulting plan exceeds the 5000 card allowance.');
+    if (partial && plan.worksheet) {
+      worksheet.notes=[...new Set([...plan.worksheet.notes,...worksheet.notes])];
+      for (const entry of plan.worksheet.entries) {
+        const remaining=periods(entry.periods,false).filter(p=>!entry.teachers.some(id=>replaces(id,p)));
+        if (remaining.length) worksheet.entries.push({...entry,periods:remaining.join(',')});
+      }
+    }
+    checkWorksheet(worksheet,plan.date,lessons);
+    return {issues,lessons,removed,retained,incoming,worksheet,moves,represented};
+  } catch(error) {return {issues:[error.message]};}
+}

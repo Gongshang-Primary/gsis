@@ -107,3 +107,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 2 January 2027 at 16:07 Singapore. [No relief instructions](v2-duty-instruction-choice-459.md) follows PR 459. Keep the choice available in the assigned teacher's table and acknowledgement. A shared duty needs evidence from every absent teacher.
 
 2 January 2027 at 16:13 Singapore. [Original planner keyboard exit](v2-stapler-exit-460.md) follows PR 460. Test Escape after moving a lesson when the tab is renewing its lock. Check the dialog, selection and retained draft separately.
+
+### 2 January 2027 · Dated sources
+
+[Worksheet review](v2-stapler-dated-rows-464.md) follows SRC 291 and 292. Classic first. Keep each date separate, preserve original comparison and review all name, venue and duty differences. Only synthetic verification belongs in source control. The school drafts remain separate from release authority.
