@@ -16,13 +16,15 @@ import { saveTimetable } from '../server/roster-public-timetable.mjs';
 import { captureDailyReport } from '../server/roster-daily-report.mjs';
 import { rememberBaseline } from '../server/roster-baselines.mjs';
 import { recordAllocationLogs } from '../server/roster-allocation-log.mjs';
+import {preferences,savePreferences} from '../server/wa-settings.mjs';
+import {setupDispatch} from '../server/wa.mjs';
 
 const date='2099-01-05', other='2099-01-06', now=Date.parse('2099-01-03T09:00:00+08:00');
 const admin={role:'admin',email:'example.admin@gsps.edu.sg'};
 const tool=fileURLToPath(new URL('../scripts/roster-recovery.mjs',import.meta.url));
 const marker='NEVER_PRINT_THIS_RECORD';
 
-function fixture(t, count=2, modify=()=>{}, cards=()=>[], parkForm=false) {
+function fixture(t, count=2, modify=()=>{}, cards=()=>[], parkForm=false,prepare=()=>{}) {
   const dir=mkdtempSync(join(tmpdir(),'roster-recovery-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const original=join(dir,'source.sqlite'), copy=join(dir,'backup.sqlite'), witness=join(dir,'manifest.json');
@@ -51,12 +53,14 @@ function fixture(t, count=2, modify=()=>{}, cards=()=>[], parkForm=false) {
     rememberBaseline(sql,admin,{date,week:'odd',staffIds:['t0','t1']},data.days);
     writeRoster(sql,data);
     const action=(action,params)=>stapler(sql,admin,{date,action,revision:0,...params},0,now);
+    const afterApply=prepare(sql);
     const opened=action('acquire',{version:0,copyLessons:true});
     const {token}=opened;
     if (parkForm) opened.lessons[1].pit=true;
     action('save',{version:0,token,lessons:[...opened.lessons,...cards(opened.lessons[0],opened.staff)]});
     const {schoolPeriodStarts:reviewedStarts}=action('confirm',{version:1,token});
     data=applyStapler(sql,data,admin,{date,version:2,revision:0,token,reviewedStarts},0,now);
+    afterApply?.();
     const applied=data.days[date];
     if (parkForm) assert.deepEqual(applied.appliedRecess.forms.map(row=>row.name),['4A','4B']);
     applied.assignments=[{demandId:schedule(applied).demands[0].id,staffId:'t1',origin:'manual'}];
@@ -127,6 +131,25 @@ for (const [name,cards] of [
   ['cover links',(lesson,staff)=>[{...lesson,id:'covered',periods:'3',teachers:[staff[1].id],coverFor:lesson.teachers}]],
 ]) test('STAPLER rehearsal keeps '+name+' in history and compares only applied lessons',async t=>{
   const f=fixture(t,2,undefined,cards);
+  writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+  const result=await runRecovery(['rehearse',f.copy,f.witness]);
+  assert.equal(result.restore.appliedDays,1);
+});
+
+test('Recovery can verify two short periods replacing one even after school times change',async t=>{
+  function timing(sql,split) {
+    setupDispatch(sql);
+    const settings=preferences(sql);
+    settings.timing.periodStarts[9]=split ? '11:15' : '11:30';
+    settings.timing.periodStarts[10]=split ? '11:30' : '12:00';
+    savePreferences(sql,settings);
+  }
+  const f=fixture(t,2,undefined,lesson=>[
+    {...planningCards(lesson)[3],defaultPeriods:'6',periods:'8,9'},
+  ],false,sql=>{
+    timing(sql,true);
+    return ()=>timing(sql,false);
+  });
   writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
   const result=await runRecovery(['rehearse',f.copy,f.witness]);
   assert.equal(result.restore.appliedDays,1);

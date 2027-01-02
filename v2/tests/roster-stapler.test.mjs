@@ -1928,6 +1928,27 @@ test('An invalid school clock cannot strand a moved date or replace valid custom
   assert.deepEqual(current.starts,fixed.starts);
 });
 
+test('A parked half hour can use two short school periods without changing another form or the reset time',t=>{
+  const f=fixture(t), day=followRecess(f);
+  setupDispatch(f.sql);
+  const settings=preferences(f.sql);
+  settings.timing.periodStarts[9]='11:15';
+  settings.timing.periodStarts[10]='11:30';
+  savePreferences(f.sql,settings);
+  const before=duties(day), start=f.acquire(), token=start.token;
+  const change=periods=>start.lessons.map(row=>row.recess && row.className==='4A' ? {...row,periods} : row);
+  assert.throws(()=>f.call(officer,'save',{...command(start),lessons:change('8,9,10')}),/recess/);
+  const lessons=change('8,9');
+  const saved=f.call(officer,'save',{...command(start),lessons});
+  const confirmed=f.call(officer,'confirm',command(saved,token));
+  assert.equal(confirmed.blocked,'');
+  assert.deepEqual(f.call(officer).lessons,lessons);
+  assert.deepEqual(duties(readRoster(f.sql).days[date]),before);
+  const result=f.activate(officer,command(confirmed,token)).days[date];
+  assert.deepEqual(duties(result).map(row=>row[1]).sort(),[6,8,9]);
+  assert.deepEqual(result.appliedRecess.breaks.find(row=>row.className==='4A').defaultPeriods,[6]);
+});
+
 test('Follow recess keeps a short P16 ending at midnight and rejects a longer replacement',t=>{
   const f=fixture(t), day=followRecess(f);
   day.baselineRecess={4:[16]};

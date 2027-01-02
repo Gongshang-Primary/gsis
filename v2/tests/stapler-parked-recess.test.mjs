@@ -24,6 +24,29 @@ function legacyPlan() {
 const pit={type:'pit',tileId:'recess:4A'};
 const suspend={type:'suspend',target:'class',targetId:'4A',fromPeriod:2,toPeriod:5,reason:'Assembly'};
 
+const shortDay={...context,starts:['07:00','07:30','08:00','08:15','08:30','09:00'],
+  ends:['07:30','08:00','08:15','08:30','09:00','09:30'],endOfDayMinutes:570};
+const shortBreak={...marker,periods:'4',defaultPeriods:'2,3'};
+
+test('A V2 recovery with two fifteen minute defaults requires a continuous half hour in the new location',()=>{
+  const lessons=[shortBreak];
+  const {plan,reason}=recoveryPlan({...shortDay,lessons});
+  assert.equal(reason,undefined);
+  assert.deepEqual(restorePlan(copy(plan),shortDay).lessons,lessons);
+  const source=legacy.importNative(copy(plan));
+  const tile=source.tiles.find(t=>t.kind==='recess');
+  const placed=legacy.apply(source,{type:'recessMove',tileId:tile.id,period:4});
+  const result=restorePlan(copy(placed),shortDay).lessons;
+  const {pit,...active}=shortBreak;
+  assert.deepEqual(result,[active]);
+  const reset=legacy.apply(placed,{type:'resetRecesses'});
+  assert.deepEqual(restorePlan(copy(reset),shortDay).lessons,[{...active,periods:'2,3'}]);
+  for (const ends of [
+    ['07:30','08:00','08:10','08:30','09:00','09:30'],
+    ['07:30','08:00','08:15','08:30','08:55','09:30'],
+  ]) assert.throws(()=>recoveryPlan({...shortDay,ends,lessons}),/recess duration/);
+});
+
 for (const command of [pit,suspend]) {
   test('Legacy '+command.type+' retains the parked marker, independent active class, duration and reset after native recovery',()=>{
     const raw=legacy.apply(legacyPlan(),command);

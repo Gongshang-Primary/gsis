@@ -58,7 +58,9 @@ export function appliedBreaks(day,plan,version) {
   const forms=recessForms({formClasses,lessons:plan.lessons})
     .filter(form=>!custom.has(form.key))
     .map(({name,level,suffix,venue})=>({name,level,suffix,venue}));
+  const shifted=breaks.some(b=>b.periods.length!==b.defaultPeriods.length);
   return {version,forms,breaks,...(inferred.length ? {originalForms:inferred.map(f=>f.name)} : {}),
+    ...(shifted ? {periodStarts:structuredClone(plan.starts)} : {}),
     ...(day.baselineRecess ? {defaults:structuredClone(day.baselineRecess)} : {})};
 }
 
