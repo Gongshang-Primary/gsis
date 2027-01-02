@@ -87,6 +87,16 @@ test('LORD book, collect and partial return. OVERLORD inspects activity, reconci
   await expect(page.locator('.detail-panel')).toContainText(ref);
   await expect(page.locator('.detail-panel')).toContainText(cart);
   await expect(page.locator('.detail-panel')).toContainText('Sample notes');
+  const details = page.locator('.detail-panel');
+  const inspect = details.getByRole('combobox', { name: 'Inspect any booking' });
+  const selectedId = await inspect.inputValue();
+  expect(selectedId).toBeTruthy();
+  await inspect.selectOption('');
+  await expect(details.locator('.empty-state')).toHaveText('Nothing selected.');
+  await expect(details.locator('dl, button')).toHaveCount(0);
+  await expect(details).not.toContainText('Sample notes');
+  await inspect.selectOption(selectedId);
+  await expect(details.locator('dl')).toContainText('Sample notes');
   await click('Return', page.locator('.detail-panel'));
   await dialog.getByLabel(/correct trolley in the same orientation/).check();
   await click('Return', dialog);
