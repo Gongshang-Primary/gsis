@@ -1,3 +1,4 @@
+import { compareContacts, publishPreferences, publishedContacts } from './contact-pull.mjs';
 import { contactsVersion, directoryTeachers, recordDirectoryChange } from './contacts-source.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { venueImpact, applyImpact } from './publication-impact.mjs';
@@ -44,7 +45,8 @@ export function publicationRequest(sql, actor, action, body) {
     body.contactsReview?.token,
   ]);
   const [row] = sql.exec('SELECT * FROM deploy_publication_receipts WHERE operation=?', operationId);
-  if (!row) return { operationId, actor, command, target };
+  if (!row)
+    return { operationId, actor, command, target, edition: action === 'republish' ? body.edition : null };
   if (row.actor !== actor || row.command !== command)
     throw new Problem('This operation was already used for a different publication request.', 409);
   const publicationReceipt = JSON.parse(row.receipt);
@@ -75,8 +77,17 @@ export function checkPublication(sql, request, body, source, preview) {
       409,
     );
   const sourceVersion = contactsVersion(sql);
+  const comparison = compareContacts(sql, source, request.edition, sourceVersion);
+  if (!comparison.fresh) {
+    if (preview) return { contactsRevision: sourceVersion.revision, contacts: comparison };
+    throw new Problem(
+      'Contacts changed or have not been checked. Review a complete pull before publishing.',
+      409,
+    );
+  }
+  const [active] = sql.exec('SELECT rowid AS edition FROM publications ORDER BY rowid DESC LIMIT 1');
   const impact = venueImpact(sql, rooms, Date.now());
-  const evidence = JSON.stringify([sourceVersion, impact.evidence]);
+  const evidence = JSON.stringify([sourceVersion, impact.evidence, active?.edition]);
   if (preview) {
     const token = crypto.randomUUID();
     sql.exec(
@@ -87,7 +98,11 @@ export function checkPublication(sql, request, body, source, preview) {
       token,
       evidence,
     );
-    return { venueReview: { token, ...impact.summary }, contactsRevision: sourceVersion.revision };
+    return {
+      venueReview: { token, ...impact.summary },
+      contactsRevision: sourceVersion.revision,
+      contacts: comparison,
+    };
   }
   const [prior] = sql.exec(
     'SELECT token,evidence FROM deploy_publication_reviews WHERE actor=? AND target=? AND operation=?',
@@ -117,11 +132,13 @@ export function checkPublication(sql, request, body, source, preview) {
 export function recordPublication(sql, request, snapshot, notify) {
   const { bindings } = request.impact;
   const before = directoryTeachers(sql);
+  if (!request.edition) publishPreferences(sql, snapshot);
   const [row] = sql.exec(
     'INSERT INTO publications(data) VALUES(?) RETURNING rowid AS edition',
     JSON.stringify(snapshot),
   );
   recordDirectoryChange(sql, before);
+  publishedContacts(sql, snapshot, row.edition, !request.edition);
   sql.exec('DELETE FROM deploy_room_bindings');
   sql.exec('INSERT INTO deploy_room_bindings VALUES(?,?)', row.edition, JSON.stringify([...bindings]));
   const { operationId, actor, command } = request;

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { school, booking, admin, officer, id } from './fixtures/publication.mjs';
+import { school, booking, admin } from './fixtures/publication.mjs';
 import { changeNotices, dispatch, setupDispatch } from '../server/wa.mjs';
 import { venueCancellationTemplate } from '../server/wa-catalog.mjs';
 function fixture(t) {
   t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
-  const f = school(t, { pending: true });
+  const f = school(t, { pending: true, recipients: true });
   const sql = f.sql;
   setupDispatch(sql);
   const env = {
@@ -19,13 +19,6 @@ function fixture(t) {
     JSON.stringify([{ ...venueCancellationTemplate, status: 'APPROVED' }]),
   );
   const holder = booking(f.a).owner;
-  for (const [i, email] of [holder, officer.email].entries()) {
-    sql.exec(
-      'INSERT INTO contact_profiles VALUES(?,?)',
-      id(),
-      JSON.stringify({ email, directoryName: 'Test ' + i, mobile: '8000000' + i }),
-    );
-  }
   const emitted = [];
   const drain = async () =>
     dispatch({ sql, env, lastNoticeTick: Math.floor(Date.now() / 60000) }, async (_, options) => {

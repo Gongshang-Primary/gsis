@@ -13,7 +13,7 @@ test('Checks uses the saved revision and the same confirmation and blockers as P
     window.ctx = {
       plan, user: { role: 'power', email: 'test@gsps.edu.sg' }, online: false,
       state: { published: null },
-      request: async () => ({contactsRevision:7,venueReview:{token:crypto.randomUUID(),count:0,added:0,changed:0,retired:0}}),
+      request: async () => ({contacts:{fresh:true},contactsRevision:7,venueReview:{token:crypto.randomUUID(),count:0,added:0,changed:0,retired:0}}),
       mutate: (...args) => window.calls.push(args),
       status() {},
     };
@@ -101,7 +101,7 @@ for (const label of ['Publish','Republish']) {
       const ctx={
         request:async action=>{
           if(action!=='publication-review' || !attempt++) throw Error('Review unavailable');
-          return {contactsRevision:14,venueReview:{token:crypto.randomUUID(),count:3,pending:1,removed:2,added:1,retired:2,changed:1}};
+          return {contacts:{fresh:true},contactsRevision:14,venueReview:{token:crypto.randomUUID(),count:3,pending:1,removed:2,added:1,retired:2,changed:1}};
         },
         mutate:(...args)=>window.calls.push(args),status(){},
       };
@@ -125,5 +125,54 @@ for (const label of ['Publish','Republish']) {
     expect(await page.evaluate(()=>window.calls)).toEqual([
       [label.toLowerCase(),expect.objectContaining({venueReview:expect.objectContaining({count:3,acknowledged:true})})],
     ]);
+  });
+}
+for(const role of ['admin','power']) for(const edition of [false,true]) {
+  test('A stale Contacts comparison stops '+(edition?'Republish':'Publish')+' for '+role, async({page})=>{
+    await page.setViewportSize({width:360,height:760});
+    await page.route('**/deploy/',route=>route.fulfill({contentType:'text/html',body:'<meta name="viewport" content="width=device-width"><main></main>'}));
+    await page.goto('/deploy/');
+    await page.evaluate(async ({role,edition})=>{
+      const {confirmPublication}=await import('/deploy/publication.js');
+      const {modal}=await import('/deploy/ui.js');
+      const name=edition?'Republish':'Publish';
+      const m=modal(name);
+      window.calls=[];
+      let tries=0;
+      const ctx={
+        user:{role},
+        request:async()=>++tries===1?{contactsRevision:19,contacts:{
+          fresh:false,previous:17,last:{source:16,saved:Date.parse('2099-01-03T16:00:00Z')},
+          matched:12,changed:2,missing:0,
+        }}:{contactsRevision:19,contacts:{fresh:true},venueReview:{token:crypto.randomUUID(),count:0}},
+        mutate:(...args)=>window.calls.push(args),status(){},
+        go:page=>window.calls.push(['go',page]),
+        reviewTeachers:id=>window.calls.push(['teachers',id]),
+      };
+      confirmPublication(m,ctx,name,edition?{edition:9}:{id:'review-target',revision:1},'Published');
+      m.show();
+    },{role,edition});
+    const dialog=page.getByRole('dialog');
+    const submit=dialog.getByRole('button',{name:edition?'Republish':'Publish',exact:true});
+    await expect(submit).toBeDisabled();
+    await expect(dialog).toContainText('Latest revision 19');
+    await expect(dialog).toContainText('Contacts revision 16');
+    await expect(dialog).toContainText('2 new or changed');
+    await expect(dialog).toContainText('SGT');
+    expect(await page.evaluate(()=>window.calls)).toEqual([]);
+    if(role==='power'){
+      await expect(dialog).toContainText('Ask a Deploy administrator');
+      await expect(dialog.getByRole('button',{name:'Copy edition to new draft'})).toHaveCount(0);
+      await dialog.getByRole('button',{name:'Retry review'}).click();
+      await expect(submit).toBeEnabled();
+      expect(await page.evaluate(()=>window.calls)).toEqual([]);
+    }else if(edition){
+      await dialog.getByLabel('New draft name').fill('Historical review');
+      await dialog.getByRole('button',{name:'Copy edition to new draft'}).click();
+      expect(await page.evaluate(()=>window.calls)).toEqual([['recover',{name:'Historical review',edition:9}],['go','Teachers']]);
+    }else{
+      await dialog.getByRole('button',{name:'Open Teachers'}).click();
+      expect(await page.evaluate(()=>window.calls)).toEqual([['teachers','review-target']]);
+    }
   });
 }

@@ -6,7 +6,11 @@ Review Basic Name, effective Status and Preferred Name. Choose explicitly when t
 
 Preferred name choices are private to the administrator review until publication. They stay out of the planning grid, spreadsheet, recovery history and public plan data. Saving a pull leaves existing publications and the current Contacts profile intact.
 
-Deploy shows the Contacts revision checked when you open Publish or Republish. A saved profile change, including a teacher’s own edit, invalidates an earlier review. Reopen the review and check the directory again. A repeated save receipt leaves the revision unchanged.
+Deploy checks the current Contacts revision both when you open Publish and when you confirm it. A new empty draft starts at the current directory revision. A duplicate inherits the original comparison, including a stale one. A duplicate does not carry a private preferred name proposal. An old plan without evidence needs an administrator pull. A successful publication establishes the next comparison point. It does not change the time of the last explicit pull.
+
+A profile edit, including a teacher’s own mobile edit, blocks publication until an administrator reviews the latest Contacts and saves the pull. A failed check leaves the live version alone. Retry the check or reopen Teachers. If the source changes during confirmation, review it again. Republish checks its own immutable edition. An administrator can copy an edition with missing or outdated evidence to a separate draft and review it there.
+
+Publication applies the saved timetable names and only the reviewed preferred name changes. It preserves mobile numbers, email addresses, permissions and other profile fields. An existing edition stays unchanged. Retrying a completed publication returns its original receipt and cannot replay an old preference over a later teacher edit.
 
 Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [Contacts v0.9](https://contacts.gsps.edu.sg/) for current staff. The existing /temp/ bookmark also works. Each page shows its data source in the top bar.
 

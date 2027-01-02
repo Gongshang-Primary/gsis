@@ -1,3 +1,4 @@
+import { publishedContacts } from '../../server/contact-pull.mjs';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Store } from '../../server/store.mjs';
@@ -29,7 +30,7 @@ export const booking = (r, overrides = {}) => ({
   purpose: 'PRIVATE synthetic booking',
   ...overrides,
 });
-export function school(t, { pending = false } = {}) {
+export function school(t, { pending = false, recipients = false } = {}) {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2099-01-04T08:30:00+08:00') });
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
@@ -58,6 +59,11 @@ export function school(t, { pending = false } = {}) {
   const a = room('X1', 'Red', 'RR'),
     b = room('X2', 'Blue', 'BB'),
     c = room('X3', 'Green', 'GG');
+  if (recipients) {
+    for (const [i, email] of [user.email, officer.email].entries())
+      sql.exec('INSERT INTO contact_profiles VALUES(?,?)', id(),
+        JSON.stringify({email,directoryName:'Test '+i,mobile:'8000000'+i}));
+  }
   const edition = (venues, planId = id()) =>
     sql.exec(
       'INSERT INTO publications(data) VALUES(?) RETURNING rowid AS edition',
@@ -77,6 +83,8 @@ export function school(t, { pending = false } = {}) {
   const basePlan = id(),
     old = edition([b, c], basePlan),
     live = edition([a, b, c], basePlan);
+  for (const entry of sql.exec('SELECT rowid AS edition,data FROM publications').toArray())
+    publishedContacts(sql,JSON.parse(entry.data),entry.edition,false);
   const latest = () =>
     sql.exec('SELECT rowid AS edition FROM publications ORDER BY rowid DESC LIMIT 1')[0].edition;
   const deploy = (action, values, who = admin) =>

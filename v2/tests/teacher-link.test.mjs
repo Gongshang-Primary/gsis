@@ -33,11 +33,20 @@ function fixture(t, status = 'Active') {
     id: draft.id, revision: draft.revision, contactId: choice.id,
     expectedStatus: choice.status, expectedBasicName: choice.basicName, expectedName: choice.name, basicName: 'Teacher',
   };
-  return { sql, admin, store, directory, list, read, apply, body };
+  function publishReviewed(plan) {
+    const target = {id:plan.id, revision:plan.revision};
+    const review = apply('contact-pull-review', target);
+    const decisions = review.rows.map(row => ({
+      id:row.id, preferred:row.preferred,fields:Object.fromEntries(row.fields.map(field => [field.key,'draft'])),
+    }));
+    const saved = apply('pull-contacts', {...target, source:review.source,operationId:crypto.randomUUID(),decisions});
+    return apply('publish',{id:plan.id,revision:saved.pullReceipt.revision});
+  }
+  return { sql, admin, store, directory, list, read, apply, body, publishReviewed };
 }
 
 test('a new draft row keeps the permanent identity and publication never duplicates it', t => {
-  const { sql, apply, body, list, read, admin, directory } = fixture(t);
+  const { sql, apply, publishReviewed, body, list, read, admin, directory } = fixture(t);
   const [profile] = sql.exec('SELECT * FROM contact_profiles');
   assert.deepEqual(list(), [{id: body.contactId, name: 'Initial', basicName: 'Initial', status: 'Active'}]);
   const before = read();
@@ -52,7 +61,7 @@ test('a new draft row keeps the permanent identity and publication never duplica
   assert.deepEqual(list(), []);
   assert.equal(draft.audit[0].action, 'link-teacher');
   assert.throws(() => apply('link-teacher', {...body, revision:draft.revision}), /already linked/);
-  apply('publish', {id:draft.id, revision:draft.revision});
+  publishReviewed(draft);
   assert.equal(read().length, 1);
   assert.equal(read()[0].directoryOnly, false);
   assert.equal(directory.run(admin, 'bootstrap').people.length, 1);
@@ -65,7 +74,7 @@ test('a new draft row keeps the permanent identity and publication never duplica
 });
 
 test('reject unauthorized, stale, conflicting and published plan links without a plan change', t => {
-  const { sql, apply, body, store, admin } = fixture(t);
+  const { sql, apply, publishReviewed, body, store, admin } = fixture(t);
   const start = store.read(admin);
   assert.throws(() => apply('link-teacher',body,{...admin,role:'power'}), /Administrator/);
   assert.throws(() => apply('link-teacher',{...body, expectedActor:'other'}), /Account changed/);
@@ -75,12 +84,12 @@ test('reject unauthorized, stale, conflicting and published plan links without a
   sql.exec('INSERT INTO contact_profiles VALUES(?,?)',crypto.randomUUID(),JSON.stringify({email:'EXAMPLE@gsps.edu.sg'}));
   assert.throws(() => apply('link-teacher',body), /duplicate/);
   assert.deepEqual(store.read(admin), start);
-  const latest = apply('publish',body).plans[0];
+  const latest = publishReviewed(body).plans[0];
   assert.throws(() => apply('link-teacher',{...body, revision:latest.revision}), /unpublished/);
 });
 
 test('inactive profiles stay inactive and distinct staff cannot collide by basic name', t => {
-  const { directory, admin, apply, body, read, sql } = fixture(t,'Inactive');
+  const { directory, admin, apply, publishReviewed, body, read, sql } = fixture(t,'Inactive');
   const draft = apply('link-teacher',body).plans[0];
   assert.equal(draft.teachers[0].status, 'Inactive');
   directory.run(admin,'add-contact',{expectedActor:admin.email, requestId:crypto.randomUUID(), name:'Another'});
@@ -89,7 +98,7 @@ test('inactive profiles stay inactive and distinct staff cannot collide by basic
     ...body, revision:draft.revision, contactId:other.id, expectedName:'Another', expectedBasicName:'Another',
     expectedStatus:'Active', basicName:' TEACHER ',
   }), /existing teacher/);
-  apply('publish',{id:draft.id,revision:draft.revision});
+  publishReviewed(draft);
   const view = directory.run(admin,'bootstrap');
   assert.equal(view.inactivePeople.length,1);
   assert.equal(view.people.length,1);
