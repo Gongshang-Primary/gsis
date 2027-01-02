@@ -35,25 +35,12 @@ function statusLabel(b) {
 const order = (a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from);
 const roomLabel = (r) => r.unit + ' · ' + r.name;
 const roomOrder = (a, b) => a.unit.localeCompare(b.unit, 'en', { numeric: true });
-const blankRoom = () => ({
-  id: crypto.randomUUID(),
-  unit: '',
-  name: '',
-  capacity: 0,
-  buffer: 0,
-  link: '',
-  enabled: false,
-  restricted: false,
-  special: false,
-  owners: [],
-  notes: '',
-});
-
 // A retired room can keep its bookings after Deploy gives its unit to
 // another room. Resolve the entire sheet before previewing or saving it.
 export function roomSettingsImport(current, deployedIds, matrix) {
   const rooms = structuredClone(current);
-  const live = deployedIds && new Set(deployedIds);
+  const live = new Set(deployedIds);
+  if (!live.size) throw Error('Publish rooms in Deploy before importing booking settings.');
   const byId = new Map(current.map(r => [r.id, r]));
   const units = new Map(), matches = new Map(), links = new Map();
   function index(room) {
@@ -77,23 +64,18 @@ export function roomSettingsImport(current, deployedIds, matrix) {
     const candidates = units.get(unitKey(unit)) || [];
     if (!row.rowId && candidates.length > 1)
       throw Error(label + 'More than one room uses unit ' + unit + '. Use Export All or Edit venue.');
-    let found = row.rowId ? candidates.find(r => r.id === row.rowId) : candidates[0];
+    const found = row.rowId ? candidates.find(r => r.id === row.rowId) : candidates[0];
     if (row.rowId && !found) throw Error('Room ID does not match unit ' + unit + '. Use a fresh Export All.');
-    if (!found) {
-      if (live) throw Error('Add new venues in Deploy.');
-      found = { ...blankRoom(), unit };
-      rooms.push(found);
-      index(found);
-    }
+    if (!found) throw Error('Add new venues in Deploy.');
     if (seen.has(found.id)) throw Error('Duplicate unit ' + unit + '. Keep one row per room.');
     seen.add(found.id);
     matches.set(row, byId.get(found.id));
-    if (live && !live.has(found.id)) continue;
-    if (live && found.name !== name) throw Error('Change published venue names in Deploy.');
-    Object.assign(found, { name, enabled: enabled === 'Yes', capacity: Number(capacity), buffer: Number(buffer), notes });
+    if (found.unit!==unit || found.name!==name) throw Error('Change units and venue names in Deploy.');
+    if (!live.has(found.id)) continue;
+    Object.assign(found, { enabled: enabled === 'Yes', capacity: Number(capacity), buffer: Number(buffer), notes });
     links.set(found, linked);
   }
-  // Resolve after indexing new local rooms, including forward references.
+  // Resolve links against the full published list, including forward references.
   for (const [room, linked] of links) {
     if (!linked) {
       room.link = '';
@@ -107,7 +89,7 @@ export function roomSettingsImport(current, deployedIds, matrix) {
       throw Error('Shared space ' + linked + ' matches more than one room. Choose the room in Edit venue.');
     const [target] = targets;
     if (target === room) throw Error('A room cannot share space with itself.');
-    if (live && !live.has(target.id)) throw Error('Shared space ' + linked + ' is closed in Deploy.');
+    if (!live.has(target.id)) throw Error('Shared space ' + linked + ' is closed in Deploy.');
     room.link = target.id;
   }
   return { rooms, previewRow: row => matches.get(row) };
@@ -155,7 +137,6 @@ export function mount(root, ctx) {
   const board = panel(sheet, ctx.user.email),
     admin = ctx.user.role === 'admin',
     deployed = (id) => ctx.deployedIds?.includes(id),
-    published = () => Array.isArray(ctx.deployedIds),
     canApprove = (r) => admin || (ctx.user.role === 'power' && r?.owners?.includes(ctx.user.email));
   let cleanup = () => {},
     showClosed = false,
@@ -228,7 +209,7 @@ export function mount(root, ctx) {
   const room = (id) => register.get(id);
   const roomOptions = () =>
     rooms()
-      .filter((r) => !published() || deployed(r.id))
+      .filter((r) => deployed(r.id))
       .map((r) => [r.id, roomLabel(r)]);
   async function save(edit, notice, onSaved) {
     const next = structuredClone(ctx.data);
@@ -242,48 +223,21 @@ export function mount(root, ctx) {
     draw();
     ctx.status(notice);
   }
-  function deleteRoom(r, close) {
-    if (
-      !admin ||
-      deployed(r.id) ||
-      ctx.data.rooms.some((x) => x.link === r.id) ||
-      ctx.data.bookings?.some((b) => b.room === r.id && active(b))
-    )
-      return null;
-    return button(
-      close ? 'Delete venue' : 'Delete',
-      () =>
-        confirmAction(
-          'Delete venue?',
-          roomLabel(r) + '. This removes the local room permanently. Cancelled and declined bookings keep this room name.',
-          'Delete permanently',
-          () =>
-            save(
-              (data) => {
-                data.rooms = data.rooms.filter((x) => x.id !== r.id);
-              },
-              'Venue deleted.',
-              close,
-            ),
-        ),
-      'danger',
-    );
-  }
   function removeRetiredLink(row,close) {
     const prior=room(row.link);
-    if (!admin || !published() || deployed(row.id) || deployed(row.link) || !prior ||
-      row.enabled || prior.enabled || prior.link!==row.id ||
+    if (!admin || deployed(row.id) || deployed(row.link) || !prior ||
+      row.enabled || prior.enabled ||
       ctx.data.bookings?.some(b=>active(b) && [row.id,prior.id].includes(b.room))) return null;
     return button('Remove shared space',()=>confirmAction(
       'Remove shared space?',
       'Remove the link from '+roomLabel(row)+' to '+roomLabel(prior)+
-        '. Both rooms stay closed. The other link and reservation history remain until you review them separately.',
+        '. Both rooms stay closed. This keeps reservation history and any link in the other direction.',
       'Remove link',()=>save(data=>{
         data.rooms.find(r=>r.id===row.id).link='';
       },'Shared space link removed.',close)));
   }
   function editRoom(row) {
-    const fixed = !!row && deployed(row.id);
+    const retired = !deployed(row.id);
     const spaces = roomOptions().filter(([id]) => id !== row?.id);
     // A retired space can still have reservations. Retain this link until
     // the manager deliberately selects None or a different shared space.
@@ -292,8 +246,8 @@ export function mount(root, ctx) {
       spaces.push([row.link, prior ? roomLabel(prior) + ' (closed)' : 'Unavailable shared space']);
     }
     const fields = [
-      ['unit', 'Unit number', 'text', { readOnly: fixed, required: true }],
-      ['name', 'Venue name', 'text', { readOnly: fixed, required: true }],
+      ['unit', 'Unit number', 'text', { readOnly: true, required: true }],
+      ['name', 'Venue name', 'text', { readOnly: true, required: true }],
       ['ownership', 'Room ownership', [['none','No owner'],['assigned','Assigned owners']]],
       ['policy', 'Booking policy', policies],
       ['enabled', 'Open for bookings', ['No', 'Yes']],
@@ -318,22 +272,23 @@ export function mount(root, ctx) {
       });
     if (!choices.length) owners.append(el('p', 'Add Power Users in Users to assign room owners.'));
     const inputs = form(
-      row ? 'Edit venue' : 'Add venue',
+      'Edit venue',
       fields,
       {
-        ...(row || blankRoom()),
+        ...row,
         ownership: roomPolicy(row) === 'free' ? 'none' : 'assigned',
         policy: roomPolicy(row) === 'notify' ? 'notify' : 'approval',
         enabled: row?.enabled ? 'Yes' : 'No',
       },
       (v) =>
         save((data) => {
-          const target = row ? data.rooms.find((r) => r.id === row.id) : blankRoom();
-          const {ownership, policy, ...settings} = v;
+          const target = data.rooms.find((r) => r.id === row.id);
+          const {ownership, policy, link, notes} = v;
           const assigned = ownership === 'assigned';
           const selected = assigned ? choices.filter(box => box.checked).map(box => box.value) : [];
           if (assigned && !selected.length) throw Error('Select at least one Venues Power User or choose No owner.');
-          Object.assign(target, settings, {
+          Object.assign(target, {
+            link, notes,
             restricted: assigned && policy === 'approval',
             special: false,
             owners: selected,
@@ -341,15 +296,13 @@ export function mount(root, ctx) {
             capacity: Number(v.capacity),
             buffer: Number(v.buffer),
           });
-          if (!row) data.rooms.push(target);
         }, 'Venue settings saved.'),
       'Save changes',
-      row ? (dialog) => deleteRoom(row,dialog.close) || removeRetiredLink(row,dialog.close) ||
-        document.createDocumentFragment() : undefined,
+      (dialog) => removeRetiredLink(row,dialog.close) || document.createDocumentFragment(),
     );
-    if (row && published() && !fixed) {
+    if (retired) {
       for (const input of Object.values(inputs)) input.disabled = true;
-      inputs.unit.closest('label').before(el('p', 'This local room is closed because it is not in Deploy.'));
+      inputs.unit.closest('label').before(el('p', 'This room is closed. It is absent from the latest Deploy publication.'));
       inputs.unit.form.querySelector('button.primary').remove();
       inputs.unit.form.onsubmit = (event) => event.preventDefault();
       return;
@@ -369,7 +322,7 @@ export function mount(root, ctx) {
     inputs.ownership.addEventListener('change', update);
     inputs.policy.addEventListener('change', update);
     update();
-    if (fixed) inputs.unit.closest('label').before(el('p', 'Deploy sets the unit number and venue name.'));
+    inputs.unit.closest('label').before(el('p', 'Deploy sets the unit number and venue name.'));
   }
   function editPolicy(r) {
     const {policy} = form(
@@ -388,11 +341,7 @@ export function mount(root, ctx) {
     policy.onchange = () => { help.textContent = policyHelp[policy.value]; };
   }
   function setupHint(visible) {
-    if (!visible.length && published()) return 'No rooms are listed in the published Deploy plan.';
-    if (!visible.length)
-      return admin
-        ? 'Choose Add venue to set up a room. No rooms are published in Deploy.'
-        : 'No venues yet. Ask a Venues administrator to add rooms.';
+    if (!ctx.deployedIds?.length) return 'No rooms are published in Deploy. Ask the Deploy planner to publish the room list.';
     if (!visible.some((r) => r.enabled))
       return admin
         ? 'All rooms are closed. In Room settings, edit a room and set Open for bookings to Yes.'
@@ -400,9 +349,7 @@ export function mount(root, ctx) {
     return '';
   }
   function setupButtons() {
-    return published()
-      ? [el('p', 'Deploy supplies the published rooms. Edit their booking settings here.', 'helper')]
-      : [button('Add venue', () => editRoom(), 'primary')];
+    return [el('p', 'Deploy supplies the published rooms. Edit their booking settings here.', 'helper')];
   }
   function reviewSeries(host, inputs, count, pending) {
     host.replaceChildren();
@@ -1217,7 +1164,7 @@ export function mount(root, ctx) {
     warnIfPast(dayNotice, date);
     const dates = ctx.data.bookings || [];
     const allRooms = rooms();
-    const visible = allRooms.filter((r) => tab === 'Room settings' || !published() || deployed(r.id));
+    const visible = allRooms.filter((r) => tab === 'Room settings' || deployed(r.id));
     sameSpace = spaceMatcher(allRooms);
     register = new Map(allRooms.map((r) => [r.id, r]));
     const schedule = dates.filter((b) => !b.roomLabel && room(b.room));
@@ -1290,17 +1237,13 @@ export function mount(root, ctx) {
         ['buffer', 'Buffer (min)'],
         ['link', 'Shared space', null, (r) => room(r.link)?.unit || ''],
         ['notes', 'Booking conditions'],
-        ['source', 'Source', null, (r) => (deployed(r.id) ? 'Deploy' : 'Local')],
+        ['source', 'Source', null, (r) => (deployed(r.id) ? 'Deploy' : 'History')],
         ['policy', 'Booking policy', null, policyLabel],
         ['owners', 'Room owners', null, (r) => (r.owners || []).join(', ')],
         [
           'actions',
           'Actions',
-          (r) =>
-            actions(
-              button('Edit', () => editRoom(r)),
-              deleteRoom(r),
-            ),
+          (r) => button('Edit', () => editRoom(r)),
         ],
       ];
       let plan;

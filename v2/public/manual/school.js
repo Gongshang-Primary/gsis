@@ -83,6 +83,7 @@ const deploy = {
       'Build the class and subject lists before assigning staff. Save each page before moving on.', [
         'Open Classes. Check each class, level and short name from P1 to P6. In Venues, review the List and match rooms to classes.',
         'A new plan starts with the latest published Deploy rooms. Refresh venues adds missing rooms without replacing your draft edits. Before the first publication these actions use the school starter list.',
+        'Only Deploy maintains the physical list. Publish the plan to update Venues and Layout. Set room owners, booking rules and availability in Venues.',
         'Rename or renumber the same physical room on its existing row. A new room using an old unit number starts closed in Venues. It does not inherit earlier owners, bookings or links.',
         'Open Subjects. Keep existing subjects when adjusting their names or order. In Subject Type choose Class only, TG only or Both for each subject.',
         'Set periods in Subject Load. Use Fortnight Split to check the weekly or fortnightly distribution against that load.',

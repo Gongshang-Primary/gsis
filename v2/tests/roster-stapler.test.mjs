@@ -300,6 +300,7 @@ test('Suite.run authenticates, fences and audits STAPLER activation with the Ros
     owner:author.email,status:'Confirmed',size:1,purpose:'Test'};
   f.sql.exec("INSERT INTO suite_documents VALUES ('venues',1,?)",JSON.stringify({
     rooms:[{id:room,unit:'A1',name:'Art room',buffer:0,enabled:true}],bookings:[booking]}));
+  f.sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({venues:[{id:room,unit:'A1',name:'Art room'}]}));
   const current=()=>suite.run('venues','state',admin).data.bookings[0];
   const saved=run('stapler',{...command(open),action:'save',lessons:[{...open.lessons[0],teachers:[open.staff[1].id],className:'5B',venue:'A1'}]});
   const confirmed=run('stapler',{...command(saved,open.token),action:'confirm'});

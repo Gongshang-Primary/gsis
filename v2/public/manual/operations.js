@@ -604,7 +604,7 @@ const venues = {
       ]),
     chapter('venue-setup', 'Open a room and set booking rules', admin, 'Venues › Room settings',
       'Deploy supplies the published room register. The same ownership choices apply to every room. Existing bookings keep their status when the policy changes.', [
-        'Check the unit and room name. Change published units and names in Deploy. If no register is published, use Add venue to create a local room.',
+        'Check the unit and room name. Ask the Deploy planner to add or change rooms and publish the plan. A draft does not change the rooms here.',
         'When Deploy reuses a unit, check its existing bookings before reopening it. An earlier reservation can still block the same space. If the previous room is unclear, check capacity, owners and links on the closed room before you open it.',
         'After a rename, update Roster before you reuse an old room label. A current match takes priority. If a label is missing, Venues checks the previous eight Deploy publications and accepts only the same room in the same plan. Check the affected periods on Room dashboard.',
         'In Room settings, select Edit. Under Room ownership, choose No owner to confirm every available date, including repeats. To name owners, choose Assigned owners. Tick at least one current Venues Power User under Room owners. Manage Power User access in Users.',
@@ -619,7 +619,7 @@ const venues = {
       ], [
         'For Excel changes, match the unit number and use Yes or No for Open. Imports keep current owners and approval rules, including when you use an older workbook. Change ownership in Edit. Omitted rooms remain.',
         'If two retired rooms still link to each other, resolve open bookings and blocks on both. Choose Edit, Remove shared space and check both names before removing the link.',
-        'Close a published room to stop new bookings. Only local rooms can be deleted. Resolve open bookings and blocks and remove links first. Choose Delete venue, check the room name and select Delete permanently. Cancelled and declined bookings remain in history.'
+        'Close a published room to stop new bookings. Only Deploy can retire a room. Venues keeps historical room names and bookings for review.'
       ]),
     chapter('venue-blocks', 'Reserve timetable use or close a room', admin, 'Venues › Room dashboard',
       'Check the applied Roster timetable first. Add a manual timetable block only for use that is missing. Use a closure for maintenance.', [

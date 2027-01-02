@@ -226,6 +226,12 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
           check(hasCurrentOwner(room, powerUsers),
             'This room has no current approver. Contact the Venues administrator.');
         check(room.enabled || b.kind !== 'Booking', 'This venue is closed to bookings.');
+        if (b.kind!=='Booking' && deployedIds && !deployedIds.includes(room.id)) {
+          // An existing entry may need a corrected reason. Never add or
+          // extend a reservation against a retired physical identity.
+          check(prior && ['room','date','from','to','size','owner','status'].every(key=>b[key]===prior[key]),
+            'Only a published Deploy room can receive a new closure or timetable block.');
+        }
         if (!decision && b.kind === 'Booking') {
           if (prior?.status==='Confirmed' && b.status==='Pending')
             check(!sameBookingDetails(prior,b),'Change the booking details before requesting approval again.');

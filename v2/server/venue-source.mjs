@@ -9,7 +9,8 @@ import { interval, venueConflict, timetableRows, roomPolicy } from '../public/ve
 // change storage on read. Old manual copies can have a different UUID.
 export function register(previous, source) {
   const saved = previous.rooms || [];
-  if (!source) return { rooms:saved, bookings:previous.bookings || [] };
+  // Missing publication gives no authority to open a legacy local room.
+  source ??= [];
   const ids = new Set(source.map(r => r.id));
   const byId = new Map(saved.map(r => [r.id,r]));
   // Unit numbers can be reused after a retirement, merge or split.
@@ -22,22 +23,37 @@ export function register(previous, source) {
       buffer:0, link:'', notes:'', special:false, restricted:false, owners:[] };
   });
   for (const r of saved) if (!ids.has(r.id)) rooms.push({...r,enabled:false});
-  return { rooms, bookings:previous.bookings || [] };
+  const bookings=(previous.bookings || []).map(b=>{
+    if (ids.has(b.room) || b.roomLabel || !['Cancelled','Declined'].includes(b.status)) return b;
+    const room=byId.get(b.room);
+    return room ? {...b,roomLabel:room.unit+' · '+room.name} : b;
+  });
+  return {rooms,bookings};
 }
 
 export function checkRegister(next, previous, deployedIds) {
-  if (!deployedIds) return;
-  const incoming = new Map(next.rooms.map(r => [r.id,r]));
-  const existing = new Set(previous.rooms.map(r => r.id));
-  const live = new Set(deployedIds);
-  for (const r of previous.rooms) {
-    if (!live.has(r.id)) continue;
-    const room = incoming.get(r.id);
-    if (room?.unit !== r.unit || room?.name !== r.name)
-      throw new Problem('The room register is set in Deploy. Refresh Venues to use the latest publication.',409);
+  const incoming=new Map(next.rooms.map(r=>[r.id,r]));
+  const live=new Set(deployedIds);
+  const changed=()=>new Problem('The room register is set in Deploy. Refresh Venues to use the latest publication.',409);
+  if (incoming.size!==previous.rooms.length) throw changed();
+  for (const prior of previous.rooms) {
+    const room=incoming.get(prior.id);
+    if (!room || room.unit!==prior.unit || room.name!==prior.name) throw changed();
+    if (live.has(prior.id)) {
+      if (room.link && room.link!==prior.link && !live.has(room.link))
+        throw new Problem('Choose a shared space in the published Deploy register.',409);
+      continue;
+    }
+    // Keep historical records. A pair of closed rooms can be unlinked
+    // explicitly once both are clear of active bookings and blocks.
+    if (JSON.stringify(room)===JSON.stringify(prior)) continue;
+    const linked=incoming.get(prior.link);
+    if (room.link!=='' || !linked || live.has(linked.id) ||
+        prior.enabled || linked.enabled ||
+        JSON.stringify(room)!==JSON.stringify({...prior,link:''}) ||
+        previous.bookings.some(b=>[prior.id,linked.id].includes(b.room) &&
+          ['Confirmed','Pending'].includes(b.status))) throw changed();
   }
-  if (next.rooms.some(r => !existing.has(r.id) || (!live.has(r.id) && r.enabled)))
-    throw new Problem('Only published Deploy rooms can be opened. Refresh Venues.');
 }
 
 function aliases(rooms, source) {
