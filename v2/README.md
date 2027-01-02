@@ -1,6 +1,6 @@
 # GSiS Deploy V2
 
-Each plan owns its settings and assignments. Duplicating a plan copies the saved state, including staff identities. The new draft gets a separate history and a reference to its source. New plans start with a copy of the school venue register. PAL starts off. Admins manage one PAL editor list for each plan.
+Each plan owns its settings and assignments. Duplicating a plan copies the saved state, including staff identities. The new draft gets a separate history and a reference to its source. New plans copy the latest published Deploy inventory. Before the first publication they use the school starter list. Refresh venues adds missing rooms while preserving draft edits. A physical room keeps its ID across a rename or unit change. A replacement with a new ID starts closed and cannot inherit the previous room’s bookings, policy or links. PAL starts off. Admins manage one PAL editor list for each plan.
 
 ## Plans and history
 

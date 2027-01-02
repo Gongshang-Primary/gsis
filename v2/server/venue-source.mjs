@@ -12,35 +12,17 @@ export function register(previous, source) {
   if (!source) return { rooms:saved, bookings:previous.bookings || [] };
   const ids = new Set(source.map(r => r.id));
   const byId = new Map(saved.map(r => [r.id,r]));
-  // Older closed records may share a unit with the last published room.
-  // Array order does not establish which settings, owners or holds to move.
-  const byUnit = new Map();
-  for (const room of saved) if (!ids.has(room.id)) {
-    const key=unitKey(room.unit);
-    if (!byUnit.has(key)) byUnit.set(key,[]);
-    byUnit.get(key).push(room);
-  }
-  function priorRoom(unit) {
-    const candidates=byUnit.get(unitKey(unit)) || [];
-    if (candidates.length<=1) return candidates[0];
-    const open=candidates.filter(r=>r.enabled);
-    return open.length===1 ? open[0] : undefined;
-  }
-  const replaced = new Map();
+  // Unit numbers can be reused after a retirement, merge or split.
+  // Only an unchanged physical ID carries settings and reservations.
   const rooms = source.map(({id,unit,name,capacity}) => {
-    const existing = byId.get(id) || priorRoom(unit);
-    if (existing) {
-      replaced.set(existing.id,id);
-      return { ...existing, id, unit, name };
-    }
+    const existing = byId.get(id);
+    if (existing) return { ...existing, unit, name };
     const seats = Number(capacity);
     return { id, unit, name, enabled:false, capacity:Number.isInteger(seats) && seats > 0 && seats <= 10000 ? seats : 0,
       buffer:0, link:'', notes:'', special:false, restricted:false, owners:[] };
   });
-  for (const r of saved) if (!replaced.has(r.id)) rooms.push({...r,enabled:false});
-  for (const r of rooms) if (replaced.has(r.link)) r.link = replaced.get(r.link);
-  return { rooms, bookings:(previous.bookings || []).map(b =>
-    !b.roomLabel && replaced.has(b.room) ? {...b,room:replaced.get(b.room)} : b) };
+  for (const r of saved) if (!ids.has(r.id)) rooms.push({...r,enabled:false});
+  return { rooms, bookings:previous.bookings || [] };
 }
 
 export function checkRegister(next, previous, deployedIds) {

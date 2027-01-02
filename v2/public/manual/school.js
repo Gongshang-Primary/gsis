@@ -46,13 +46,14 @@ const contacts = {
     chapter('personal', 'Update your own details', staff, 'Contacts › DIY edit',
       'Your signed in account must match one active contact.', [
         'Check the displayed name. If your record is missing or belongs to someone else, ask a Contacts Admin to check the GSPS email link.',
-        'Edit Statutory Name and Mobile No. Enter eight digits for the mobile number or leave it blank.',
-        'Select Save changes and wait for confirmation. If you see Retry save, check the values and try again.'
+        'Edit Preferred Name and Mobile No. Enter a unique eight digit number starting with 8 or 9, or leave it blank. Only an Admin can change the school email link or statutory name.',
+        'Select Save changes and wait for confirmation. If you see Retry save, check the values and try again.',
+        'Your details change immediately. Pending automatic Roster and Venues notices check the same staff record and school account before using the new mobile. Earlier messages stay on record without sending again.'
       ], ['Reload can discard unsaved changes. Check the saved record before leaving the page.']),
     chapter('signature', 'Set up your email signature', staff, 'Contacts › My signature',
       'Create a signature image from your profile, roles and teaching subjects.', [
-        'Check the preview. Correct your name in DIY edit or ask an Admin to check your role and teaching assignments.',
-        'Choose Download PNG. Open the illustrated instructions for your mail app on the same page.',
+        'Check the preview. It uses your preferred name, or your statutory name if Preferred Name is blank. Correct your preferred name in DIY edit. Ask an Admin to check your role and teaching assignments.',
+        'Choose Download PNG. Contacts checks the latest saved name again. Follow the guide below the preview to install the image in your mail app.',
         'In Gmail, open Settings › See all settings › General › Signature. Choose Create new and insert the image. Set the defaults and save.',
         'In desktop Outlook, open a new message. Choose Message › Signature › Signatures, create a signature and insert the image. Check the default account.',
         'Open a new message and check the signature size and details before sending.'
@@ -81,6 +82,8 @@ const deploy = {
     chapter('programme', 'Set up classes, venues and subjects', manager, 'Deploy › Menu › Settings › Program',
       'Build the class and subject lists before assigning staff. Save each page before moving on.', [
         'Open Classes. Check each class, level and short name from P1 to P6. In Venues, review the List and match rooms to classes.',
+        'A new plan starts with the latest published Deploy rooms. Refresh venues adds missing rooms without replacing your draft edits. Before the first publication these actions use the school starter list.',
+        'Rename or renumber the same physical room on its existing row. A new room using an old unit number starts closed in Venues. It does not inherit earlier owners, bookings or links.',
         'Open Subjects. Keep existing subjects when adjusting their names or order. In Subject Type choose Class only, TG only or Both for each subject.',
         'Set periods in Subject Load. Use Fortnight Split to check the weekly or fortnightly distribution against that load.',
         'In Subject Specifics, review Specialist, Append to name and Offload where relevant. Enter a name suffix without surrounding brackets.',
