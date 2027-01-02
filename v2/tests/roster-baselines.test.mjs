@@ -584,7 +584,9 @@ test('Only a manager can explicitly retrieve an undated cycle and reuse never cr
     assert.doesNotMatch(JSON.stringify(value),/Unselected|sourcePattern|4A|5B/);
   assert.deepEqual(Object.keys(readRoster(sql).days),['2027-01-08','2027-01-11']);
   assert.deepEqual(teacherPattern(sql,admin,'2027-01-04','School name'),{days:[]});
-  assert.deepEqual(teacherPattern(sql,staff,'2027-01-08','School name'),{days:[]});
+  const weekly=teacherPattern(sql,staff,'2027-01-08','School name');
+  assert.deepEqual(weekly.days.map(day=>day.date),['2027-01-08','2027-01-11']);
+  assert.doesNotMatch(JSON.stringify(weekly),/Unselected|sourcePattern|sourceSlots/);
   const command=reuse(id);
   assert.throws(()=>save({...command,reuseBaseline:{...command.reuseBaseline,sourcePattern:complete}},1));
   assert.throws(()=>save({...command,reuseBaseline:{...command.reuseBaseline,

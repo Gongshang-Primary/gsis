@@ -277,7 +277,7 @@ test('Only the published reader opens for ordinary staff. It has no lesson editi
   assert.ok(nodes.some(n=>n.textContent==='Teacher timetables'));
   assert.ok(nodes.some(n=>n.tag==='datalist' && n.children[0].text==='Sample'));
   timetable({...args,readOnly:true,day:{date,staff:[],lessons:[]}});
-  assert.ok(nodes.some(n=>n.textContent==='No published timetable for this date.'));
+  assert.ok(nodes.some(n=>n.textContent==='Timetable not yet available for this date.'));
   assert.ok(!nodes.some(n=>/Edit lessons/.test(n.textContent)));
   ctx.data.onDuty = {[date]:[ctx.user.email]};
   timetable(args);

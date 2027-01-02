@@ -10,7 +10,8 @@ const selections = new WeakMap();
 const dayLabel=new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Singapore'});
 function timetableSource(day,ctx,editor) {
   const source=ctx?.offline ? 'Offline timetable' : editor ? 'Working timetable' :
-    ctx?.appliedVersion ? 'Applied timetable · v'+ctx.appliedVersion : 'Published timetable';
+    ctx?.appliedVersion ? 'Applied suspended timetable · v'+ctx.appliedVersion :
+    ctx?.baselineTimetable ? 'Baseline timetable' : 'Published timetable';
   return [source,dayLabel.format(new Date(day.date)),day.staplerDate===day.date && 'Applied STAPLER'].filter(Boolean).join(' · ');
 }
 
@@ -27,7 +28,7 @@ const exclusionLabels={
 function teacherSelection(ui, day, resetLabel, show, ctx, editor) {
   const names = new Map(day.staff.map(s => [s.id, s.name]));
   // Never transfer a selection to another person using a recycled alias.
-  const previous = selections.get(ctx);
+  const previous = selections.get(ctx?.selectionOwner || ctx);
   const selected = new Set(previous?.editor===editor ?
     previous.entries.filter(([id,name])=>names.get(id)===name).map(([id])=>id) : []);
   const list = el('div', null, 'teacher-chips');
@@ -51,7 +52,7 @@ function teacherSelection(ui, day, resetLabel, show, ctx, editor) {
       chip.setAttribute('aria-label', 'Remove ' + names.get(id));
       return chip;
     }));
-    if (ctx) selections.set(ctx,{editor,entries:[...selected].map(id=>[id,names.get(id)])});
+    if (ctx) selections.set(ctx.selectionOwner || ctx,{editor,entries:[...selected].map(id=>[id,names.get(id)])});
     show([...selected],names);
   }
   draw();
@@ -290,7 +291,8 @@ export function meetingAvailability(ui, day, options={}) {
     hint.replaceChildren(el('strong',timetableSource(day,ctx,editor)), ' · ', full ?
       'Roster snapshot. Checks lessons, working periods, absences, relief and pending arrangements. Check relief eligibility separately.' :
       (editor ? 'Saved lessons only. Working periods, absences, relief and pending arrangements are excluded. ' :
-        ctx?.appliedVersion ? 'Applied lessons only. ' : 'Published lessons only. ') +
+        ctx?.appliedVersion ? 'Applied lessons only. ' : ctx?.baselineTimetable ?
+          'Baseline lessons only. ' : 'Published lessons only. ') +
       'A timetable gap does not confirm availability. Check with the teacher.');
     box.replaceChildren();
     if (!ids.length) {

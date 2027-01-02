@@ -289,7 +289,7 @@ test('Staff can search the released timetable and no draft controls or prior res
   await expect(page.locator('.roster-timetable')).toContainText('Studio');
   await expect(page.getByRole('button',{name:'Edit lessons'})).toHaveCount(0);
   await page.locator('input[type=date]').first().fill('2027-01-05');
-  await expect(page.getByText('No published timetable for this date.')).toBeVisible();
+  await expect(page.getByText('Timetable not yet available for this date.')).toBeVisible();
   await expect(page.locator('main')).not.toContainText('Studio');
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
   expect(errors).toEqual([]);

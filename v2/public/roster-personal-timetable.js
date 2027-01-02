@@ -14,9 +14,11 @@ const currentRelease = (ctx,date) =>
 
 // The two rows share one set of period columns, as in Classic renderDaily.
 // Do not present an unknown baseline as a change to a free period.
-function render(body,daily,appliedVersion,publication) {
+function render(body,daily,appliedVersion,publication,source) {
   const {date,periods,baseline,modified,baselineKnown,linked} = daily;
-  const label = appliedVersion && !publication ? (date===today() ? 'Today’s applied timetable' : 'Applied timetable')+' · v'+appliedVersion :
+  const regular=source==='baseline';
+  const label = regular ? 'Baseline timetable' :
+    appliedVersion && !publication ? (date===today() ? 'Today’s applied timetable' : 'Applied timetable')+' · v'+appliedVersion :
     date===today() ? 'Today’s published timetable' : 'Published timetable';
   const wrap = el('div',null,'table-scroll');
   const table = el('table',null,'ops-teacher-overlay ops-daily-overlay');
@@ -56,12 +58,13 @@ function render(body,daily,appliedVersion,publication) {
     }
   }
   wrap.append(table);
-  const message=appliedVersion ? 'Applied timetable v'+appliedVersion+' is visible to Roster users. '+
+  const message=regular ? 'The saved baseline is shown. Relief duties are released separately.' :
+    appliedVersion ? 'Applied timetable v'+appliedVersion+' is visible to Roster users. '+
     (publication ? 'This view also includes released absences and relief.' : 'Relief assignments are released separately.') :
     label+' includes suspended timetable, absence and relief changes.';
   body.replaceChildren(wrap,el('p',message+' The usual baseline is aligned below for comparison.','hint'));
   const hints=[];
-  if (linked && baselineKnown) {
+  if (!regular && linked && baselineKnown) {
     if (daily.baselineSource==='upload')
       hints.push(appliedVersion && !publication ? 'Usual baseline shows the upload used to start this plan.' : 'Usual baseline shows the uploaded timetable saved with this publication.');
     else if (daily.baselineSource==='working')
@@ -72,7 +75,8 @@ function render(body,daily,appliedVersion,publication) {
   else if (!baselineKnown) hints.push(appliedVersion ? 'The original baseline is unavailable for this plan.' : 'The original baseline was not recorded for this publication.');
   else if (unmatched.size) hints.push('School times changed or could not be verified. Only periods with the same start and end times are compared.');
   else if (![...modified.cells,...baseline.cells].some(cell=>cell.some(Boolean)))
-    hints.push(appliedVersion ? 'No lessons or released changes are shown for you.' : 'This publication has no lessons, absences or relief for you.');
+    hints.push(regular ? 'No baseline lessons are listed for you on this date.' :
+      appliedVersion ? 'No lessons or released changes are shown for you.' : 'This publication has no lessons, absences or relief for you.');
   if (daily.clock==='reference') hints.push('Current school times are shown for reference.');
   if (hints.length) body.append(el('p',hints.join(' '),'hint'));
   installTableScroll(wrap,table);
@@ -84,7 +88,7 @@ export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,d
   host.append(el('h3','Your timetable · '+dateLabel(date)),body);
   content.prepend(host);
   async function load() {
-    body.replaceChildren(el('p','Loading your published timetable…','hint'));
+    body.replaceChildren(el('p','Loading your timetable…','hint'));
     try {
       const reply=await ctx.teacherPattern(date,undefined,'mine');
       if (!host.isConnected) return;
@@ -101,7 +105,7 @@ export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,d
       const duty=ctx.waDuties?.[date];
       const daily=reply.daily || personalDay({date,day:reply.day,duties:duty?.periods,
         periodTimes:duty?.periodTimes,starts:ctx.periodStarts});
-      render(body,daily,applied,reply.publication);
+      render(body,daily,applied,reply.publication,reply.source);
     } catch {
       if (host.isConnected) body.replaceChildren(el('p','The timetable could not load.','hint'),
         button('Retry timetable',load));

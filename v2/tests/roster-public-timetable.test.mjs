@@ -624,16 +624,19 @@ test('Neither public nor working timetable reads open the private source, includ
   };
   for (const [type,name] of [['teacher','Name A'],['class','4A'],['tg','4A · Red']]) {
     const weekly=teacherPattern(sql,reader,date,name,type);
-    assert.deepEqual(weekly.days.map(day=>day.date),[date]);
+    assert.deepEqual(weekly.days.map(day=>day.date),[date,other]);
     assert.equal(weekly.days[0].lessons[0].subject,'Music');
-    assert.doesNotMatch(JSON.stringify(weekly),/private_|Hidden subject|Unselected|sourcePattern|periodMinutes/);
+    if(type==='teacher') assert.equal(weekly.days[1].lessons[0].subject,'Hidden subject');
+    else assert.deepEqual(weekly.days[1].lessons,[]);
+    assert.doesNotMatch(JSON.stringify(weekly),/private_|Unselected|sourcePattern|periodMinutes/);
   }
-  for (const [type,name] of [['class','4B'],['class','5C'],['tg','4B · Blue'],['tg','5C · Orange']])
+  for (const [type,name] of [['class','5C'],['tg','5C · Orange']])
     assert.deepEqual(teacherPattern(sql,reader,date,name,type).days,[]);
-  assert.deepEqual(teacherPattern(sql,reader,other,'Name A').days,[]);
+  for (const [type,name] of [['class','4B'],['tg','4B · Blue'],['teacher','Name A']])
+    assert.equal(teacherPattern(sql,reader,other,name,type).days[0].lessons[0].subject,'Hidden subject');
   assert.deepEqual(teacherPattern(sql,admin,'2099-01-12','Name A').days,[]);
   assert.doesNotMatch(JSON.stringify([read(),teacherPattern(sql,reader,date,undefined,'directory')]),
-    /private_|Hidden subject|4B|5C|Unselected|sourcePattern|periodMinutes/);
+    /private_|Hidden subject|5C|Unselected|sourcePattern|periodMinutes/);
   const working=teacherPattern(sql,admin,date,undefined,'all');
   assert.deepEqual(working.days.map(day=>day.date),[date,other]);
   assert.doesNotMatch(JSON.stringify(working),/5C|Unselected|sourcePattern|periodMinutes/);

@@ -1128,29 +1128,34 @@ export function mount(root, ctx) {
     }
   }
   async function staffTimetable(target,requested,screen) {
-    const status=el('p','Loading published timetable…');
+    const status=el('p','Checking the timetable…');
     status.setAttribute('role','status');
     target.tools.append(status);
-    ctx.status('Published timetable · '+requested);
+    ctx.status('Checking the timetable · '+requested);
     try {
       const result=await ctx.readTimetable(requested);
       if (destroyed || target!==ui || date!==requested || tab!==screen || !status.isConnected) return;
       if (!result.day || result.day.date!==requested || (!result.day.lessons?.length &&
           (screen==='Capacity' || !ctx.teacherPattern))) {
-        status.textContent='No published timetable for this date.';
+        status.textContent='Timetable not yet available for this date.';
+        ctx.status('Not yet available · '+requested);
         if (screen==='Capacity') target.tools.append(button('Refresh availability',()=>render()));
         return;
       }
-      status.textContent=result.appliedVersion ? 'Applied timetable · v'+result.appliedVersion+' · '+requested :
+      const baseline=result.source==='baseline';
+      status.textContent=result.appliedVersion ? 'Applied suspended timetable · v'+result.appliedVersion+' · '+requested :
+        baseline ? 'Baseline timetable · '+requested :
         (result.day.lessons?.length ? 'Published lessons · ' : 'Published timetable · No lessons on ')+requested;
-      const reader=result.appliedVersion ? {...ctx,appliedVersion:result.appliedVersion,
-        periodStarts:result.periodTimes.map(time=>time.split(' to ')[0])} : ctx;
-      if (result.appliedVersion) ctx.status(status.textContent);
+      const reader=result.appliedVersion ? {...ctx,selectionOwner:ctx,appliedVersion:result.appliedVersion,
+        periodStarts:result.periodTimes.map(time=>time.split(' to ')[0])} : baseline ?
+        {...ctx,selectionOwner:ctx,baselineTimetable:true} : ctx;
+      ctx.status(status.textContent);
       if (screen==='Capacity') meetingAvailability(target,result.day,{ctx:reader,refresh:()=>render()});
       else timetable({ui:target,day:result.day,ctx:reader,go,readOnly:true});
     } catch (e) {
       if (!status.isConnected) return;
       status.textContent=e.message;
+      ctx.status('Could not load the timetable · '+requested);
       target.tools.append(button('Try again',()=>render()));
     }
   }
