@@ -289,8 +289,13 @@ function blocked(sql,data,date,now,applying=false) {
   const day=data.days?.[date] || emptyDay(date);
   if (day.schoolDay===false) return 'This date is marked closed.';
   if (day.verified===false) return 'Verify the school calendar and dated timetable before applying this plan.';
-  if (Object.hasOwn(data.published || {},date) || data.archive?.some(r=>r.date===date))
-    return 'This date already has a publication.';
+  const published=data.published?.[date];
+  const receipt=data.archive?.findLast(r=>r.date===date);
+  if (published || receipt) {
+    if (!applying) return 'This date already has a publication.';
+    if (!Array.isArray(published) || !receipt?.id || (receipt.rows && !same(receipt.rows,published)))
+      return 'Verify the release history before applying this plan.';
+  }
   const open=data.exchange?.requests?.filter(r=>r.date===date && ['pending','accepted'].includes(r.status)) || [];
   const notes=data.exchange?.notes?.filter(r=>r.date===date) || [];
   if ((!applying && (day.assignments.length || day.manualNoCover?.length || day.manualBlank?.length ||
@@ -298,7 +303,7 @@ function blocked(sql,data,date,now,applying=false) {
       [...open,...notes].some(r=>!Array.isArray(r.rows) || !r.rows.length || !r.from || !r.block) ||
       (day.peerReservations?.length && !open.some(r=>r.status==='pending')))
     return 'Resolve existing cover, peer requests or instructions first.';
-  if (freezeStarted(day,preferences(sql).timing.periodStarts,now).started)
+  if (!applying && freezeStarted(day,preferences(sql).timing.periodStarts,now).started)
     return 'This school day has started.';
   return '';
 }
@@ -1224,8 +1229,10 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
             currentAbsences(sql,date,revision,state.version,now,plan,day),originalPlacements(state,original,plan,starts)) ||
           (reviewDay.recess && reviewBreaks(reviewDay,plan,state.version,starts,original)?.issues.length)))
         output.blocked=sponsoredReview;
-      if (!output.blocked)
+      if (!output.blocked) {
+        reviewedDay(sql,reviewDay,plan,original,members,published,state,starts,data,now);
         output.venueImpact={date,version:state.version,...venueImpact(sql,day,proposed,starts,now)};
+      }
     } catch { output.blocked=sponsoredReview; }
   }
   // Only the applying officer reviews what the selected date would replace.

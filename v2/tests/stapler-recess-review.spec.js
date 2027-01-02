@@ -38,7 +38,7 @@ async function open(page,role) {
     const state={date,revision:4,version:3,confirmedVersion:3,initialised:true,canEdit:role!=='guest',
       canApply:role==='manager',venueImpact:role==='manager' ? venueImpact : undefined,lessons,startLessons:operational,operational,
       staff:[{id:'a',name:'One'}],history:[],requests:[],recessReview,
-      reliefImpact:{kept:6,reopened:2,ended:1,removedHolds:0,unfilled:3},
+      reliefImpact:{kept:6,reopened:2,ended:1,removedHolds:0,unfilled:3,releasedChanges:1},
       currentAbsences:{date,version:3,revision:4,records:[],checkedAt:new Date().toISOString()}};
     const ctx={user,revision:4,status(){},save:window.saveForTest,stapler:async({action})=>action==='acquire'
       ? {...state,token:'lease',lock:{owner:user.email,expiresAt:Date.now()+120000}} : state};
@@ -68,6 +68,8 @@ test('duty officer reviews the same recess changes on the Changes tab and before
   const dialog=page.getByRole('dialog',{name:'Apply to Roster'});
   await checkReview(dialog);
   await expect(dialog).toContainText('6 kept · 2 reopened · 1 no longer needed · 0 decisions removed · 3 unfilled');
+  await expect(dialog).toContainText('1 duty differs from the last release.');
+  await expect(dialog).toContainText('Apply does not update issued duties.');
   await expect(dialog).toContainText('Reopened periods are available for Auto or manual assignment.');
   await click(dialog,'Cancel');
   expect(writes).toEqual([]);

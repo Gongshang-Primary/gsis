@@ -1510,7 +1510,11 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       rosterComparison(changes,state.operational,placed,labels);
       supervision(changes,state.recessReview);
       if (state.reliefImpact) {
-        const {kept,reopened,ended,removedHolds,unfilled}=state.reliefImpact;
+        const {kept,reopened,ended,removedHolds,unfilled,releasedChanges}=state.reliefImpact;
+        if (releasedChanges) changes.prepend(el('p',releasedChanges+
+          (releasedChanges===1 ? ' duty differs' : ' duties differ')+
+          ' from the last release. Review Daily Notify before the affected periods. Apply does not update issued duties.',
+          'ops-warning'));
         changes.prepend(el('p','Relief after Apply · '+kept+' kept · '+reopened+' reopened · '+
           ended+' no longer needed · '+removedHolds+' decisions removed · '+unfilled+' unfilled.'+
           (reopened ? ' Reopened periods are available for Auto or manual assignment.' : ''),
