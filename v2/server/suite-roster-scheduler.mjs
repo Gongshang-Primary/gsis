@@ -4,7 +4,7 @@ import { run, schedule, periods, reportedConflict } from '../public/suite-roster
 import { providerAvailability } from './roster-availability.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
 import { appendDraft, noticeRoster } from './suite-roster-storage.mjs';
-import { withPeerReservations } from './roster-exchange.mjs';
+import { withPeerReservations, retireCovered } from './roster-exchange.mjs';
 import { planningClock } from './roster-duty-times.mjs';
 import { lockStarts } from '../public/roster-issued-hours.js';
 import { preferences } from './wa-settings.mjs';
@@ -69,7 +69,8 @@ export function runScheduledDraft(sql, now = Date.now()) {
   const report = { ...result.report, text: date + ' | ' + label + ' SGT | Scheduled draft\n' + warning + result.report.text };
   // Future commitments affect eligibility only. Never store them as opening R.
   const { reportedAway, reliefExclusions, reliefDefaults, ...draft } = result.day;
-  appendDraft(sql, { ...draft, staff:day.staff }, report);
+  const exchange=retireCovered(data.exchange,data.days,{[date]:draft},now);
+  appendDraft(sql, { ...draft, staff:day.staff }, report,exchange);
   recordScheduledAllocation(sql, draft, report, doc.revision + 1, now, day);
   sql.exec("UPDATE suite_documents SET revision=revision+1 WHERE module='roster'");
   sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)", doc.revision+1, 'Roster', now,

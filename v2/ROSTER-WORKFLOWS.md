@@ -388,3 +388,6 @@ Keep the original card for one part of the lesson. Keep the same teachers, class
 ### Duty notice retries
 
 Daily Notify follows the Admin retry for that exact duty notice. A sending or uncertain attempt holds further sends for that teacher and date, even after a timetable change. Check the delivery evidence before taking action. A completed notice shows the recorded masked destination. If another send is eligible after a rejection, compare the previous and current masks before sending.
+### Part of a grouped lesson still needs cover
+
+My lessons keeps instructions on the original lesson. If one period starts or an officer covers it, an offer for the whole block expires. The teacher can ask again for each contiguous span still open. The review shows the exact period, time and room. Only a new acceptance for that span can assign those periods and charge R. Reopening a covered period does not restore the old offer. Before the cutoff, an unprotected automatic draft remains replaceable under the existing reservation rule.

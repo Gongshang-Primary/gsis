@@ -29,6 +29,10 @@ async function setup(t, hash = '', role = 'user', history = false) {
        const lesson={id:'lesson',label,venue:'Hall',time:'07:25 to 07:55',instruction:'',choices:[{id:'teacher',name:'Teacher'}]};
        const request={id:'incoming',label,venue:'Lab',time:lesson.time,from:'Peer',to:'Me',incoming:true,status:'pending'};
        const record={blocks:[lesson],requests:[request]};
+       if(location.search.includes('partial=true')) {
+         record.blocks=[{...lesson,label:'P1 to P2 · 2A · English',time:'07:25 to 08:25',choices:[],instructionsClosed:true},
+           {...lesson,id:'part',label:'P2 · 2A · English',time:'07:55 to 08:25',requestOnly:true,parentId:lesson.id,periods:'P2'}];
+       }
        const today=new Date(Date.now()+480*60000).toISOString().slice(0,10);
        window.saved=[];
        const other='2098-01-06';
@@ -231,4 +235,17 @@ test('Lesson cover requires a reason before declining and renders it as text',as
   await dialog.waitFor({state:'detached'});
   assert.deepEqual(await calls(),[{date,action:'decline',id:'incoming',reason:'Busy <b>today</b>'}]);
   await page.getByText('Busy <b>today</b>').waitFor();
+});
+test('Only the remaining period is offered in the colleague dialog on mobile',async t=>{
+  const {page,click,dialog,calls}=await setup(t,'&partial=true#Requests');
+  await click('My lessons · 1');
+  await click('Ask a colleague for P2');
+  assert.match(await dialog.innerText(),/P2 · 2A · English · Hall · 07:55 to 08:25/);
+  assert.equal(await page.getByRole('button',{name:'Add instructions'}).count(),0);
+  await dialog.getByLabel('Colleague',{exact:true}).click();
+  await page.getByRole('combobox',{name:'Search staff'}).fill('ACH');
+  await page.locator('[data-staff-search]').getByRole('option',{name:'Teacher'}).click();
+  await click('Send request',dialog);
+  await dialog.waitFor({state:'detached'});
+  assert.deepEqual(await calls(),[{date,id:'part',action:'ask',recipientId:'teacher'}]);
 });

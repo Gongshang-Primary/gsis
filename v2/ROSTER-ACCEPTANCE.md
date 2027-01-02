@@ -804,3 +804,6 @@ Split a continuous lesson into separate cards. Keep one original card and change
 ### Retry and duty changes
 
 Use a simulated rejection followed by an Admin retry. Replay the retry and verify one job. Check that a read receipt reaches Daily Notify. Repeat with a timeout and change the bells. Confirm that manual and automatic sends stay held and that the original rejection and retry remain visible in history. Verify the previous and current masks on an eligible send after a number change. Restore a rehearsal snapshot with and without the retry table.
+### Requests after partial coverage
+
+Confirm P2 and P3 without optional instructions. Ask for both. After the reservation ends, assign P2. Check that the old request expires, P3 alone is offered and Return to auto does not revive the first request. Repeat when P2 has started, is held blank or needs no relief. Reopen P2 before and after sending a P3 offer. Reject stale requests and keep a pending or accepted P3 independent. Verify one R for P3 and no change to instructions on the original lesson. Check both direct and proposal requests, indexed and original storage and the scheduled morning fill.

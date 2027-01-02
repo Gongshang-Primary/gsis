@@ -323,3 +323,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Retry outcomes
 
 [Track duty notice retries across timetable changes](v2-roster-retry-receipts-518.md)
+
+### 3 January 2027 · Remaining lesson periods
+
+[Keep open periods available after a grouped request expires](v2-roster-open-spans-519.md)

@@ -1391,6 +1391,7 @@ for (const slot of ['05:45','06:00','06:15','06:29']) test('scheduled fill and l
   } else {
     assert.equal(current().peerReservations,undefined);
     assert.deepEqual(covers().map(a=>a.origin),['automatic']);
+    assert.equal(readRoster(sql).exchange.requests.find(r=>r.id===id).status,'expired');
     assert.equal(state(peer).exchange[date].requests[0].status,'expired');
     assert.throws(()=>act(peer,'accept',id),/expired/);
     assert.equal(runScheduledDraft(sql,now),false);
@@ -1418,4 +1419,18 @@ test('A full day edit must respect a pending lesson and the reserved colleague',
     day.absences.push({id:'absence3',staff:'other',periods:'3'});
     day.assignments.push({demandId:'three_3:other',staffId:'peer',origin:'smc'});
   }),/pending colleague request/);
+});
+for (const indexed of [true,false]) test('Reopening a period does not revive a displaced proposal · indexed '+indexed,t=>{
+  const {suite,peer,state,act,id,sql,admin}=pendingProposal(t,indexed);
+  const now=Date.parse(date+'T06:05:00+08:00');
+  t.mock.method(Date,'now',()=>now);
+  const edit=action=>suite.run('roster','save',admin,{
+    expectedActor:admin.email,expectedRole:admin.role,revision:state(admin).revision,
+    data:{manualCell:{date,id:crypto.randomUUID(),demandId:'one_3:teacher',action,staffId:null}},
+  });
+  edit('skip');
+  assert.equal(readRoster(sql).exchange.requests.find(r=>r.id===id).status,'expired');
+  edit('resume');
+  assert.equal(state(peer).exchange[date].requests.find(r=>r.id===id).status,'expired');
+  assert.throws(()=>act(peer,'accept',id),/expired/);
 });
