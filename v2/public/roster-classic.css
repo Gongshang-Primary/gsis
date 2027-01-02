@@ -127,7 +127,14 @@ header h1 a{color:inherit;text-underline-offset:4px}
 .stapler-dates .table-scroll {max-width:100%; overflow:auto}
 .stapler-dates table {width:100%}
 .stapler-dates td {vertical-align:middle}
+.stapler-dates .date-field-label {display:none}
+.stapler-dates .date-actions {display:flex; flex-wrap:wrap; gap:6px}
+.stapler-dates .date-actions .hint {flex-basis:100%; margin:0}
+.stapler-dates tbody tr {scroll-margin-top:70px}
+.stapler-dates td:nth-child(3) > div + div {margin-top:6px}
+.stapler-dates tbody tr:focus-within td:first-child {box-shadow:inset 4px 0 #126ab3; background:#e8f3fc}
 @media (max-width:640px) {
+  .stapler-dates .date-field-label {display:block; color:#395875; font-size:13px; font-weight:600; margin-bottom:3px}
   .stapler-dates .toolbar > * {width:100%; min-width:0}
   .stapler-dates table,.stapler-dates tbody {display:block}
   .stapler-dates thead {position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden}

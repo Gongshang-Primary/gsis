@@ -699,6 +699,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
         released.hidden=false;
       }
       const byDate=new Map(dates.map(row=>[row.date,row]));
+      const dateCells=new Map();
       const retained=new Set(deleted.map(row=>row.date));
       input.oninput=()=>{
         const day=input.value, current=byDate.get(day);
@@ -722,6 +723,12 @@ export function staplerDates(ui,ctx,date,openPlan) {
         guidance.textContent=!day ? 'Choose a date.' : current?.initialised && manage ?
           'This date already has a plan. Open or preview it below. Starting choices apply only to new dates. A later upload cannot replace this plan.' : current && (!upcoming || !manage) ?
           'See this date in the table below.' : !upcoming ? 'Past dates are view only.' : '';
+        if (current) guidance.append(' ',button('Show selected date',()=>{
+          const target=dateCells.get(day);
+          if (!target) return;
+          target.focus({preventScroll:true});
+          target.closest('tr').scrollIntoView({block:'start',inline:'nearest'});
+        }));
       };
       input.oninput();
       notice.textContent='Dates checked just now.';
@@ -731,13 +738,16 @@ export function staplerDates(ui,ctx,date,openPlan) {
         list.append(el('p',publishedDates.length ? 'You have no planning dates. Your published timetables are above.' :
           'No suspension dates are available to you yet. Choose a date above to get started.'));
       }
-      const body=dates.length && table(list,['Date','Saved plan','Confirmation','Access','Editing','Actions'],'Suspension dates');
+      const headers=['Date','Saved plan','Confirmation','Access','Editing','Actions'];
+      const body=dates.length && table(list,headers,'Suspension dates');
       for (const row of dates) {
         const tr=body.insertRow(), past=row.date<today;
         const decision={pending:'Access requested',rejected:'Request rejected',revoked:'Access revoked',expired:'Access expired'}[row.requestStatus];
         const requestOnly=!!decision && !row.canApply;
         const day=el('time',format.format(new Date(row.date)));
         day.dateTime=row.date;
+        day.tabIndex=-1;
+        dateCells.set(row.date,day);
         const cell=tr.insertCell();
         cell.append(day);
         if (row.name) cell.append(el('br'),el('strong',row.name));
@@ -746,11 +756,20 @@ export function staplerDates(ui,ctx,date,openPlan) {
         const confirmation=[];
         if (row.confirmedVersion) confirmation.push('Confirmed · revision '+row.confirmedVersion);
         if (row.appliedVersion) confirmation.push('Applied · revision '+row.appliedVersion);
-        tr.insertCell().textContent=requestOnly ? '—' : confirmation.join(' · ') || 'Not confirmed';
-        const access=past ? 'Past date' : requestOnly ? decision : row.canEdit ? 'Planning available' : 'View only';
+        const revisions=tr.insertCell();
+        if (requestOnly || !confirmation.length) revisions.textContent=requestOnly ? '—' : 'Not confirmed';
+        else for (const version of confirmation) revisions.append(el('div',version));
+        const access=past ? 'Past date' : requestOnly ? decision : row.canEdit ? 'Planning access' : 'View only';
         tr.insertCell().textContent=row.pendingCount ? access+' · '+row.pendingCount+' pending' : access;
-        tr.insertCell().textContent=requestOnly ? '—' : row.editing ? 'In use' : 'Available';
-        const actions=tr.insertCell();
+        tr.insertCell().textContent=requestOnly ? '—' : !row.canEdit ? 'View only' : row.editing ? 'In use' : 'Available';
+        // On a phone these cells stack in pairs, away from the table headings.
+        for (const cell of [...tr.cells].slice(1)) {
+          const heading=el('span',headers[cell.cellIndex],'date-field-label');
+          heading.setAttribute('aria-hidden','true');
+          cell.prepend(heading);
+        }
+        const actions=el('div',null,'date-actions');
+        tr.insertCell().append(actions);
         if (!requestOnly && row.initialised) {
           actions.append(button('Open STAPLER',()=>openPlan(row.date,'editor'),'primary'),
             button('Preview STAPLER',()=>preview(row.date)));

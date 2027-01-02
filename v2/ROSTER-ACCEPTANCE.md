@@ -1,5 +1,10 @@
 # Roster release acceptance
 
+## Find a suspension date · 2 January 2027 SGT
+
+1. On a phone, pick a date near the end of a long list. Use Show selected date. Both the date and Preview STAPLER must come into view without any planner read, edit or lock request.
+2. Check a saved revision newer than both the confirmed and the applied revision. All three values must be legible. A date in use still allows preview. Past dates should show View only for editing.
+
 ## Date on the original grids · 2 January 2027 SGT
 
 Open [Preview upload](tests/roster-stapler.spec.js) on phone and desktop. Verify the weekday, day, written month and year in the heading even when the browser shows the month first. Refresh. In a saved synthetic plan type a partial year. The displayed date, grids and editing rights should remain on the open plan. Blur the field, then enter a valid different date and check navigation once.

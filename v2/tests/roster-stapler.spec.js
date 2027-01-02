@@ -381,6 +381,44 @@ test('Team teaching, suspended lessons, split groups and blank rooms do not crea
   } finally { model.db.close(); }
 });
 
+test('Find a suspension date on a phone without opening a plan or taking a lock',async({page})=>{
+  const model=school(), calls=[];
+  try {
+    await page.setViewportSize({width:360,height:780});
+    const dated=Array.from({length:12},(_,i)=>({
+      date:'2099-01-'+String(16-i).padStart(2,'0'),name:'Assembly '+i,
+      initialised:true,version:5,confirmedVersion:4,appliedVersion:3,
+      editing:i===11,canEdit:true,canApply:true
+    }));
+    model.request=(user,action,body)=>{
+      calls.push(body.action);
+      return {today:date,dates:dated,revision:0};
+    };
+    const {click}=await open(page,model,admin,date,true);
+    const panel=page.locator('.stapler-dates');
+    const row=panel.locator('tbody tr').filter({hasText:'Assembly 11'});
+    await click('Show selected date');
+    await expect(row.locator('time')).toBeFocused();
+    await expect(row.locator('time')).toBeInViewport();
+    await expect(row.getByRole('button',{name:'Preview STAPLER'})).toBeInViewport();
+    await expect(row.getByText('Editing',{exact:true})).toBeVisible();
+    await expect(row).toContainText('In use');
+    await expect(row).toContainText('Confirmed · revision 4');
+    await expect(row).toContainText('Applied · revision 3');
+    expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    const field=page.getByLabel('Suspension date',{exact:true});
+    await field.fill('2099-01-20');
+    await expect(page.getByRole('button',{name:'Show selected date'})).toHaveCount(0);
+    await field.fill(dated[2].date);
+    await click('Show selected date');
+    await expect(panel.locator('time').nth(2)).toBeFocused();
+    await page.setViewportSize({width:1366,height:800});
+    await expect(row.getByText('Editing',{exact:true})).toBeHidden();
+    expect(calls).toEqual(['dates']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
 test('Shared STAPLER lists suspension dates, copies one baseline and reopens the same independent plan',async ({page})=>{
   const model=school();
   try {
@@ -2684,6 +2722,8 @@ test('Original STAPLER compares a past day in preview without reopening the save
     const {click}=await open(page,model,admin,date,true);
     await expect(page.locator('.stapler-dates')).toContainText('Past date');
     await expect(page.locator('.stapler-dates')).toContainText('Past dates are view only.');
+    await expect(page.locator('.stapler-dates tbody tr td').nth(4)).toContainText('View only');
+    await expect(page.locator('.stapler-dates tbody')).not.toContainText('Available');
     await expect(page.locator('.stapler-dates')).not.toContainText('Published history');
     await click('Preview STAPLER');
     const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
