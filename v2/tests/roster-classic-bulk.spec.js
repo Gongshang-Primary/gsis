@@ -25,7 +25,9 @@ async function workspace(page,rows=lessons) {
     const {editor}=await import('/classic-editor.js');
     window.drafts=[];
     const board=editor({page:document.querySelector('main'),read:()=>state,live:()=>true,
-      pending:()=>null,retain:rows=>{window.drafts.push(rows);}});
+      pending:()=>window.drafts.length ? {lessons:window.drafts.at(-1)} : null,
+      retain:rows=>{window.drafts.push(rows);},
+      resetDraft:()=>{window.drafts.length=0;}});
     await board.render();
   },{date:'2099-01-05',schoolPeriodStarts:Object.values(defaultPeriodStarts),initialised:true,version:1,
     canEdit:true,canApply:true,staff:['Ada','Bo','Cal','Dee'].map(name=>({name,id:name})),lessons:rows});
@@ -55,7 +57,13 @@ test('Original Class POV previews filtered rows and preserves standalone groups 
   expect(drafts[0].map(row=>row.subject)).toEqual(['Drama','Reading','Briefing','Drama','Science']);
   expect(drafts[0].slice(1,3)).toEqual(lessons.slice(1,3));
   await frame.locator('[data-undo]').click();
-  expect(await page.evaluate(()=>window.drafts.at(-1))).toEqual(lessons);
+  expect(await page.evaluate(()=>window.drafts)).toEqual([]);
+  const teacherTiles=frame.locator('[data-pane=teacher] [data-tile]');
+  for (const lesson of lessons) await expect(teacherTiles.filter({hasText:lesson.subject}).first()).toBeVisible();
+  await expect(teacherTiles.filter({hasText:'Drama'})).toHaveCount(0);
+  await expect(frame.locator('[data-undo]')).toBeDisabled();
+  await frame.locator('[data-redo]').click();
+  expect(await page.evaluate(()=>window.drafts)).toEqual(drafts);
 });
 
 test('Original Teacher POV includes filtered rows and previews filling a period without applying it',async({page})=>{

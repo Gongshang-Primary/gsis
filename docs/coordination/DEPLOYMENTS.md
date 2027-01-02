@@ -138,3 +138,9 @@ The owner reported all 18 showing v0.9.9 on 28 Oct (version sweep).
 
 ## D1 import status
 Not imported. Three attempts on 29 Oct failed safely (absence queue, Roster changed during export, Worker response unreadable). D1 scopes `roster`, `roster-register`, `roster-references` remain `legacy`, revision 0, verified by query at ~05:06.
+
+## 2 January 2027 at 15:11:41 Singapore · V2 Contacts subject columns
+
+Model: Codex. The owner prioritised urgent deployment for SRC 287 through 289. [PR 450](https://github.com/Gongshang-Primary/gsis/pull/450) at `226ed242bfa45557801e6ee6e3ecdbc9f2c36645` changed the Contacts directory and published assignment projection on the verified version 211 base. The 14 service checks and 36 browser tests passed locally after accounting for missing level flags in an older fixture. A phone check with 158 synthetic staff and 37 subjects returned the three expected matches for 4Rs or 3P SS. The service step of [run 53264211674](https://github.com/Gongshang-Primary/gsis/actions/runs/53264211674) passed before release. The broader suite was still running.
+
+Deployment `4544c472-778d-4eb3-84f9-01d8d5915342` sent 100 percent of `gsis-v2-deploy` to version 214 `f9428b65-b6d5-44a7-9b7b-a138aaf59255`. Runtime and 24 bindings matched. The Contacts sign in page returned 200 and anonymous access to bootstrap and directory code returned 401. Verified 45 public assets including 34 images, 42 content types and manual replay at 360 and 1280 pixels. The signed in directory needs Dot 450A. No API writes, migrations, changes to the original Contacts service or Roster cutover. If this release alone must be reversed, first check for newer deployments and then restore version 211 `16226268-b1da-44ef-9677-aa83966769e6`. Skip held versions 212 and 213.

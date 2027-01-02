@@ -87,3 +87,7 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 14:50 Singapore. [Keep the current absence check across both planner views](v2-stapler-absence-refresh-447.md) follows PR 447. Old replies must not change the warnings after Undo.
 
 2 January 2027 at 14:56 Singapore. [Review recess defaults and relief links on import](v2-stapler-import-review-448.md) follows PR 448. Include changes which leave the visible grid intact.
+
+## 2 January 2027 · Class POV and urgent Contacts release
+
+Model: Codex. PR 446 to 449 held. Class POV bulk fixture lacked the callback used on exact Undo. Verify the original tiles, clean state and full Redo against the real bridge. Keep Contacts PR 450 from version 214 in every new package. The earlier uploads 212 and 213 must not be promoted. Legacy Roster remains official.
