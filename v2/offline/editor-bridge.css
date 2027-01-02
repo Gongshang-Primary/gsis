@@ -203,9 +203,9 @@ button.individual-break:hover { background:#d8c1f3; color:#331953; }
   .planner-toolbar button { white-space:nowrap; }
 }
 @media (min-width:1280px) and (max-height:850px) {
-  /* On a short screen, keep the status, differences and all warnings.
-     The extra explanation returns when leaving the compact view. */
-  [data-stapler-app]:has(.fit-periods) [data-comparison] > p.hint:not([data-comparison-status]) { display:none; }
+  /* Keep room for an edit receipt in both period views. Show the longer
+     explanation with Cell differences. Status and warnings stay visible. */
+  [data-comparison]:has([data-cell-differences]:not([open])) > p.hint:not([data-comparison-status]) { display:none; }
   .fit-periods .planner-grid .planner-tile { line-height:1.15; }
   .fit-periods .planner-grid .planner-tile strong { margin-bottom:2px; padding-bottom:2px; }
 }

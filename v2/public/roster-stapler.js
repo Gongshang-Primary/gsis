@@ -1732,6 +1732,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     const files=el('div',null,'toolbar stapler-files');
     if (state.initialised) worksheetControls(files,host,{
       date,version,dialog,staff,lessons,count,starts,ends,knownClasses:[...knownClasses,...(formLevels || []).map(f=>f.name)],
+      startLessons:state.startLinksVerified && state.fromDayTimetable ? state.startLessons : null,
       worksheet:!conflict && pending?.worksheet || state.worksheet,
       editing,dirty:!!pending,
       current:()=>live() && state?.version===version && cache.get(key)===pending && current()===lessons && mine() && !busy,

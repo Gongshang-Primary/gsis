@@ -123,3 +123,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Lesson model
 
 [Immutable history and comparisons](v2-stapler-lesson-model-467.md) verifies the embedded editor against original Classic operations and records the remaining rendering costs.
+
+### 2 January 2027 · Complete worksheet
+
+[Authoritative day](v2-stapler-authoritative-468.md) follows SRC 294. For these four days this supersedes retaining omitted lessons in either planner. Preserve the starting timetable for comparison.

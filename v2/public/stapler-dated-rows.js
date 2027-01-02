@@ -1,4 +1,6 @@
 import {periods} from './suite-roster-policy.js';
+import {recessClassKeys} from './roster-rules.js';
+import {minute,planTime,sameBreakMinutes} from './stapler-times.js';
 import {plannerClasses,plannerClassNames,validMembership,lessonTextLimit} from './roster-membership.js';
 
 const requireThat=(ok,message)=>{if (!ok) throw Error(message);};
@@ -93,13 +95,27 @@ export function checkWorksheet(sheet,date,lessons) {
   }
 }
 
+// Compare every active teacher period, independent of generated IDs, row
+// order and how consecutive periods were grouped on the last save.
+function sameDuties(before,incoming) {
+  const existing=index(before);
+  for(const {row} of incoming) for(const id of row.teachers) for(const p of periods(row.periods,false)) {
+    const key=slot(id,p),prior=existing.get(key);
+    if(!prior || prior.subject!==row.subject || prior.className!==row.className ||
+      !!prior.groupOnly!==!!row.groupOnly || (prior.venue || '')!==row.venue ||
+      prior.teachers.length!==row.teachers.length || prior.teachers.some((t,i)=>row.teachers[i]!==t)) return false;
+    existing.delete(key);
+  }
+  return existing.size===0;
+}
+
 export function prepareRows(file,plan) {
   const issues=[];
   try {
     fields(file,['format','date','mode','notes','rows','represented']);
     requireThat(file.format==='gsis-stapler-rows-v1','Choose a STAPLER dated rows file.');
     requireThat(file.date===plan.date,'Wrong date. Open the file for '+plan.date+'.');
-    requireThat(['replace','overlay','teachers'].includes(file.mode),'Choose replace, overlay or teachers explicitly.');
+    requireThat(['authoritative','replace','overlay','teachers'].includes(file.mode),'Choose authoritative, replace, overlay or teachers explicitly.');
     requireThat(file.mode==='teachers' || file.represented===undefined,'Only teachers mode accepts a represented list.');
     requireThat(Array.isArray(file.rows) && (file.rows.length || file.mode==='teachers'),'Include at least one timetable row.');
     requireThat(file.notes===undefined || Array.isArray(file.notes),'Use a list for notes.');
@@ -136,6 +152,17 @@ export function prepareRows(file,plan) {
           const name=members[0];
           requireThat(members.length===1 && breaks.has(name) && !moves.has(name),
             'Identify one existing class recess once. Use Manage recess to add a missing break.');
+          const recess=breaks.get(name);
+          requireThat(!recess.pit,'Place this parked break using Manage recess before changing its time.');
+          const base=periods(recess.defaultPeriods,false);
+          if(base.length!==slots.length) {
+            requireThat(plan.starts,'Check the period times before moving recess.');
+            const bells=Array.from({length:plan.count},(_,p)=>{
+              const [start,end]=planTime(p,plan.starts,plan.ends);
+              return {startMinutes:minute(start),endMinutes:minute(end)};
+            });
+            requireThat(sameBreakMinutes(base,slots,bells),'Check the recess duration and gaps between periods.');
+          }
           moves.set(name,block);
           continue;
         }
@@ -162,15 +189,22 @@ export function prepareRows(file,plan) {
       } catch(error) {issues.push(ref+' · '+error.message);}
     }
     if(issues.length) return {issues};
-    requireThat(incoming.length || file.mode!=='replace','A replacement must include teaching or duty rows.');
-    const retained=[],removed=[],partial=file.mode!=='replace';
+    const authoritative=file.mode==='authoritative',partial=!authoritative && file.mode!=='replace';
+    requireThat(incoming.length || partial,'A replacement must include teaching or duty rows.');
+    const retained=[],removed=[],parked=[];
+    const unchanged=authoritative && sameDuties(prior,incoming);
     const replaces=(id,p)=>represented ? represented.has(id) : taken.has(slot(id,p));
     for(const row of prior) {
       if(row.recess && moves.has(row.className)) {
         retained.push({...row,periods:moves.get(row.className)});
         continue;
       }
-      if(!active(row)) { retained.push(row);continue; }
+      if(!active(row) || unchanged) { retained.push(row);continue; }
+      if(authoritative) {
+        parked.push({...row,pit:true});
+        removed.push(row);
+        continue;
+      }
       const keep=partial ? periods(row.periods,false).filter(p=>{
         const hits=row.teachers.filter(id=>replaces(id,p));
         if(hits.length && hits.length!==row.teachers.length) issues.push('P'+p+' · '+row.subject+' '+row.className+
@@ -184,16 +218,16 @@ export function prepareRows(file,plan) {
       }
     }
     const recess=new Set();
-    for (const row of retained) if (row.recess)
-      for (const p of periods(row.periods,false)) recess.add(slot(row.className,p));
+    for (const row of retained) if (row.recess && !row.pit)
+      for (const p of periods(row.periods,false)) recess.add(slot(recessClassKeys(row)[0],p));
     function checkBreak(row,ref) {
-      for (const name of plannerClassNames(row)) for (const p of periods(row.periods,false))
-        if (recess.has(slot(name,p))) issues.push(ref+' · '+name+' has recess at P'+p+'. Review the class break.');
+      for (const key of recessClassKeys(row)) for (const p of periods(row.periods,false))
+        if (recess.has(slot(key,p))) issues.push(ref+' · '+row.className+' has recess at P'+p+'. Review the class break.');
     }
     for (const {row,ref} of incoming) checkBreak(row,ref);
     for (const row of retained) if (active(row)) checkBreak(row,row.subject);
     if(issues.length)return {issues};
-    const lessons=retained.concat(incoming.map(x=>x.row));
+    const lessons=unchanged ? retained : retained.concat(parked,incoming.map(x=>x.row));
     requireThat(lessons.length<=5000,'The resulting plan exceeds the 5000 card allowance.');
     let archived=0;
     if (partial && plan.worksheet) {
@@ -208,6 +242,7 @@ export function prepareRows(file,plan) {
       worksheet.entries.push(...kept.entries);
     }
     checkWorksheet(worksheet,plan.date,lessons);
-    return {issues,lessons,removed,retained,incoming,worksheet,moves,represented,archived};
+    return {issues,lessons,removed,retained,incoming,worksheet,moves,represented,archived,
+      authoritative,parked,unchanged,assignments:taken.size};
   } catch(error) {return {issues:[error.message]};}
 }

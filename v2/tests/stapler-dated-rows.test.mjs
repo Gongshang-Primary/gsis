@@ -127,3 +127,38 @@ test('an unrelated overlay preserves a changed duty as a dated note without assi
   const repeat=prepareRows(f,{...p,...next});
   assert.deepEqual(repeat.worksheet.notes,next.worksheet.notes);
 });
+
+test('authoritative duty rows park omitted lessons and preserve every original identity and period',()=>{
+  const p=structuredClone(plan);
+  p.lessons.push({...p.lessons[0],id:'omitted',teachers:['c'],periods:'2,3'});
+  const before=structuredClone(p),file={...input(),mode:'authoritative'};
+  const result=prepareRows(file,p);
+  assert.deepEqual(result.issues,[]);
+  assert.deepEqual(p,before);
+  assert.equal(result.assignments,5);
+  assert.deepEqual(result.parked,[{...before.lessons[0],pit:true},{...before.lessons.at(-1),pit:true}]);
+  assert.deepEqual(result.lessons.filter(r=>r.pit).map(r=>r.id),['park','old','omitted']);
+  assert.ok(result.lessons.every(row=>row.pit || row.mat || !row.teachers.includes('c')));
+  const again=prepareRows({...file,rows:file.rows.toReversed()},{...p,lessons:result.lessons});
+  assert.deepEqual(again.issues,[]);
+  assert.ok(again.unchanged);
+  assert.deepEqual(again.parked,[]);
+  assert.deepEqual(again.lessons,result.lessons);
+  assert.ok(prepareRows({...file,rows:[file.rows[2]]},p).issues.length);
+  assert.ok(prepareRows({...file,represented:['Example One']},p).issues.length);
+});
+
+test('recess checks match original class aliases, Pit occupancy and duration before accepting a full day',()=>{
+  const p=structuredClone(plan),f={...input(),mode:'authoritative'};
+  f.rows.pop();
+  p.lessons[1].className='P1A';
+  assert.match(prepareRows(f,p).issues.join(' '),/recess/);
+  p.lessons[1].className='1A';
+  p.lessons[1].pit=true;
+  assert.deepEqual(prepareRows(f,p).issues,[]);
+  f.rows.push(input().rows.at(-1));
+  assert.match(prepareRows(f,p).issues.join(' '),/parked break/);
+  delete p.lessons[1].pit;
+  f.rows.at(-1).periods=[6,7];
+  assert.match(prepareRows(f,p).issues.join(' '),/period times/);
+});
