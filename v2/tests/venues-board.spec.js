@@ -1457,3 +1457,32 @@ test('Separate two retired linked rooms only after resolving all their open rese
   expect(read().rooms.find(r=>r.id===hall.id)).toMatchObject({link:'',enabled:false});
   expect(read().bookings).toEqual([{...history,status:'Cancelled'}]);
 });
+
+test('A shared room reflects a hold at a reused unit',async({page})=>{
+  const {read,studio}=await fixture(page,'admin',[],{deployed:true,retiredLink:true,reusedUnit:true});
+  const replacement=read().rooms.find(r=>r.name==='Replacement');
+  studio.link=replacement.id;
+  await page.reload();
+  for(const r of [replacement,studio]) await expect(cells(page,r).nth(4)).toBeDisabled();
+  expect(read().bookings).toHaveLength(1);
+});
+
+test('My bookings keeps both digits when typing days and months',async({page})=>{
+  await fixture(page,'admin');
+  await button(page,'My bookings').click();
+  for(const name of ['From date','To date']) {
+    const date=page.getByLabel(name,{exact:true});
+    await date.fill('2028-02-12');
+    await date.focus();
+    await date.press('ArrowRight');
+    await page.keyboard.type('15');
+    await expect(date).toHaveValue('2028-02-15');
+    await expect(date).toBeFocused();
+    await date.blur();
+    await date.focus();
+    await page.keyboard.type('11');
+    await expect(date).toHaveValue('2028-11-15');
+    await expect(date).toBeFocused();
+    await date.fill('');
+  }
+});

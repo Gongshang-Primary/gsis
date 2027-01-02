@@ -743,3 +743,22 @@ test('Ambiguous closed rooms cannot lend owners or hide an earlier active reserv
   reopened.data.bookings.push(request(fresh.id));
   save(staff,reopened);
 });
+for (const side of ['live','retired']) test('A hold at reused unit affects '+side+' shared space',t=>{
+ const {state,save,publish}=fixture(t);
+ const extra={id:crypto.randomUUID(),unit:'E2-11',name:'Shared'};
+ publish([lab,hall,extra]);
+ const opened=state();
+ for(const row of opened.data.rooms) {row.enabled=true; row.restricted=false;}
+ if(side==='retired')opened.data.rooms.find(r=>r.id===extra.id).link=lab.id;
+ save(admin,opened);
+ const hold=state(staff);
+ hold.data.bookings.push(request(side==='retired'?extra.id:lab.id));
+ save(staff,hold);
+ publish([{...hall,unit:lab.unit},extra]);
+ const next=state();
+ if (side==='live')next.data.rooms.find(r=>r.id===extra.id).link=hall.id;
+ save(admin,next);
+ const another=state(staff);
+ another.data.bookings.push(request(side==='retired'?hall.id:extra.id));
+ assert.throws(()=>save(staff,another),/unavailable|overlap|reserved/i);
+});
