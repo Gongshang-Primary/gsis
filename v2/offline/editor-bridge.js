@@ -23,6 +23,10 @@ function drawLease(s) {
     'This tab holds the editing lock. Changes stay local until Save to online.' : 'View only.');
   holder.querySelector('[data-refresh-lock]').onclick=()=>transact(s,'read');
   const manage=holder.querySelector('[data-manage]');
+  if(s.accessBlocked) {
+    holder.firstChild.textContent=s.accessBlocked;
+    holder.querySelector('[data-refresh-lock]').remove();
+  }
   if(s.data.preview) {
     const {staplerRevision,savedVersion,confirmedVersion,published}=s.data;
     const status=staplerRevision===published?.revision ? 'Applied' :
@@ -37,6 +41,37 @@ function drawLease(s) {
     manage.textContent='Close preview';
   }
   manage.onclick=()=>leavePlanner(s,'manage');
+  drawSelection(s);
+}
+function clearSelection(s) {
+  s.selected=null;
+  for(const el of s.ctx.container.querySelectorAll('[data-tile].selected')) {
+    el.classList.remove('selected');
+    el.setAttribute('aria-pressed','false');
+  }
+  drawSelection(s);
+}
+// A planner can deliberately find a destination by filtering away the
+// source row. Keep the chosen lesson identifiable across both filters.
+function drawSelection(s) {
+  const holder=s.ctx.container.querySelector('[data-editing-lock]');
+  holder.querySelector('[data-selected-card]')?.remove();
+  if(!s.selected || !s.data.canEdit || s.accessBlocked) return;
+  const tile=s.plan.tiles.find(t=>t.id===s.selected);
+  if(!tile) return clearSelection(s);
+  const group=tile.kind==='recess' && s.recessMode!=='individual' &&
+    model().recessGroups(s.plan).find(g=>g.tileIds.includes(tile.id));
+  const details=group ? ['P'+group.level+' Recess',group.classIds.length+' classes'] :
+    [tile.teacherId && name(s,tile.teacherId),tile.subject,tile.classIds.map(id=>className(s,id)).join(', '),tile.group];
+  const info=document.createElement('span'),clear=document.createElement('button');
+  info.dataset.selectedCard='';
+  info.setAttribute('role','status');
+  info.textContent=' Selected · '+[tile.location==='pit'?'Card Pit':'P'+tile.period,...details].filter(Boolean).join(' · ')+' ';
+  clear.type='button';
+  clear.textContent='Clear selection';
+  clear.onclick=()=>clearSelection(s);
+  info.append(clear);
+  holder.append(info);
 }
 function persistDraft(s) {
   // Never replace a recoverable draft with a partial conversion.
@@ -60,10 +95,13 @@ function blockAccess(message) {
   s.data.canApply=false;
   s.currentAbsences=null;
   closeDialog();
-  drawAbsences(s);
-  markAbsences(s);
-  updateConfirm(s);
-  tell(s,message,true);
+  // Keep the draft in the parent. A stale editor cannot refresh, edit
+  // or export. Leave one clear route back to the recoverable copy.
+  const root=s.ctx.container;
+  root.querySelector('[data-stapler-app]').hidden=true;
+  root.prepend(root.querySelector('[data-editing-lock]'));
+  drawLease(s);
+  root.querySelector('[data-manage]').focus();
 }
 function breakHtml(s,card,parked) {
   const name=className(s,card.classId);
@@ -72,6 +110,19 @@ function breakHtml(s,card,parked) {
   if(!s.data.canEdit) return '<div class="individual-break">'+content+'</div>';
   return '<button type="button" class="individual-break" draggable="true" data-individual-break="'+esc(card.id)+
     '" aria-label="'+esc((parked?'Place':'Move')+' recess for '+name)+'">'+content+'</button>';
+}
+// A cohort occupies one merged cell. Show each original lesson once,
+// even if it was shared by several of the visible classes.
+function recessComparison(s,group,oldCells) {
+  const seen=new Set(),cards=[];
+  for(const period of group.periods) for(const row of group.visibleRows) {
+    for(const tile of oldCells.get(row.id+'|'+period) || []) {
+      if(seen.has(tile)) continue;
+      seen.add(tile);
+      cards.push('<small>P'+period+'</small>'+tileHtml(s,tile,true));
+    }
+  }
+  return cards.join('');
 }
 function addMarkers(s,type,cells,put) {
   const {mats,breaks}=s.ctx.controls.markers(s.plan);
@@ -113,6 +164,31 @@ function manageMarkers(s,action,id,target) {
       return true;
     },target);
   } catch(error) { tell(s,error.message,true); }
+}
+function alignViews(s) {
+  const root=s.ctx.container;
+  for(const grid of root.querySelectorAll('[data-scroll]')) {
+    if(grid.clientWidth) grid.scrollLeft=s.scrollLeft;
+  }
+  s.fitDivider();
+}
+function dividerRatio(left,bar,ratio) {
+  const height=left.clientHeight-bar.offsetHeight;
+  const classes=left.querySelector('[data-scroll=class] thead');
+  if(classes?.offsetHeight) left.style.setProperty('--class-head',classes.offsetHeight+'px');
+  if(bar.hidden || height<=0) return ratio;
+  // Sticky rows and the horizontal scrollbar must leave a drop target
+  // in each pane. Only the class pane has a second period heading.
+  function minimum(pane) {
+    const grid=left.querySelector('[data-scroll='+pane+']');
+    const top=grid.querySelector('thead')?.offsetHeight || 0;
+    const bottom=grid.querySelector('tfoot')?.offsetHeight || 0;
+    return (top+bottom+grid.offsetHeight-grid.clientHeight+48)/height;
+  }
+  const min=minimum('teacher'),max=1-minimum('class');
+  bar.setAttribute('aria-valuemin',String(Math.round(100*min)));
+  bar.setAttribute('aria-valuemax',String(Math.round(100*max)));
+  return Math.min(max,Math.max(min,ratio));
 }
 function install(s,data) {
   s.data=data;
@@ -167,6 +243,7 @@ function install(s,data) {
   function fit() {
     const top=workspace.getBoundingClientRect().top+window.scrollY;
     workspace.style.setProperty('--editor-fit',Math.max(460,window.innerHeight-top-32)+'px');
+    s.fitDivider();
   }
   s.resize?.disconnect();
   s.resize=new ResizeObserver(fit);
@@ -175,6 +252,7 @@ function install(s,data) {
     s.resize.observe(el);
   }
   s.resize.observe(document.documentElement);
+  s.resize.observe(workspace);
   fit();
 }
 async function transact(s,action) {

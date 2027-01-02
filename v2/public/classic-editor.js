@@ -81,10 +81,13 @@ export function editor(options) {
   function leave(where,date) {
     if(canLeave()) options.leave(where,date);
   }
-  function close() {
+  function closePanels() {
     controls?.close();
     review?.close();
     files?.close();
+  }
+  function close() {
+    closePanels();
     ui?.unmount();
     dialog.close();
     dialog.remove();
@@ -141,5 +144,5 @@ export function editor(options) {
     frame.focus();
   }
   return {render,close,canLeave,refreshWorkload:()=>ui?.refreshWorkload(),
-    warn:message=>ui?.recoveryWarning(message),block:message=>{controls?.close();ui?.blockAccess(message);}};
+    warn:message=>ui?.recoveryWarning(message),block:message=>{closePanels();ui?.blockAccess(message);}};
 }

@@ -77,6 +77,7 @@ async function open(page,model,user,day=date,fromHome=false) {
           return route.abort();
         }
         const json = model.request(user,pathname.slice(5),body);
+        if (write==='renew' && model.delayRenewal) await model.delayRenewal();
         if (write && model.interruptAfter===write) {
           delete model.interruptAfter;
           return route.abort();
@@ -2145,9 +2146,18 @@ test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a coh
     await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
     await expect.poll(()=>frame.locator('[data-pane=pit]').evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
     await expect.poll(()=>lower.evaluate(node=>node.clientHeight)).toBeGreaterThan(175);
+    await lower.evaluate(node=>node.scrollTop=270);
+    const labelClear=()=>lower.evaluate(node=>{
+      const label=node.querySelector('.planner-recess-label strong').getBoundingClientRect();
+      const header=node.querySelector('thead th').getBoundingClientRect();
+      return label.top>=header.bottom && label.bottom<=node.querySelector('tfoot th').getBoundingClientRect().top;
+    });
+    await expect.poll(labelClear).toBe(true);
     const fit=frame.getByRole('button',{name:'Fit periods'});
     await fit.click();
     await expect(fit).toHaveAttribute('aria-pressed','true');
+    await expect.poll(labelClear).toBe(true);
+    await lower.evaluate(node=>node.scrollTop=0);
     for(const grid of [upper,lower])
       await expect.poll(()=>grid.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThan(3);
     await fit.click();
@@ -2913,4 +2923,83 @@ test('A shared class move from an upload survives V2 save, confirmation and relo
     expect(model.writes).toEqual(['save','confirm']);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
+});
+
+test('Whole cohort movement keeps the displaced original lesson visible in both projections',async({page})=>{
+  const model=school([],false,day=>{
+    day.formClasses=['4A','4B'].map(name=>({name,level:4,traditional:true}));
+    day.baselineRecess={4:[4]};
+    day.lessons[0].periods='5';
+  });
+  try {
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const pane=kind=>frame.locator('[data-pane="'+kind+'"]');
+    const cell=(kind,period)=>pane(kind).locator('tbody tr').first().locator('[data-period="'+period+'"]');
+    const compare=frame.locator('[data-comparison-toggle]');
+    await expect(compare).toBeChecked();
+    await cell('class',4).locator('[data-recess-group]').press('ArrowRight');
+    await expect(cell('class',5).locator('[data-recess-group]')).toContainText('All 2 classes');
+    await expect(cell('teacher',4).locator('[data-tile]')).toContainText('Math');
+    await expect(cell('teacher',5).locator('.ghost')).toContainText('Math');
+    await expect(frame.locator('[data-cell-differences] summary')).toContainText('Cell differences (2)');
+    await expect(cell('class',5).locator('.ghost')).toContainText('Math');
+    await compare.uncheck();
+    await expect(pane('class').locator('.ghost')).toHaveCount(0);
+    await compare.check();
+    await frame.locator('[data-recess-mode]').selectOption('individual');
+    await expect(cell('class',5).locator('.ghost')).toContainText('Math');
+    await frame.locator('[data-recess-mode]').selectOption('cohort');
+    await frame.locator('[data-undo]').click();
+    await expect(cell('class',4).locator('[data-recess-group]')).toContainText('All 2 classes');
+    await expect(cell('class',5).locator('[data-tile]')).toContainText('Math');
+    await expect(pane('class').locator('.ghost')).toHaveCount(0);
+    expect(model.read().days[date].lessons[0].periods).toBe('5');
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Expiry releases a renewed server lock before its reply and preserves the replacement session',async({page})=>{
+  const model=school();
+  let resume;
+  try {
+    model.writes=[];
+    model.delayRenewal=()=>new Promise(resolve=>{resume=resolve;});
+    await page.clock.install();
+    const {click}=await open(page,model,admin);
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    const lock=()=>model.db.prepare('SELECT token FROM stapler_locks WHERE day=?').get(date)?.token;
+    await cell(0).locator('[data-tile]').click();
+    await cell(2).click();
+    await expect(cell(2)).toContainText('Math');
+    const first=lock();
+    expect(!!first).toBe(true);
+    await page.clock.fastForward(45001);
+    await expect.poll(()=>!!resume).toBe(true);
+    await page.clock.fastForward(76000);
+    await frame.getByRole('button',{name:'Plan management'}).click();
+    await expect.poll(()=>!!lock()).toBe(false);
+    // Bring the simulated tab back in sync with the real service clock.
+    await page.clock.setSystemTime(new Date());
+    await click('Start editing');
+    await expect(page.getByRole('button',{name:'Finish editing'})).toBeVisible();
+    expect(!!lock() && lock()!==first).toBe(true);
+    const reply=page.waitForResponse(r=>r.url().endsWith('/api/stapler') && r.request().postDataJSON().action==='renew');
+    resume();
+    await reply;
+    await click('Open STAPLER');
+    await expect(cell(2)).toContainText('Math');
+    await frame.getByRole('button',{name:'Plan management'}).click();
+    await click('Finish editing');
+    await expect.poll(()=>!!lock()).toBe(false);
+    expect(model.writes).toEqual([]);
+    expect(model.read().days[date].lessons[0].periods).toBe('0');
+    expect(model.errors).toEqual([]);
+  } finally {resume?.();model.db.close();}
 });

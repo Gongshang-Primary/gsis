@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## SRC 282 · Roster acceptance and original planner repairs · 2 January 2027 SGT
+
+Model: Codex. The [acceptance matrix](ROSTER-ACCEPTANCE.md) records the hosted limits on version 180. Local testing found period misalignment after changing views, hidden controls at extreme divider positions, missing class comparisons under recess and a stalled renewal blocking recovery. Version 180 also dropped an independent duty manager’s lock after an old sponsorship ended.
+
+Keep the original editor and V2 storage. Renew only the current lease, preserve a recoverable draft, and release only the expired tab’s token. Retain individual breaks without splitting other complete levels. Keep the stricter file checks. See [the task handoff](../docs/coordination/tasks/v2-stapler-parity-380.md) for release and rollback. No schema, settings, school timetable, publication or official Roster change.
+
 ## SRC 281 · Matching timetable, duties and allocation evidence · 2 January 2027 SGT
 
 Model: Codex. The daily comparison fixture previously omitted the duties list. It now reads both through the V2 service and checks the issued P3 duty against the upper timetable. A synthetic publication with no reasons stopped the full state read. A shortened list could assign the next reason to the wrong lesson. A damaged officer list also stopped the personal read.

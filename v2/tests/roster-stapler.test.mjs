@@ -2009,3 +2009,51 @@ test('Change date accepts a recreated break with the destination reset periods',
   assert.equal(marker.defaultPeriods,'8');
   assert.equal(marker.periods,'9');
 });
+test('Moving from one SMC sponsor to another requires a fresh decision and fresh editing access',t=>{
+  const f=fixture(t);
+  const first=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  assert.throws(()=>f.call(author,'request',{sponsor:another.email}),denied);
+  f.call(officer,'decide',{id:first.id,decision:'approve'});
+  const started=f.acquire(author);
+  const draft=started.lessons.map(row=>({...row,subject:'Drama'}));
+  assert.throws(()=>f.call(another,'decide',{id:first.id,decision:'revoke'}),denied);
+  assert.equal(f.call(author).lock.owner,author.email);
+  f.call(officer,'decide',{id:first.id,decision:'revoke'});
+  assert.equal(f.call(admin).lock,null);
+  assert.deepEqual(f.call(author).lessons,[]);
+  const second=f.call(author,'request',{sponsor:another.email}).requests[0];
+  assert.equal(second.status,'pending');
+  assert.throws(()=>f.acquire(author),denied);
+  f.call(another,'decide',{id:second.id,decision:'approve'});
+  assert.equal(f.call(author).canApply,false);
+  assert.throws(()=>f.call(author,'validate',{...command(started),lessons:draft}),conflict);
+  const acquired=f.acquire(author);
+  const review=f.call(author,'validate',{...command(acquired),lessons:draft});
+  assert.equal(review.preview[0].subject,'Drama');
+  assert.equal(f.call(author).lessons[0].subject,'Art');
+  assert.deepEqual(f.call(author).requests.map(r=>r.status),['approved','revoked']);
+  assert.throws(()=>f.call(officer,'decide',{id:second.id,decision:'revoke'}),denied);
+  assert.equal(f.call(author).lock.owner,author.email);
+});
+
+test('Revoking a prior grant does not strand the new independent duty manager’s draft',async t=>{
+  const {retireDutyRequests}=await import('../server/roster-stapler.mjs');
+  const f=fixture(t);
+  const first=f.call(author,'request',{sponsor:officer.email}).requests[0];
+  f.call(officer,'decide',{id:first.id,decision:'approve'});
+  const duty={...f.data,onDuty:{...f.data.onDuty,[date]:[officer.email,another.email,author.email]}};
+  f.transaction(()=>{
+    retireDutyRequests(f.sql,f.data,duty,admin.email,now);
+    writeRoster(f.sql,duty);
+  });
+  const manager=f.acquire(author);
+  assert.equal(manager.canApply,true);
+  f.call(officer,'decide',{id:first.id,decision:'revoke'});
+  const live=f.call(author);
+  assert.equal(live.canApply,true);
+  assert.equal(live.requests.find(r=>r.id===first.id).status,'revoked');
+  assert.equal(live.lock?.owner,author.email);
+  const draft=manager.lessons.map(row=>({...row,subject:'Drama'}));
+  assert.equal(f.call(author,'validate',{...command(manager),lessons:draft}).preview[0].subject,'Drama');
+  assert.equal(f.call(author).lessons[0].subject,'Art');
+});
