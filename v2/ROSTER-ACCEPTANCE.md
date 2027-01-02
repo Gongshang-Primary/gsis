@@ -659,3 +659,8 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 2. Select an officer on duty for the first day only. Review each endpoint and one outside the range. No second private draft, hidden publication or private hours should be available to that officer.
 3. In a synthetic plan interrupt the response after a second day confirmation. Verify a single save, an original decision check, recovery of both dates and no change to the first day. Narrow the range and verify late responses cannot replace the active view.
 4. Confirm a private update for a selected date appears while an unselected date does not. On a duty change reread the scoped projection. Verify the range itself cannot be posted as a full timetable.
+
+## Check teacher and class appearances separately
+
+1. Review one classless duty, one group with no verified class and a lesson shared by two teachers across two classes. Check Active lessons in the review and after reopening. Expand each exception list. A two period team lesson contributes four teacher cards and eight class appearances.
+2. Confirm the Card Pit, suspended lessons, grey originals and recess are excluded. Preserve explicitly registered class names containing a slash. A group name containing a comma does not create class membership.

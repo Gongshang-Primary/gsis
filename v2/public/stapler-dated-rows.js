@@ -1,7 +1,7 @@
 import {periods} from './suite-roster-policy.js';
 import {recessClassKeys} from './roster-rules.js';
 import {minute,planTime,sameBreakMinutes} from './stapler-times.js';
-import {plannerClasses,plannerClassNames,validMembership,lessonTextLimit} from './roster-membership.js';
+import {classNames,legacyClassKey,membership,plannerClasses,plannerClassNames,validMembership,lessonTextLimit} from './roster-membership.js';
 
 const requireThat=(ok,message)=>{if (!ok) throw Error(message);};
 function fields(object,allowed) {
@@ -25,6 +25,24 @@ function note(value) {
 }
 const slot=(teacher,p)=>teacher+':'+p;
 const active=row=>!row.recess && !row.mat && !row.suspended && !row.pit;
+// A team contributes one card per teacher and period. Each class pane
+// repeats that card once per explicit class. A group alone has no class.
+export function gridTotals(rows,known=[]) {
+  const catalogue=new Set(known.map(legacyClassKey));
+  const groups=[],other=[],shared=[];
+  let teachers=0,classes=0;
+  for(const row of rows) {
+    if(!active(row))continue;
+    const cards=row.teachers.length*periods(row.periods,false).length;
+    const keys=new Set(classNames(row).flatMap(name=>catalogue.has(legacyClassKey(name))
+      ? [name] : plannerClassNames({className:name})).map(legacyClassKey));
+    teachers+=cards;
+    classes+=cards*keys.size;
+    if(!keys.size)(membership(row)[1]?groups:other).push(row);
+    if(keys.size>1)shared.push(row);
+  }
+  return {teachers,classes,groups,other,shared};
+}
 function index(rows) {
   const map=new Map();
   for (const row of rows) if (active(row))

@@ -1,5 +1,5 @@
 import {el,button} from './ui.js';
-import {checkWorksheet,describeDuty as describe,instructionStatus,prepareRows,separateChangedDuties} from './stapler-dated-rows.js';
+import {checkWorksheet,describeDuty as describe,gridTotals,instructionStatus,prepareRows,separateChangedDuties} from './stapler-dated-rows.js';
 import {plannerClasses} from './roster-membership.js';
 import {planTime} from './stapler-times.js';
 import {periods} from './suite-roster-policy.js';
@@ -52,8 +52,25 @@ export function planningNotes(sheet,lessons,names,matches) {
   return panel;
 }
 
+function gridReview(rows,known,names) {
+  const {teachers,classes,groups,other,shared}=gridTotals(rows,known);
+  const panel=el('details');
+  panel.append(el('summary','Active lessons · Teacher POV '+teachers+' · Class POV '+classes+
+    (groups.length?' · Groups without a class '+groups.length:'')));
+  panel.addEventListener('toggle',function populate(){
+    if(!panel.open)return;
+    panel.removeEventListener('toggle',populate);
+    panel.append(el('p','Counts exclude breaks, the Card Pit and grey originals. Each teacher has one card per period. That card appears under every listed class. Duties without a class appear only in Teacher POV.'));
+    if(groups.length)panel.append(el('p','Check the teaching groups against the source. Only add classes when membership is verified.','ops-warning'));
+    for(const [title,list] of [['Teaching groups without a class',groups],['Other duties without a class',other],['Lessons in several classes',shared]])
+      if(list.length)panel.append(section(title,list.map(row=>describe(row,names))));
+  });
+  return panel;
+}
+
 export function worksheetControls(files,host,plan) {
   const names=new Map(plan.staff.map(t=>[t.id,t.name]));
+  if(plan.worksheet)host.append(gridReview(plan.lessons,plan.knownClasses,names));
   const matches=plan.worksheet && instructionStatus(plan.worksheet,plan.lessons);
   const notes=planningNotes(plan.worksheet,plan.lessons,names,matches);
   if(notes)host.append(notes);
@@ -302,6 +319,7 @@ function review(plan,names) {
       el('p',incoming.length+(ready.unchanged?' matching':' new')+' rows · '+covered.size+' teachers · '+removed.length+
         ' existing rows affected · '+retained.length+' rows kept in full or in part.'),
       el('p','Check duties with no class, custom rooms and the periods against the source. Breaks, suspension markers and Card Pit stay with the plan.'),
+      gridReview(ready.lessons,plan.knownClasses,names),
       section('Teacher matches',matches('teachers')),section('Class matches',matches('classes')),
       section('Incoming rows',incoming.map(({ref,row})=>ref+' · '+describe(row,names))),
       section('Teachers without incoming rows',missing),
