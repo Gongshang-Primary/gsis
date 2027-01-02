@@ -162,3 +162,11 @@ Model: Codex. [PR 458](https://github.com/Gongshang-Primary/gsis/pull/458) at `1
 Worker version `1e8df4e3-ace6-41c8-addd-d47c7aedca07` received all V2 traffic in deployment `6a24d9d9-cf00-48e7-9371-3cf055c3a329`. Same runtime and 24 bindings. Matched the staged Worker and 337 files against the source build. Verified 45 live public files, 42 content types, a desktop and phone replay of eight manual resources, nine module paths, seven protected APIs, the separate Contacts sign in page and two protected requests. Dot 450B verified subject membership on the prior release. Dot 458A requests a signed in check of the new hint. No live school edits.
 
 Check for any later version before rollback. The previous verified version 215 retains the Contacts columns. Do not switch to 212 or 213. Retain the current recovery and published plan records. Readers before version 204 do not support the saved recess span changes.
+
+## 2 January 2027 at 16:42:22 Singapore · V2 version 217
+
+Model: Codex. [PR 462](https://github.com/Gongshang-Primary/gsis/pull/462) at `7cc8ab3c6dd531136ab1437ef496c059e2d40c06`. [GitHub Actions](https://github.com/Gongshang-Primary/gsis/actions/runs/53271451200) passed 2208 service checks, 939 browser tests and all four regression groups. The release includes exact class matching for subjects with spaces, the partial overlap review in Report Absence, explicit instruction choices on published duties and keyboard exits in the original STAPLER editor. See [evidence and limits](tasks/v2-release-evidence-462.md).
+
+Cloudflare deployment `fc0c87f1-7290-4f5a-8dad-040178d1ff0b` sent all traffic to `69a80200-4333-4a2e-8d5e-3eaf1559de73`. Verified unchanged runtime and 24 bindings, the Worker bundle and 337 files. All 45 public files including 34 manual images matched. Checked 42 content types, eight manual resources, desktop and phone replay, nine routes, seven protected APIs and direct Contacts sign in and two protected routes. No changes to school data, settings or legacy authority.
+
+Check current traffic before rollback. Version 216 `1e8df4e3-ace6-41c8-addd-d47c7aedca07` retains the subject columns. Its earlier reader omits the new instruction label. Preserve the publication links and reported periods. Do not restore readers before 204 for saved recess spans. Verify traffic, Contacts, current plans and duty access after recovery.

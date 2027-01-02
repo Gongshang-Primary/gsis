@@ -1,5 +1,14 @@
 # GSiS V2 task register
 
+## SRC 275 and 280 to 289 · Release 217 · 2 January 2027 Singapore
+
+Model: Codex. [Release evidence](../docs/coordination/tasks/v2-release-evidence-462.md) covers the verified V2 release and remaining checks. The original Roster is still official. Keep the uploaded timetable and all published records.
+
+1. [Contacts](CONTACTS.md#combine-directory-filters). Display a subject to see the classes taught for that subject. The published code for the requested Social Studies example is **4Rp**. Dot verified that **4Rp SS** and **3P SS** each return one teacher. The class **4Rs** is absent from that publication.
+2. [Roster](ROSTER-PARITY.md). The working schedules and R balances for 4 January are blank. Review these inputs before operational allocation. The published plan matched 96 staff IDs. The R proposals remain separate from the saved balances.
+3. [Venues](SUITE.md#room-owners-in-venues). The three owner choices apply to all rooms. This replaces the earlier special room classification in SRC 245. Dot 424A verified dispatch readiness for approval requests and timetable cancellations. Delivery requires a separate receipt.
+4. OVERLORD. Dot 458A cleared a cancelled test booking from Inspect any booking. The selected panel returned to Nothing selected with no remaining details or photo actions.
+
 ## SRC 275 and 282 · Statistics and opening evidence · 2 January 2027 SGT
 
 Model: Codex. [Check identities across dates](../docs/coordination/tasks/v2-roster-evidence-430.md) when a Classic matrix names more than one teacher. Review the cutoff and origin before staging opening balances. Direct archive verification remains open.
