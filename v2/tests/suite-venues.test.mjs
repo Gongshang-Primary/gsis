@@ -263,6 +263,26 @@ test('Admins grant current Power Users, and owners can only configure their own 
 });
 
 const notifyRoom = { ...hall, owners:[power.email] };
+
+for (const repeat of [true,false]) test('An approved '+(repeat?'repeat':'single booking')+' cannot be reopened without a change',()=>{
+  const series=repeat ? id() : '';
+  const target=request({status:'Confirmed',series,date:'2099-02-09'});
+  const first=repeat ? [request({status:'Confirmed',series,date:'2099-02-02'})] : [];
+  const stored={rooms:[{...notifyRoom,restricted:!repeat}],bookings:[...first,target]};
+  for (const actor of [admin,user]) {
+    for (const purpose of [target.purpose,'  '+target.purpose+'  ']) {
+      const next=draft(stored,actor);
+      next.bookings[next.bookings.length-1]={owner:target.owner,...target,status:'Pending',purpose};
+      assert.throws(()=>validate(next,stored,actor,scope),/change.*booking/i);
+      assert.equal(target.status,'Confirmed');
+    }
+    const changed=draft(stored,actor);
+    Object.assign(changed.bookings.at(-1),{size:target.size+1,status:'Pending'});
+    validate(changed,stored,actor,scope);
+    assert.equal(changed.bookings.at(-1).status,'Pending');
+  }
+});
+
 test('All callers follow the same first and later date rules, even with a reversed submission order', () => {
   for (const [room, firstStatus, laterStatus] of [
     [hall,'Confirmed','Confirmed'],

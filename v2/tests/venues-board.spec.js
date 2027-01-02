@@ -1736,6 +1736,47 @@ test('Owner notices expire on the open page at the end of the booking in Singapo
   expect(read()).toEqual(before);
 });
 
+for (const repeat of [true,false]) test('Returning to the original room keeps approval for a '+(repeat?'repeat':'single booking'),async({page})=>{
+  const alternate=room('D1','Rehearsal room',{owners:[person('power').email],restricted:true});
+  const {hall,studio,other,read,as}=await fixture(page,'user',[alternate],{studio:{restricted:!repeat}});
+  const target={...other,id:randomUUID(),date:'2027-02-08',room:studio.id,owner:person('user').email,
+    purpose:'Orchestra',series:repeat ? randomUUID() : '',status:'Pending'};
+  if (repeat) read().bookings.push({...target,id:randomUUID(),date:today,purpose:'Practice',status:'Confirmed'});
+  read().bookings.push(target);
+  const row=page.getByRole('row').filter({hasText:'Orchestra'}),dialog=page.getByRole('dialog');
+  await as('power');
+  await button(page,'Approvals').click();
+  await button(row,'Approve').click();
+  await button(dialog,'Approve').click();
+  await expect(dialog).toHaveCount(0);
+  const approved=structuredClone(read().bookings.at(-1));
+  expect(approved.status).toBe('Confirmed');
+  await as('user');
+  await button(page,'My bookings').click();
+  await button(row,'Amend').click();
+  const venue=dialog.getByLabel('Venue',{exact:true});
+  const request=button(dialog,'Request approval');
+  await expect(request).toBeDisabled();
+  await venue.selectOption(hall.id);
+  await expect(button(dialog,'Save')).toBeEnabled();
+  await venue.selectOption(alternate.id);
+  await expect(request).toBeEnabled();
+  await venue.selectOption(studio.id);
+  await expect(request).toBeDisabled();
+  await expect(dialog).toContainText('This booking stays confirmed');
+  await dialog.getByLabel('Purpose').fill('Orchestra ');
+  await expect(request).toBeDisabled();
+  await dialog.getByLabel('Group size').fill('7');
+  await expect(request).toBeEnabled();
+  await dialog.getByLabel('Group size').fill(String(approved.size));
+  await expect(request).toBeDisabled();
+  await button(dialog,'Cancel').click();
+  expect(read().bookings.at(-1)).toEqual(approved);
+  await as('power');
+  await button(page,'Approvals').click();
+  await expect(row).toHaveCount(0);
+});
+
 test('A pending request remains pending after policy changes and reassigned repeats follow the destination rule',async({page})=>{
   const extra=room('B2','Library',{owners:[person('power').email],restricted:false});
   const {read,studio,other,hall}=await fixture(page,'user',[extra],{studio:{restricted:false}});

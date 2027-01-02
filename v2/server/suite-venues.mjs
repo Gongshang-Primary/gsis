@@ -1,5 +1,5 @@
 import { check, text, list, date, time } from './suite-calendar.mjs';
-import { bookingEnded, dayMinutes, firstOccurrences, interval, requiresApproval, roomPolicy, spaceMatcher, venueConflict } from '../public/venue-time.js';
+import { bookingEnded, dayMinutes, firstOccurrences, interval, requiresApproval, roomPolicy, sameBookingDetails, spaceMatcher, venueConflict } from '../public/venue-time.js';
 import { period, periodCount } from '../public/lord-schedule.js';
 import { uuid } from './classes.mjs';
 
@@ -213,6 +213,8 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
             'This room has no current approver. Contact the Venues administrator.');
         check(room.enabled || b.kind !== 'Booking', 'This venue is closed to bookings.');
         if (!decision && b.kind === 'Booking') {
+          if (prior?.status==='Confirmed' && b.status==='Pending')
+            check(!sameBookingDetails(prior,b),'Change the booking details before requesting approval again.');
           const from = period(b.from), to = period(b.to);
           check(Number.isInteger(from) && from >= 0 && Number.isInteger(to) && to <= periodCount,
             'Choose whole periods between 07:00 and 18:00.');
