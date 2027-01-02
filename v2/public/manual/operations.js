@@ -483,6 +483,7 @@ const roster = {
     chapter('whatsapp', 'Review Roster messages', 'Admin, Power User or today’s duty officer', 'Roster › WhatsApp Inbox',
       'Replies go from the school number. Check the full recipient before sending any message.', [
         'Open WhatsApp Inbox. Find the conversation, check the number against Contacts and read the latest inbound message. Use Refresh conversation if needed.',
+        'If another officer changes the conversation or a new message arrives, review the latest activity and assigned officer. Check your draft before choosing Review reply again. A handoff, resolution or removal also requires a current review.',
         'For an open reply window, enter the text and select Review reply. Check the number and message, then choose Send reply. After the reply window closes, use an approved template.',
         'If you lose a reply confirmation, leave this tab open. Choose Check original reply. Check the conversation before considering Retry same reply. Text and template drafts are separate and clear when you close or reload the page.',
         'Sending means the request is in progress. After one minute without a result, check the conversation before retrying. Roster does not automatically resend. Accepted means Meta took the request. Sent means WhatsApp sent the message. Only Delivered confirms arrival on a device. Read means WhatsApp reported a read receipt.',

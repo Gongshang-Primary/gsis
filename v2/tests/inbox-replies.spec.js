@@ -46,7 +46,8 @@ test.beforeEach(async ({ page }) => {
       name: phone === number ? 'First' : 'Second',
       lastText: 'Hello',
       lastAt: 1234,
-      lastId: phone === number ? fixture.reply?.id || 3 : 10,
+      lastId: phone === number ? fixture.reply?.id || fixture.latest || 3 : 10,
+      actionCount: fixture.actionCount || 0,
       replyUntil: fixture.closed ? 1 : Date.now() + 86400000,
     });
     const ctx = (fixture.ctx = {
@@ -68,6 +69,8 @@ test.beforeEach(async ({ page }) => {
               text: values.before ? 'Earlier note' : 'Hello',
             },
           ];
+          if (phone === number && !values.before && fixture.latest)
+            messages.push({id:fixture.latest,direction:'in',type:'text',at:1235,text:'Cancel pickup'});
           if (phone === number && !values.before && fixture.reply)
             messages.push({
               ...fixture.reply,
@@ -113,7 +116,16 @@ test.beforeEach(async ({ page }) => {
           fixture.mode = 'normal';
           if (mode === 'missing') throw Error('Request never arrived');
           if (mode === 'refused') throw Object.assign(Error('Reply window closed'), { status: 409 });
-          fixture.reply = { id: 4, status: mode === 'uncertain' ? 'uncertain' : 'accepted', detail: '' };
+          if (mode === 'changed') {
+            fixture.latest = 4;
+            fixture.actionCount = 1;
+            throw Object.assign(Error('A new message arrived.'), { status: 409 });
+          }
+          fixture.reply = {
+            id: fixture.latest ? 5 : 4,
+            status: mode === 'uncertain' ? 'uncertain' : 'accepted',
+            detail: '',
+          };
           if (mode === 'lost') throw Error('Lost response');
           if (mode === 'invalid') return { status: 'accepted' };
           return fixture.reply;
@@ -129,6 +141,47 @@ test.beforeEach(async ({ page }) => {
   });
   await choose(page);
   await expect(input(page)).toBeVisible();
+});
+
+test('A changed conversation reloads once, preserves the draft and requires a new review', async ({
+  page,
+}) => {
+  await input(page).fill('On the way');
+  await page.evaluate(() => (window.fixture.mode = 'changed'));
+  await send(page);
+  await expect(page.getByText('Cancel pickup', { exact: true })).toBeVisible();
+  await expect(input(page)).toHaveValue('On the way');
+  await expect(button(page, 'Send reply')).toHaveCount(0);
+  const original = await calls(page, 'inboxReply');
+  expect(original).toHaveLength(1);
+  expect(original[0]).toMatchObject({ through: 3, actionCount: 0 });
+  await input(page).fill('Understood');
+  await send(page);
+  const sent = await calls(page, 'inboxReply');
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toMatchObject({ through: 4, actionCount: 1, text: 'Understood' });
+  expect(sent[1].requestId).not.toBe(original[0].requestId);
+});
+
+test('A template refusal preserves the fields and the separate text draft with the latest review', async ({
+  page,
+}) => {
+  await input(page).fill('Unsent note');
+  await click(page, 'Use approved template');
+  await selector(page).selectOption('notice:en');
+  await field(page).fill('Example');
+  await page.evaluate(() => (window.fixture.mode = 'changed'));
+  await send(page);
+  await expect(page.getByText('Cancel pickup', { exact: true })).toBeVisible();
+  await expect(field(page)).toHaveValue('Example');
+  await click(page, 'Back to text reply');
+  await expect(input(page)).toHaveValue('Unsent note');
+  expect(await calls(page, 'inboxReply')).toHaveLength(1);
+  await input(page).fill('Thank you');
+  await send(page);
+  const sent = await calls(page, 'inboxReply');
+  expect(sent[0]).toMatchObject({ through: 3, actionCount: 0, fields: { person: 'Example' } });
+  expect(sent[1]).toMatchObject({ through: 4, actionCount: 1, text: 'Thank you' });
 });
 
 test('An accepted reply with a lost response needs an explicit read, even across refresh, another number and remount', async ({

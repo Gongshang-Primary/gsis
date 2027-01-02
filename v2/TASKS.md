@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 275 and 282 · Inbox review · 2 January 2027 SGT
+
+Model: Codex. [Check the latest conversation](../docs/coordination/tasks/v2-inbox-review-427.md) before replying or changing its assignment or history. Preserve separate drafts and the original receipt. Test with synthetic messages only.
+
 ## SRC 275 and 282 · Rule editor drafts · 2 January 2027 SGT
 
 Model: Codex. [Check unsaved rule changes](../docs/coordination/tasks/v2-roster-rules-426.md). Keep unsaved absence type and recess edits visible after cancelling navigation or a failed save. Distinguish the group name from an unfinished recess plan. No change to existing reports or scheduling rules.

@@ -87,6 +87,8 @@ Show a warning immediately before Save timetable, Add timetable days and Apply t
 
 ## WhatsApp receipt checks
 
+Review the latest message and the recorded actions before sending text or a template, handing off, resolving, archiving or removing a conversation. A new message or action invalidates that review. A read marker or a delivery receipt does not. Preserve the draft when the same conversation refreshes. A previous request can still return its saved receipt without another send.
+
 [SRC 252](https://docs.google.com/document/d/1tV-hF1FAj9gJGPrboX6KpushcqHJIXO8TNtnTnhcsFo/edit#heading=h.6pidzi680vuw). Check pending outgoing messages only while the selected conversation is visible. Wait 2, 4, 8 and 16 seconds between checks, then 30 seconds between later checks. Stop after eight checks. A newly delivered message can receive one extra check for a read receipt within the same limit.
 
 Update each affected label and the banner for the latest reply. Keep draft text, focus and scroll position. Ignore late responses for a different conversation. A failed receipt check does not establish delivery failure. Never resend automatically. Keep Refresh conversation available.
