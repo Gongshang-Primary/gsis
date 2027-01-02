@@ -703,7 +703,8 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     guardRecessDecisions(day, prior[date]);
     requireThat(same(day.peerReservations, prior[date]?.peerReservations),
       'Peer requests changed. Reload the roster.');
-    requireThat(same(day.manualBlank ?? [],prior[date]?.manualBlank ?? []),
+    requireThat(same(day.manualBlank ?? [],prior[date]?.manualBlank ?? []) ||
+      (appliedDate===date && (day.manualBlank ?? []).every(id=>prior[date]?.manualBlank?.includes(id))),
       'Change manual holds in Assign Relief.');
     const reasons = day.noCoverReasons ?? {};
     const skipped = day.manualNoCover ?? [];

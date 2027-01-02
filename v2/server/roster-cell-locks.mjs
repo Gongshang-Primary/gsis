@@ -1,6 +1,7 @@
 import { Problem } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
 import { schedule } from '../public/suite-roster-policy.js';
+import { dutyIdentities } from './roster-duty-identity.mjs';
 import { cellValue } from '../public/roster-manual.js';
 
 // One selection per tab. Only an authenticated observer of this duty date can
@@ -144,6 +145,22 @@ export function committedCell(school,ws,change) {
 
 // Older full draft clients must also respect an active cell. Compare only
 // that decision so unrelated work and reports remain available.
+// Even a blank cell may be in use. Compare the scoped lesson as well
+// as its decision before the transaction commits a changed timetable.
+export function guardAppliedCells(school,before,after) {
+  if (!school.ctx.getWebSockets || !before) return;
+  let old, next;
+  for (const {lock} of observers(school,before.date)) {
+    if (!lock) continue;
+    old ??= dutyIdentities(before,schedule(before));
+    next ??= dutyIdentities(after,schedule(after));
+    const id=lock.demandId;
+    if (old.get(id)?.key!==next.get(id)?.key ||
+        JSON.stringify(cellValue(before,id))!==JSON.stringify(cellValue(after,id)))
+      throw new Problem('A duty officer is editing an affected relief lesson. Refresh and apply again.',409);
+  }
+}
+
 export function guardLockedDraft(school,days) {
   if (!days || !school.ctx.getWebSockets) return;
   const current=new Map();

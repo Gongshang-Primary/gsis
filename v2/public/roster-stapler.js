@@ -1509,6 +1509,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     if (state.canApply) {
       rosterComparison(changes,state.operational,placed,labels);
       supervision(changes,state.recessReview);
+      if (state.reliefImpact) {
+        const {kept,reopened,ended,removedHolds,unfilled}=state.reliefImpact;
+        changes.prepend(el('p','Relief after Apply · '+kept+' kept · '+reopened+' reopened · '+
+          ended+' no longer needed · '+removedHolds+' decisions removed · '+unfilled+' unfilled.'+
+          (reopened ? ' Reopened periods are available for Auto or manual assignment.' : ''),
+          reopened || removedHolds ? 'ops-warning' : 'hint'));
+      }
     } else {
       changes.append(el('p','Your approval covers only this plan on '+date+'. Review '+placed.length+
         ' scheduled cards. Cards in the Pit stay out of the timetable.'));

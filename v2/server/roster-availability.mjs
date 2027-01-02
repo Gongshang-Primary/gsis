@@ -62,9 +62,9 @@ export function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
 // Private to one synchronous request. A scoped state or scheduled run needs
 // a date lookup, never the user's restricted view of other people's reports.
 // A full save already owns the canonical calendar in the same transaction.
-export function providerAvailability(sql, reports, profiles) {
+export function providerAvailability(sql, reports, profiles, proposed) {
   const projected = new WeakMap();
-  const defaults=regularDefaults(sql,{profiles});
+  const defaults=regularDefaults(sql,{profiles,proposed});
   let lookup, starts, excluded;
   function rowsFor(date) {
     if (!lookup && reports) {

@@ -783,3 +783,8 @@ Use an ordinary approved planner and a separate officer. Have each apply a teach
 1. Start from a synthetic 4A timetable with an empty 4B form, a P6 default and a P1 absence. Save the plan with a new venue. Change the baseline label, quota, empty class and recess time. Remove the baseline lesson. Check the reopened plan, application preview and applied timetable. Preserve the original label, venue edit, forms and P6 timing alongside the new quota and the P1 relief demand.
 2. Move the absent teacher to another period or change the subject. Check the warning and Undo. Repeat with a copy from a different date. Confirm that Apply rejects new commitments without changing stored duties.
 3. Check a plan with no original defaults, a snapshot from before class records, and a second independent date. Reject damaged class records and attempts to replace them in later revisions during recovery.
+### Verify relief on a revised timetable
+
+1. Prepare four periods with manual cover, a deliberate blank, No relief and an automatic assignment. Change the room. Check the original receipt and selection history, hold, reason and teacher charges.
+2. Give the covering teacher a simultaneous lesson. Check only that duty reopens. Remove the clash and run Fill gaps. Confirm the deliberate blank remains. Suspend the original class and verify its relief demand disappears.
+3. Repeat with a reported absence, a combined lesson worth zero R and a second editor holding a cell. Verify an affected edit blocks Apply only until released. Test a stale preview, failed audit and retry. Check one resulting audit and no relief release.

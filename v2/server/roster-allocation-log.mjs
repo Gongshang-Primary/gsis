@@ -3,7 +3,8 @@
 import { Problem } from './classes.mjs';
 import { contacts } from './wa-directory.mjs';
 import { publicationTimes, readInterval } from './roster-duty-times.mjs';
-import { display, periods, schedule } from '../public/suite-roster-policy.js';
+import { dutyIdentities } from './roster-duty-identity.mjs';
+import { display, schedule } from '../public/suite-roster-policy.js';
 export function setupAllocationLogs(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_edits(
     date TEXT, demand TEXT, revision INTEGER, detail TEXT, PRIMARY KEY(date,demand,revision))`);
@@ -36,23 +37,9 @@ const signed = (revision, now) => ' | revision ' + revision + ' | ' +
 function lessonsByDemand(day) {
   if (!day || (!day.absences?.length && !day.recess)) return new Map();
   const state = schedule(day);
-  const source = new Map();
-  if (state.demands.some(d => d.sharedKey)) {
-    for (const l of day.lessons) if (!l.suspended) {
-      for (const n of periods(l.periods)) for (const id of l.teachers)
-        source.set(id + ':' + n, [l.id,l.className]);
-    }
-  }
-  const rows = display(day,state);
-  return new Map(state.demands.map((d,i) => {
-    const teachers = [...(d.releaseStaffIds || d.absentStaffIds)].sort();
-    const key = JSON.stringify([
-      d.lessonId, d.period, d.subject, d.classId, !!d.groupOnly, d.venueId, d.recessGroup,
-      d.members, [...(d.staffIds || [])].sort(), [...d.absentStaffIds].sort(),
-      d.sharedKey && teachers.map(id => [id,source.get(id + ':' + d.period)]),
-    ]);
-    return [d.id,{key,label:lesson(rows[i])}];
-  }));
+  const result=dutyIdentities(day,state);
+  for (const row of display(day,state)) result.get(row.id).label=lesson(row);
+  return result;
 }
 
 // A run may keep, reopen or replace an existing decision. Capture its actual
@@ -136,27 +123,29 @@ function captureEdits(sql, before, data, actor, revision, command, email, stamp)
     for (const id of new Set([...was.keys(), ...current.keys()])) {
       const a = prior.get(id);
       const b = current.get(id);
-      const reset = was.has(id) && was.get(id).key !== now.get(id)?.key;
+      const applying=command.applyStapler?.date===date;
+      const key=applying ? 'work' : 'key';
+      const reset = was.has(id) && was.get(id)[key] !== now.get(id)?.[key];
       const unchanged = a?.staffId === b?.staffId && a?.origin === b?.origin &&
         a?.charge === b?.charge && a?.overrideReason === b?.overrideReason;
       if (reset && a?.manualReceiptId && a.manualReceiptId===b?.manualReceiptId)
         throw new Problem('Clear the manual cover before changing this lesson. Review and assign the revised lesson separately.',409);
       if (unchanged && !reset) continue;
-      const action = release ? 'Draft cover released' : unchanged ? 'Lesson changed' : peer ? 'Peer exchange' :
+      const action = applying ? 'STAPLER relief review' : release ? 'Draft cover released' : unchanged ? 'Lesson changed' : peer ? 'Peer exchange' :
         b?.charge === 0 ? 'Combined lesson' : 'Manual override';
       const from = cover(old, a) + (a ? ' (' + a.origin + ')' : '');
       const to = cover(day, b) + (b ? ' (' + b.origin + ')' : '');
       const reason = clean(!b && clear?.date === date && clear.demandId === id ? clear.reason : b?.overrideReason).trim();
       const heading = action + ' by ' + (peer || release ? actor : editorFor(date));
-      const why = peer || release || unchanged ? '' : ' | Reason: ' + (reason || 'not recorded');
+      const why = applying || peer || release || unchanged ? '' : ' | Reason: ' + (reason || 'not recorded');
       const change = unchanged ? 'Earlier decisions no longer apply.' :
         from + ' → ' + (release ? 'Removed' : to) + why;
       // Only the final applicable choice belongs in a staff log. Do not carry
       // a replaced manual choice or an old lesson's provider into that log.
-      const text = !release && !unchanged && (heading + ' | ' + to + why);
+      const text = !applying && !release && !unchanged && (heading + ' | ' + to + why);
       const replaces = !reset && a?.origin === 'automatic' && a.staffId;
       sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)', date, id, revision,
-        JSON.stringify({ tracked:true, reset, unchanged, heading, change,
+        JSON.stringify({ tracked:true, reset:reset || (applying && !b), unchanged, heading, change,
           ...(!peer && !release && !unchanged && editor && ['manual','smc'].includes(b?.origin)
             ? {assignedBy:editor, provider:b.staffId} : {}),
           lesson:(now.get(id) || was.get(id))?.label, ...(text && {text}), ...(replaces && {replaces}) }));
