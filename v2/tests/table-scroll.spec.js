@@ -124,6 +124,7 @@ test('Venues keeps the bar and room headings inside the vertically scrolling ava
     }));
     mount(document.getElementById('content'), {
       user: { email: 'reader@example.test', role: 'user' }, data: { rooms, bookings: [] },
+      deployedIds: rooms.map(room=>room.id),
     });
   });
   const box = page.locator('.venue-board .grid-scroll');

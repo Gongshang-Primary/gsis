@@ -371,3 +371,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Directory identity
 
 [Keep inactive Contacts out of messages and compare appointments in Deploy](v2-deploy-contacts-identity-530.md)
+
+### 3 January 2027 · Classless support
+
+[Restore Contacts links for reviewed classless support duties](v2-stapler-contact-support-531.md)

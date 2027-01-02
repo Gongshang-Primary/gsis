@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { emptyDay } from '../public/suite-roster-policy.js';
 import { writeRoster } from '../server/suite-roster-storage.mjs';
 import { setupOptions } from '../server/wa-settings.mjs';
+import { setupContactsSource } from '../server/contacts-source.mjs';
 import { stapler, applyStapler } from '../server/roster-stapler.mjs';
 
 const date='2099-01-05', admin={email:'admin@gsps.edu.sg',role:'admin'};
@@ -54,7 +55,7 @@ function fixture(t,staff=[]) {
     return result;
   };
   const link=(name,extra)=>run('configure',{teacher:name,link:true,...extra});
-  const apply=()=>applyStapler(sql,data,officer,{date,version,revision:1,token,reviewedStarts},1);
+  const apply=(extra={})=>applyStapler(sql,data,officer,{date,version,revision:1,token,reviewedStarts,...extra},1);
   return {call,run,link,apply,publish,profile,teacher,sql};
 }
 
@@ -235,4 +236,64 @@ test('An unverified or stale identity cannot enter a reviewed guest lesson from 
   f.sql.exec('DELETE FROM publications');
   assert.match(f.run('read').blocked,/Fran.*Deploy/);
   assert.throws(f.apply,/Fran.*Deploy/);
+});
+function supported(t,patch={}) {
+  const f=fixture(t);
+  setupContactsSource(f.sql);
+  const id=crypto.randomUUID();
+  const profile={directoryId:crypto.randomUUID(),directoryName:'Support',directoryStatus:'Active',...patch};
+  const update=(extra)=>f.sql.exec('INSERT OR REPLACE INTO contact_profiles VALUES(?,?)',id,JSON.stringify({...profile,...extra}));
+  update({});
+  const opened=f.run('acquire',stand);
+  const {source,edition}=opened.contactChoices;
+  const link=(extra={})=>f.link('Support',{contact:source,edition,...extra});
+  return {...f,update,opened,link,id};
+}
+
+test('Contacts can fill a classless duty only after explicit manager review. No R, baseline or relief eligibility',t=>{
+  const f=supported(t);
+  const alias=f.run('configure',{teacher:'Guest'}).staff[0].id;
+  const duty={...lesson(alias),className:'',subject:'Reception'};
+  f.run('save',{lessons:[duty]});
+  const linked=f.link({guestAlias:alias});
+  assert.equal(linked.staff[0].id,alias);
+  assert.equal(linked.lessons[0].teachers[0],alias);
+  assert.ok(!JSON.stringify(linked).includes(f.id));
+  const confirmed=f.run('confirm');
+  assert.equal(confirmed.supportReview[0].duties[0].subject,'Reception');
+  assert.throws(()=>f.apply(),/classless support/);
+  const applied=f.apply({reviewedSupport:true}).days[date];
+  const staff=applied.staff.find(p=>p.id===f.id);
+  assert.equal(staff.contactSupport,true);
+  assert.equal(staff.group,'Excluded');
+  assert.equal(staff.baseline,false);
+  assert.equal(staff.quota,'');
+  assert.equal(staff.available,'');
+});
+
+for(const extra of [{className:'3P'},{className:'Reading',groupOnly:true}])
+  test('Contacts support cannot teach '+extra.className,t=>{
+    const f=supported(t);
+    const teacher=f.link().staff[0].id;
+    f.run('save',{lessons:[{...lesson(teacher),...extra}]});
+    assert.match(f.run('confirm').blocked,/without a class/);
+    assert.throws(()=>f.apply({reviewedSupport:true}),/without a class/);
+  });
+
+for (const patch of [{directoryEoLevel:'MK'},{directoryRole:'Teacher; Ag. MKE'},{directoryEmployment:'Regular, MK'}])
+  test('Kindergarten exclusion at '+Object.keys(patch)[0],t=>{
+    const f=supported(t,patch);
+    assert.ok(!f.opened.contactChoices.people.some(p=>p.name==='Support'));
+    assert.throws(()=>f.link(),/Contacts entry/);
+  });
+
+test('A stale Contacts choice and a later inactivation cannot be used for Apply',t=>{
+  const f=supported(t);
+  f.update({directoryStatus:'Inactive'});
+  assert.throws(()=>f.link(),/Contacts entry/);
+  const {contactChoices}=f.run('read');
+  const alias=f.link({contact:contactChoices.source}).staff[0].id;
+  f.run('save',{lessons:[{...lesson(alias),className:''}]});
+  assert.match(f.run('confirm').blocked,/active Contacts/);
+  assert.throws(()=>f.apply({reviewedSupport:true}),/active Contacts/);
 });

@@ -161,9 +161,11 @@ In the officer comparison, a uniquely matched replacement with identical lesson 
 
 ## Add or link a teacher in original STAPLER
 
-1. With editing access and permission to manage plan staff, select **Add teacher**. On a saved or untouched plan, choose a published timetable name and **Review published link**. Check the name in **Plan staff**. **Save staff revision** writes a new plan revision and returns to both grids.
-2. For a local change, use **Add selected teacher** or **Add new teacher**. The person stays a planning guest even if the displayed name matches a published teacher. Review any cards, then use **Save to online**. If there is an eligible published match, choose **Plan staff** in the planner. Select **Link a planning teacher**, check both names and the card counts, then save the staff revision.
-3. If no match is available, check Deploy or reassign the guest’s lessons before Apply. Card Pit, recess and suspension markers alone do not require a link. A new staff revision must be confirmed separately. No step here creates a Contacts entry or changes the working day.
+1. With editing access and permission to manage plan staff, select **Add teacher**. On a saved or untouched plan, choose a published timetable name and **Review published link** or **Review staff link**. Check the name in **Plan staff**. **Save staff revision** writes a new plan revision and returns to both grids.
+2. For a local guest, choose a published name and use **Add selected teacher**, or enter a guest name. The person stays a planning guest even if the displayed name matches a published teacher. Review any cards, then use **Save to online**. If there is an eligible published match, choose **Plan staff** in the planner. Select **Link a planning teacher**, check both names and the card counts, then save the staff revision.
+3. For classless support, choose **Add from Contacts** or **Link a planning teacher to Contacts**. Check the name and status. Saved cards stay with the same planning row. Review any detached notes. Inactive staff may be planned, but their duties must be parked before Apply. MK staff and ambiguous matches are excluded.
+4. A manager must review the active support duties at Apply. Each link is checked again on that date. No class, teaching group or relief cover may use it. No regular baseline staff, R, ad hoc periods, access rights or messages are created.
+5. If no match is available, check Deploy or reassign the guest’s lessons before Apply. Card Pit, recess and suspension markers alone do not require a link. A new staff revision must be confirmed separately. No step here creates a Contacts entry or changes the working day.
 
 ## Earlier Google history
 

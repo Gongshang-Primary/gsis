@@ -64,7 +64,7 @@ export function editor(options) {
         state.fromDayTimetable ? 'Working day at start' : 'Independent plan',
       canConfirm:state.canConfirm && state.canEdit,staplerRevision:state.version,
       savedVersion:state.savedVersion ?? state.version,confirmedVersion:state.confirmedVersion,
-      staffChoices:state.staffChoices,confirmed:state.confirmedVersion===state.version,
+      staffChoices:state.staffChoices,contactChoices:state.contactChoices?.people,confirmed:state.confirmedVersion===state.version,
       hasGuests:guests.size>0,
       guestLessons:state.lessons.some(row=>!row.pit && !row.mat && !row.recess && row.teachers.some(id=>guests.has(id))),
       published:state.appliedVersion ? {revision:state.appliedVersion} : null,

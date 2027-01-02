@@ -943,7 +943,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         leave(where,target) {
           if (busy) throw Error('Wait for the current check to finish.');
           if (where==='staff' && (!live() || panel!==classic || !mine() || !state.canApply ||
-              changed() || clockChanged(state) || (target && !state.staffChoices?.names?.includes(target))))
+              changed() || clockChanged(state) || (target && !state.staffChoices?.names?.includes(target) && !state.contactChoices?.people.some(p=>p.name===target))))
             throw Error('Save any changes and refresh the plan before checking staff.');
           closeClassic();
           draw();
@@ -1226,6 +1226,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       }
       if (action === 'apply') {
         await ctx.save({applyStapler:{date,...guarded(),venueReview:extra.venueReview,
+          ...(extra.reviewedSupport && {reviewedSupport:true}),
           ...(state.canApplyPlan && {planGrant:state.planGrant})}});
         if (!live()) return;
         clearDraft();
@@ -1542,12 +1543,24 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       label.append(acknowledge,'I reviewed the bookings and approve the cancellations for '+date+'.');
       d.add(label);
     }
+    let supportCheck;
+    if (state.supportReview?.length) {
+      d.add(el('strong','Classless support duties · '+date));
+      for (const p of state.supportReview)
+        d.add(el('p',p.name+' · '+p.duties.map(r=>r.subject+' · P'+r.periods).join(', ')));
+      const label=el('label');
+      supportCheck=el('input');
+      supportCheck.type='checkbox';
+      label.append(supportCheck,'I reviewed these duties. These staff will not receive relief assignments or R.');
+      d.add(label);
+    }
     d.submit('Apply to Roster',()=>{
       if (busy || !mine() || !mayApply() || grant!==state.planGrant || state.version!==reviewed ||
           state.confirmedVersion!==reviewed || state.date!==date || changed())
         throw Error('Refresh the plan and check this date again.');
       if (impact.count && !acknowledge.checked) throw Error('Review and approve the cancellations first.');
-      if (live()) call('apply',{venueReview:impact});
+      if (supportCheck && !supportCheck.checked) throw Error('Review the classless support duties first.');
+      if (live()) call('apply',{venueReview:impact,reviewedSupport:!!supportCheck});
     });
     d.show();
   }
