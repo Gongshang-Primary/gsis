@@ -148,7 +148,6 @@ export function copyDialog(data, day, save, completeHistory = true) {
     for (const label of [
       'Teacher',
       'Group',
-      'Available',
       'Published periods',
       'Annual R given',
       'Weekly R left',
@@ -160,7 +159,6 @@ export function copyDialog(data, day, save, completeHistory = true) {
       for (const value of [
         p.name,
         p.group,
-        p.available,
         !completeHistory || result.unknown ? '' : result.credits.get(p.id) || 0,
         p.given,
         p.quota,

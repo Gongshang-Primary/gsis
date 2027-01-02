@@ -120,12 +120,11 @@ export function quotaCoverage(rows,day) {
     positive:rows.filter(r=>r.quota>0).length,zero:rows.filter(r=>r.quota===0).length,
     unavailable:rows.filter(r=>!Number.isFinite(r.quota)).length,
     blankR:baseline.filter(p=>!known(p.quota)).length,
-    blankPeriods:baseline.filter(p=>!String(p.available??'').trim() && (!day.date || p.approvedFor!==day.date)).length,
   };
 }
 
 function quotaSource(rows,day,inputs,review,saved) {
-  const {positive,zero,unavailable,matched,unmatched,blankR,blankPeriods}=quotaCoverage(rows,day);
+  const {positive,zero,unavailable,matched,unmatched,blankR}=quotaCoverage(rows,day);
   const source=el('section',null,'quota-source');
   source.setAttribute('aria-label','Relief calculation source');
   const heading=review ? ['Latest published Deploy',inputs.planName,
@@ -135,8 +134,7 @@ function quotaSource(rows,day,inputs,review,saved) {
     el('p',day.date+' · '+(saved?'Saved Roster settings':'Default Roster settings')+
       ' · '+matched+' matched by staff ID · '+unmatched+' unmatched'),
     el('p','Weekly R proposals · '+positive+' positive · '+zero+' zero · '+unavailable+' unavailable'),
-    el('p','Matched baseline staff · '+blankR+' blank R · '+blankPeriods+' blank working schedule'+
-      (blankPeriods===1?'':'s')+'. Applying R leaves working periods unchanged. Verified regular staff can use the relief policy default. Check Staff for overrides.','hint'));
+    el('p','Matched baseline staff · '+blankR+' blank R. Roster checks the dated timetable, absences, other duties and the relief rules.','hint'));
   return source;
 }
 

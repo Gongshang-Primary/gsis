@@ -77,8 +77,10 @@ export function meetingStatus(sql,view,baselineAliases) {
   for (const person of current.staff) {
     const alias=aliases.get(person.id);
     if (!visible.has(alias)) continue;
-    const hours=new Set(periods(person.available));
-    const known=hours.size>0 || person.approvedFor===date;
+    // Only a dated ad hoc activation describes attendance. Historical
+    // regular Staff entries neither prove attendance nor record absence.
+    const known=person.group==='Daily ad hoc';
+    const hours=known ? new Set(periods(person.available)) : null;
     const status=result[alias]={free:[],busy:[]};
     for(const p of numbers) {
       if (taught.get(alias)?.has(p)) continue;

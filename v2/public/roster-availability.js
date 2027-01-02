@@ -20,7 +20,7 @@ function timetableSource(day,ctx,editor) {
 const exclusionLabels={
   inactive:'Inactive', 'not-eligible-EO':'Staff eligibility', 'no-timetable':'No baseline',
   'quota-unverified':'R unverified', 'quota-exhausted':'Insufficient R',
-  unavailable:'Busy or outside working periods', absent:'Absent', 'peer-reserved':'Pending arrangement',
+  unavailable:'Busy or unavailable', absent:'Absent', 'peer-reserved':'Pending arrangement',
   'employment-period':'Employment restriction', started:'Period started', exempt:'Exempt',
   'daily-total':'Daily workload limit', 'daily-relief':'Daily relief limit', consecutive:'Consecutive period limit',
   'employment-cap-unverified':'Weekly cap unverified', 'employment-cap':'Weekly cap',
@@ -66,33 +66,28 @@ function activeDay(day) {
   return day.schoolDay!==false && day.verified!==false && day.lessons.some(lesson=>!lesson.suspended);
 }
 
-// Use the same active staff and balances as the allocator. A blank R is
-// different from zero, and a blank working day may be intentional.
+// Roster owns the balance. Check verified source links separately from R.
 function reliefInputs(cap,{snapshot,go},day) {
   if (!snapshot) return;
   const balances=new Map(cap.balances.map(row=>[row.staffId,row.remainingR]));
   const staff=snapshot.staff.filter(p=>p.hasBaseline && balances.has(p.staffId));
-  const offDuty=new Set(day.staff.filter(p=>day.date && p.approvedFor===day.date && !p.available).map(p=>p.id));
-  const defaults=new Set(day.reliefDefaults?.map(row=>row.id));
-  const regular=day.staff.filter(p=>!p.available && defaults.has(p.id) && balances.has(p.id)).length;
-  const unlisted=staff.filter(p=>!p.available.length && !offDuty.has(p.staffId) && !defaults.has(p.staffId)).length;
+  const linked=new Set(day.reliefDefaults?.map(row=>row.id));
+  const missing=staff.filter(p=>day.reliefDefaults ? !linked.has(p.staffId) : !p.available.length).length;
   const unverified=staff.filter(p=>balances.get(p.staffId)===null).length;
-  if (!unlisted && !unverified && !regular) return;
+  if (!missing && !unverified) return;
   const panel=el('section',null,'card');
   panel.setAttribute('aria-label','Relief inputs');
   panel.append(el('h3','Relief inputs'));
-  if (regular) panel.append(el('p','Policy default · '+regular+' of '+staff.length+
-    '. Timetable gaps are checked against absences, commitments, R and workload limits.'));
   const actions=el('div',null,'toolbar');
   for (const [count,label,action,target] of [
-    [unlisted,'No working periods listed','Review staff periods','Staff'],
+    [missing,'Check timetable and staff links','Review staff','Staff'],
     [unverified,'Weekly R unverified','Review relief calculations','Relief calculations'],
   ]) {
     if (!count) continue;
     panel.append(el('p',label+' · '+count+' of '+staff.length));
     if (go) actions.append(button(action,()=>go(target)));
   }
-  panel.append(el('p','Counts cover active baseline staff and can overlap. A lesson gap does not set working periods. Applying R does not change them.','hint'),actions);
+  panel.append(el('p','Check the selected date, Deploy and Contacts. A teacher can appear in both counts.','hint'),actions);
   return panel;
 }
 
@@ -196,8 +191,7 @@ function blockedPeriods(day, snapshot, numbers) {
   if (!snapshot) return blocked;
   for (const {id} of day.staff) {
     const person = snapshot.staff.find(p=>p.staffId===id);
-    const hoursKnown=person?.available.length || day.staff.find(s=>s.id===id)?.approvedFor===day.date;
-    if (hoursKnown) block(id,numbers.filter(p=>!person.available.includes(p)));
+    if (person?.dailyAdhoc) block(id,numbers.filter(p=>!person.available.includes(p)));
   }
   for (const row of snapshot.absences) block(row.staffId,row.periods);
   for (const row of snapshot.assignments) block(row.staffId,[row.period]);
@@ -333,7 +327,7 @@ export function meetingAvailability(ui,day,options={}) {
         const state=checked && meeting?.[id];
         const person=people.get(id);
         if (lessons.get(id).has(p) || state?.busy?.includes(p) || (checked && local?.get(id)?.has(p))) busy.push(id);
-        else if (state?.free?.includes(p) || (checked && local && person.available && !ctx?.offline)) free.push(id);
+        else if (state?.free?.includes(p) || (checked && local && person.group==='Daily ad hoc' && person.available && !ctx?.offline)) free.push(id);
         else unknown.push(id);
       }
       const together=ids.length>0 && free.length===ids.length;

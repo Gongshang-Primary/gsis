@@ -55,6 +55,7 @@ function timetable(day, schedule) {
   const byId = new Map(
     day.staff.map((p) => [p.id, { ...p, lessons: new Map(), relief: new Map(), absent: new Set() }]),
   );
+  for(const p of schedule.staff) byId.get(p.staffId).eligiblePeriods=p.available;
   const times = new Set();
   for (const lesson of day.lessons) {
     for (const p of periods(lesson.periods)) {
@@ -149,7 +150,7 @@ function candidateCard(person, row, times, balance, tier, eligible, assign) {
         'ops-assign-button',
       );
       const combine = !eligible && lesson && !lesson.suspended && !person.absent.has(p) &&
-        !person.relief.has(p) && periods(person.available).includes(p) &&
+        !person.relief.has(p) && person.eligiblePeriods.includes(p) &&
         combinableLesson(lesson);
       if (combine) {
         action.textContent = 'Combine';

@@ -152,7 +152,7 @@ test('Staff can retry an expired read without retaining lessons after withdrawal
   expect(errors).toEqual([]);
 });
 
-test('blank working periods and R retain common gaps, with eligibility in a separate view',async({page})=>{
+test('missing links and R retain common gaps, with eligibility in a separate view',async({page})=>{
   const errors=await open(page,'admin',{applied:false,quota:'',available:''});
   const inputs=page.getByRole('region',{name:'Relief inputs'});
   const rows=page.locator('.availability-table tbody tr');
@@ -165,12 +165,12 @@ test('blank working periods and R retain common gaps, with eligibility in a sepa
   await expect(page.locator('main')).toContainText('A timetable gap does not confirm availability.');
   await expect(page.locator('.common-free')).toHaveCount(0);
   await click(page,'Check relief eligibility');
-  await expect(inputs).toContainText('No working periods listed · 2 of 2');
+  await expect(inputs).toContainText('Check timetable and staff links · 2 of 2');
   await expect(inputs).toContainText('Weekly R unverified · 2 of 2');
   await expect(inputs).not.toContainText(/Alex|Blair|Private/);
   await choose(page);
   await expect(page.getByText('Eligible together for relief · 0 of 17 periods')).toBeVisible();
-  await click(page,'Review staff periods');
+  await click(page,'Review staff');
   await expect(page).toHaveURL(/date=2027-01-04#Staff$/);
   expect(await page.evaluate(()=>window.reads)).toEqual(['published '+date]);
   expect(errors).toEqual([]);
@@ -180,7 +180,7 @@ test('A verified zero balance does not count as missing R',async({page})=>{
   const errors=await open(page,'power',{quota:'0',available:''});
   await click(page,'Check relief eligibility');
   const inputs=page.getByRole('region',{name:'Relief inputs'});
-  await expect(inputs).toContainText('No working periods listed · 2 of 2');
+  await expect(inputs).toContainText('Check timetable and staff links · 2 of 2');
   await expect(inputs).not.toContainText('Weekly R unverified');
   await page.clock.fastForward(61000);
   await expect(inputs).toBeHidden();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
-import { readRoster } from '../server/suite-roster-storage.mjs';
+import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
 import { calculateQuotas } from '../public/roster-quota.js';
 import { quotaPreview } from '../public/suite-quota.js';
@@ -85,10 +85,10 @@ export function defaultSchool(t,{employment='',required=2,busy=3,listed=true,sta
   edit(day=>{
     day.absences=[{id:'confirmed',staff:absent,periods:String(required)}];
   });
-  function approve(approved) {
-    const ctx=state(),{id,name,group}=ctx.data.days[date].staff.find(p=>p.id===provider);
-    return send({workingPeriods:{date,edition:ctx.quotaInputs.revision,revision:ctx.revision,
-      bells:Array.from({length:17},(_,i)=>ctx.periodStarts[i]),confirmed:true,updates:[{id,name,group,approved}]}},ctx);
+  function historicalPeriods(available) {
+    const saved=read();
+    Object.assign(saved.days[date].staff.find(p=>p.id===provider),{available,approvedFor:date});
+    writeRoster(sql,saved);
   }
   function planning(ctx) {
     const day=ctx.data.days[date];
@@ -124,5 +124,5 @@ export function defaultSchool(t,{employment='',required=2,busy=3,listed=true,sta
     t.mock.timers.setTime(now);
     return transaction(()=>runScheduledDraft(sql,now));
   };
-  return {state,read,send,edit,sql,suite,plan,deploy,approve,capacity,allocate,report,publish,wake};
+  return {state,read,send,edit,sql,suite,plan,deploy,historicalPeriods,capacity,allocate,report,publish,wake};
 }

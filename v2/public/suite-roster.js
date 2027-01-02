@@ -10,7 +10,6 @@ import { reviewDutyCoverage } from './roster-duty-coverage.js';
 import { dutyLink } from './roster-link.js';
 import { adHocPeriods, checkAdHoc, newAdHocContact, adHocDefault, adHocStatus } from './roster-adhoc.js';
 import { openingCap } from './roster-quota.js';
-import { staffPeriods } from './roster-working-periods.js';
 import { updateChoice, dutyEditor, teamAt, openingBalances, statistics, availability, availabilityPeriods, meetingAvailability, notifySummary, classView, learn, baseline } from './roster-tools.js';
 import { customNotices } from './roster-notices.js';
 import { health } from './roster-health.js';
@@ -29,7 +28,6 @@ import { absenceCalendar } from './suite-absence-calendar.js';
 import { downloadStapler } from './suite-stapler.js';
 import { whatsappView } from './suite-whatsapp.js';
 import { personalCalculation, quotaView } from './suite-quota.js';
-import { workingPeriodButton } from './roster-working-ui.js';
 import { annualCorrection } from './roster-opening-ui.js';
 import { copyDialog } from './suite-roster-copy.js';
 import { editSetting } from './suite-roster-settings.js';
@@ -330,7 +328,7 @@ export function mount(root, ctx) {
     const old = ctx.data.days?.[day.date];
     // A late report cannot erase an accepted commitment. Allow other edits
     // while it is reviewed. Do not assign or publish conflicting cover.
-    const blocked=current.reportedAway?.length || current.reliefExclusions?.length ||
+    const blocked=current.reportedAway?.length || current.reliefExclusions?.length || current.reliefDefaults ||
       current.staff.some(p=>p.active===false || !p.available);
     const prior = old && blocked &&
       new Map(schedule(old).assignments.map(a => [a.demandId, a]));
@@ -400,6 +398,7 @@ export function mount(root, ctx) {
     const asName = (id) => day.staff.find((s) => s.id === id)?.name || '';
     const selected = fields[kind]
       .filter(([k]) => admin || offline || !['given', 'entitlement', 'annual'].includes(k))
+      .filter(([k]) => !regular || k!=='available')
       .filter(([k]) => !adhoc || ['name', 'available'].includes(k))
       .map((f) => (f[0] === 'staff' ? [f[0], f[1], people] : f));
     const projection = (r) => ({
@@ -407,7 +406,6 @@ export function mount(root, ctx) {
       ...(kind === 'staff'
         ? {
             baseline: r.group === 'Daily ad hoc' || r.baseline === false ? 'No' : 'Yes',
-            ...(regular && !r.available && r.approvedFor===day.date && {available:'NONE'}),
           }
         : {}),
       ...(kind === 'absences' ? { staff: asName(r.staff) } : {}),
@@ -478,7 +476,7 @@ export function mount(root, ctx) {
         async (values) => {
           const next = dayAt();
           const rec = decode({ ...row, id: row?.id || id(), ...values });
-          if (regular) staffPeriods(rec,row,day.date);
+          if (regular) rec.available=row?.available ?? '';
           else if (kind==='staff' && rec.available!==row?.available) delete rec.approvedFor;
           if (adhoc) checkDay(next,row,rec);
           next[kind] = row
@@ -497,8 +495,6 @@ export function mount(root, ctx) {
             : 'This entry applies only to this date. Use Add from Contacts for a private duties link.'));
         }
       }
-      if (regular) inputs.available.parentElement.after(el('small',
-        'Enter periods such as 1-3,6. Use NONE for a day off or DEFAULT to remove an override. Only verified regular teachers qualify by default.'));
       if (!offline && row && kind === 'absences') {
         inputs.staff.disabled = true;
         inputs.periods.after(
@@ -530,9 +526,6 @@ export function mount(root, ctx) {
     }
     const cols = selected.map(([k, label]) => regular && k==='quota' ?
       [k,label,r=>el('span',defaults.get(r.id)?.reviewR ? (r.quota || 'Unknown')+' · Review R' : r.quota)] :
-      kind==='staff' && k==='available' ?
-      [k,label,r=>el('span',r.approvedFor===day.date && (!r.available || r.available==='NONE') ? 'None confirmed' :
-        r.available || (regular ? defaults.has(r.id) ? 'Policy default' : 'Check eligibility' : ''))] :
       [k, label]);
     cols.push([
       'actions',
@@ -589,9 +582,8 @@ export function mount(root, ctx) {
           checkDay(next,existing,record);
         }
         if (regular) {
-          if (existing?.approvedFor) record.approvedFor=existing.approvedFor;
-          staffPeriods(record,existing,day.date);
-          if (existing && !record.approvedFor) delete existing.approvedFor;
+          // The regular workbook does not edit old period fields or activate a helper.
+          if (!existing) record.available='';
         } else if (existing && kind==='staff' && model.available!==existing.available) delete existing.approvedFor;
         if (existing) Object.assign(existing, record);
         else next[kind].push(record);
@@ -1627,8 +1619,7 @@ export function mount(root, ctx) {
       return editRows('absences');
     }
     if (tab==='Staff' && canPublish()) {
-      if (!offline && date>=today() && ctx.quotaInputs?.revision && ctx.data.days?.[date])
-        ui.tools.append(workingPeriodButton(day,ctx,render));
+      if (!offline) ui.tools.append(el('p','Roster checks free periods in the dated timetable against absences, other duties, R and relief limits. Use Daily ad hoc for temporary staff.','hint'));
       const blocked=withReports(day);
       const people=day.staff.filter(p=>excludedFromRelief(blocked,p.id));
       if (people.length) {
@@ -1636,7 +1627,7 @@ export function mount(root, ctx) {
         notice.append(el('summary','Unavailable for new relief ('+people.length+')'),
           el('p',offline ?
             'This file keeps the staff restrictions from download. For current eligibility, download a fresh copy from Roster.' :
-            'Check the published staff classification and current Contacts status. Changing weekly R or available hours does not change this rule.'),
+            'Check the published staff classification and current Contacts status. Changing weekly R does not change this rule.'),
           el('p',people.map(p=>p.name).join(', ')));
         ui.tools.append(notice);
       }

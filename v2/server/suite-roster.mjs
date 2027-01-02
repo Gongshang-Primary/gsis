@@ -820,15 +820,15 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
         (latest?.date !== date || keepIssuedHours(issued,periodStarts));
       const checked = retained ? project(candidate,rows,hours) : released;
       const priorVisible = previous.visibility?.[date] === true && previous.published?.[date];
+      requireThat(rows.every(row=>(!reportedConflict(released,row.coverStaffId,row.period) &&
+        !reportedConflict(checked,row.coverStaffId,row.period)) ||
+        sameVisibleStartedRow(date,row,priorVisible,hours)),
+        'A relief teacher reported an absence. Resolve conflicting cover before publishing.');
       const ineligible=rows.find(row=>excludedFromRelief(released,row.coverStaffId,row.period) &&
         !sameVisibleStartedRow(date,row,priorVisible,hours));
       requireThat(!ineligible,ineligible?.origin==='peer' ?
         'A teacher is no longer eligible for relief. Review the peer agreement in Assign Relief before publishing.' :
         'A teacher is no longer eligible for relief. Review the affected duties before publishing.');
-      requireThat(rows.every(row=>(!reportedConflict(released,row.coverStaffId,row.period) &&
-        !reportedConflict(checked,row.coverStaffId,row.period)) ||
-        sameVisibleStartedRow(date,row,priorVisible,hours)),
-        'A relief teacher reported an absence. Resolve conflicting cover before publishing.');
     }
     if (same(previous.published?.[date], rows)) continue;
     requireThat(

@@ -59,7 +59,7 @@ export function timetableTeacher(day, staff) {
 // Only intersect the published exclusions with identities on this date.
 // This temporary projection must never replace the teacher's saved group.
 export function withReliefExclusions(day,{blocked,datedOnly,defaults}) {
-  if (defaults?.length) day={...day,reliefDefaults:defaults};
+  if (defaults) day={...day,reliefDefaults:defaults};
   if (!blocked?.size || !day.staff?.length) return day;
   const ids=day.staff.filter(p=>blocked.has(p.id) && !(datedOnly?.has(p.id) &&
     p.group==='Daily ad hoc' && p.baseline===false && p.available?.trim())).map(p=>p.id);
@@ -67,21 +67,25 @@ export function withReliefExclusions(day,{blocked,datedOnly,defaults}) {
 }
 
 const schoolPeriods=Array.from({length:17},(_,p)=>p);
-const blankRegular=p=>p.available==='' && !p.approvedFor && p.baseline!==false &&
+// Managed timetable evidence is scoped to the read. An empty list means
+// verification failed. Retain hand built and archived standalone rosters.
+const regularStaff=p=>p.baseline!==false &&
   p.group!=='Daily ad hoc' && p.group!=='Excluded';
 
+const needsEvidence=(day,p)=>regularStaff(p) && (day.reliefDefaults!==undefined || !p.available || p.approvedFor);
 function defaultPeriods(day,p,evidence) {
-  if (!evidence || evidence.group!==p.group || !blankRegular(p)) return [];
+  if (!evidence || evidence.group!==p.group || !regularStaff(p)) return [];
   const restrictions=day.policy.employmentRestrictedPeriods;
   const blocked=new Set([p.group,...(evidence.tags || [])].flatMap(tag=>restrictions[tag] || []));
-  return schoolPeriods.filter(n=>!blocked.has(n));
+  return schoolPeriods.filter(n=>!blocked.has(n) &&
+    (evidence.lastPeriod==null || (n>0 && n<=evidence.lastPeriod)));
 }
 
 export function excludedFromRelief(day,id,period) {
   if (!id) return false;
   if (day.reliefExclusions?.includes(id)) return true;
   const person=day.staff?.find(p=>p.id===id);
-  if (period!=null && person && blankRegular(person)) {
+  if (period!=null && person && needsEvidence(day,person)) {
     const proof=day.reliefDefaults?.find(row=>row.id===id);
     if (!defaultPeriods(day,person,proof).includes(period)) return true;
   }
@@ -193,7 +197,7 @@ export function snapshot(day, runId = 'preview') {
       occupied: occupied
         .get(p.id)
         .map((o) => ({ ...o, occupied: !absentPeriods.get(p.id)?.has(o.period) })),
-      available: blankRegular(p) ? defaultPeriods(day,p,match) : periods(p.available),
+      available: needsEvidence(day,p) ? defaultPeriods(day,p,match) : periods(p.available),
       subjects: occupied.get(p.id).map((o) => o.subject).filter(Boolean),
       levels: [...levels.get(p.id)],
     };
@@ -327,7 +331,7 @@ export function schedule(day, runId) {
   const s = snapshot(day, runId);
   const demand = new Map(s.demands.map((d) => [d.id, d]));
   const persons = new Map(s.staff.map((p) => [p.staffId, p]));
-  const regular = new Set(day.staff.filter(blankRegular).map(p=>p.id));
+  const regular = new Set(day.staff.filter(regularStaff).map(p=>p.id));
   const skipped = new Set(s.manualNoCover);
   const used = new Set();
   const booked = new Set();

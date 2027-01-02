@@ -27,7 +27,9 @@ for (const releaseRelief of [true,false]) test('Older Apply stays independent of
     const lesson=general.day.lessons.find(row=>row.periods==='3');
     assert.equal(lesson.subject,'Drama');
     assert.equal(read().daily.modified.cells[3][0],'Drama');
-    assert.deepEqual(general.meeting[lesson.teachers[0]].free,[4,5,6,7,8,9,10,11,12,13,14,15,16]);
+    const status=general.meeting[lesson.teachers[0]];
+    assert.deepEqual(status.free,[]);
+    assert.deepEqual(status.busy.filter(p=>p>=4),[]);
   }
   check();
   const date='2027-01-05';

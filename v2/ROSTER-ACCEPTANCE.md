@@ -2,8 +2,8 @@
 
 ## Common meeting and lunch periods · SRC 311 to 313
 
-1. Use the same date and three teachers as a teacher, administrator and duty officer. Check identical rows and CSV with blank R and no saved hours. A common gap needs confirmation. Only explicit hours without conflicts permit All free.
-2. Report one absence, reserve a second teacher for a colleague, and assign the third cover. Confirm each period shows unavailable without any reason or private identifier. Withdraw the request and refresh. Check expired results, date changes, different school bells and a full day off.
+1. Use the same date and three teachers as a teacher, administrator and duty officer. Check identical rows and CSV with blank R and no saved hours. A common gap needs confirmation. Old regular Staff periods cannot establish attendance or rule out a meeting.
+2. Report one absence, reserve a second teacher for a colleague, and assign the third cover. Confirm each period shows unavailable without any reason or private identifier. Withdraw the request and refresh. Check expired results, date changes, different school bells and a reported full day absence.
 3. Open a date applied before independent snapshots. Only the visible suspended publication can supply its lessons. Apply a separate date and repeat. Remove a modern grid and its links in a disposable backup. Verify readers and recovery reject the missing grid.
 4. On duty, choose **Check relief eligibility** for allocation checks. Test procedures below that start in relief mode refer to this explicit choice.
 
@@ -554,7 +554,7 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 ## Review Apply R · 2 January 2027 SGT
 
 1. Check the date, latest published Deploy name and edition, Roster revision and settings source in Relief calculations and Apply R. This is the latest published source. Do not assume it was effective on a historical date.
-2. [Run the synthetic phone case](tests/roster-transparency.spec.js). Confirm the difference between zero R and unknown R. Verify 96 matches by staff ID. Cancel, reopen and apply in the fixture. Confirm available periods remain unchanged.
+2. [Run the synthetic phone case](tests/roster-transparency.spec.js). Confirm the difference between zero R and unknown R. Verify 96 matches by staff ID. Cancel, reopen and apply in the fixture. Confirm existing Staff records and ad hoc activations remain intact.
 3. Republish Deploy under the same name between review and confirmation. Check for refusal and no change in the dated staff table. Repeat with another Roster revision. Refresh before a new review. Verify [the exported formula](tests/roster-quota.test.mjs) for a timetable window of 70 and weekly budget 84 with workload 24 returns 50 R.
 
 ## Undo in original STAPLER · 2 January 2027 SGT
@@ -738,11 +738,12 @@ Check a January and February date and the previous December. Files must sort by 
 Run [daily upload tests](tests/roster-daily-drive.test.mjs) against the in memory Roster and simulated provider. Interleave two administrator tabs and a second publication. Lose both create and update responses. Expect one create, one extension, one file identifier and two verified publication receipts. A changed file, missing validator, wrong reader group or public permission must stop an update. A provider refusal and a lost response need separate tests. Confirm the independent report and private backup checks.
 
 Before enabling this path, verify membership, folder and file access and conditional replacement with a fictional file in an isolated Shared Drive. Verify the provider returns a strong tag and refuses a stale update. No successful synthetic check establishes live Drive support or permission. Leave the group unset until these checks pass.
-### Working periods by approved schedule
+### Actual timetable and regular staff · SRC 316
 
-Use a synthetic active baseline with 96 people in imported order, 37 positive and 59 zero R values. Reverse the input. Preserve existing hours, unknown hours, weekly R, the second date and all IDs. Confirmed NONE remains distinct from an unanswered row. P0 is a real period. Dated approvals must never copy to a new date. Reject duplicate IDs, overlapping periods, inactive or excluded staff, role changes, unknown IDs, wrong names, groups, date, bells, Roster revision and Deploy edition. Reject a mixed save or closed day without a partial write.
+1. Open a real dated source with two regular teachers. Verify a P2 gap remains eligible when an old Staff row lists only P7 or marks no periods. A missing link, absence, teaching, reservation, zero R or active exclusion must block automatic cover.
+2. Test all weekdays for a four fifths teacher. At a consecutive cap of six, five lessons and one duty fit. A seventh period fails. Respect the configured break patterns. Move P12 past 13:30 in a fixture and confirm SRE and FAJT are ineligible.
+3. Check the regular Staff form and workbook omit period overrides. Change R and compare earlier fields. Replaying an obsolete form must fail without changing the roster. Verify a separate daily ad hoc activation remains date and period specific.
 
-At phone width use Staff to enter one restricted range, correct it, filter to another teacher, confirm a day off and review both changes. Confirm once and reload. Exercise the dated Excel template including a formula, a stale row, an overlapping typed entry and a changed publication between review and Save. Keep individual corrections possible. The fixtures do not establish live hours or school approval.
 ### Evening date boundary
 
 Use a recording provider with only Monday saved. Simulate Friday and Saturday at 16:00, then Sunday at 15:59, 16:00 and 16:30 Singapore time. Expect the first audience only at Sunday 16:00. Test a six officer lineup with no absence and no administrator on duty. No extra recipient, release, unchanged repeat or expired queue submission is allowed. Add a verified exception day and separate unverified, closed, suspended and empty dates. Use a new slot receipt for each case. The final 06:29 allocation and 06:30 outcome remain separate checks.

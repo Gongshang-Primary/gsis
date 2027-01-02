@@ -134,10 +134,10 @@ for (const [role,actor,width] of [
   await expect(page.locator('#status')).toHaveText('Baseline timetable · 2027-01-11');
   await expect(page.locator('.teacher-chip')).toHaveCount(0);
   for(const label of ['Sam Lee','Another teacher','Third teacher']) await picker.selectOption({label});
-  await expect(rows.first()).toHaveClass('common-free');
-  await expect(rows.first().locator('.available-teacher')).toHaveCount(3);
-  await expect(rows.nth(1)).toContainText('2 of 3 free');
-  await expect(rows.nth(1)).not.toHaveClass('common-free');
+  // A regular teacher's former Staff field cannot prove attendance.
+  await expect(rows.first()).toHaveClass('baseline-common-free');
+  await expect(rows.nth(1)).not.toHaveClass('baseline-common-free');
+  await expect(page.locator('.common-free')).toHaveCount(0);
   expect(issues).toEqual([]);
 });
 for(const [role,actor] of [['teacher',user],['admin',{role:'admin',email:'admin@gsps.edu.sg'}]])

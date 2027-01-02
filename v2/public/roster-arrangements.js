@@ -283,7 +283,7 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
     summary.replaceChildren();
     if (!visible.length && lessons.length) summary.append(el('span',query
       ? 'No matching colleagues. Clear the search and try again.'
-      : 'No eligible colleagues. Refresh availability. Ask the duty team to check Available periods in Staff for this date. Free cover also needs a unique school account for each teacher in Contacts. Apply R does not set availability.'));
+      : 'No eligible colleagues. Refresh availability. Ask the duty team to check the dated timetable and commitments. Free cover also needs a unique school account for each teacher in Contacts.'));
     keep.disabled=!!original && !lessons.some(l=>!sameProposal(original.get(l.period),choices.get(l.period)));
     for (const choice of [...choices.values()].sort((a,b)=>a.period-b.period)) {
       const colleague=colleagues.find(c=>c.id===choice.staffId);
