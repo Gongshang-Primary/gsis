@@ -24,7 +24,9 @@ test('Each encrypted copy exports its own teachers, periods, classes and lessons
   const guest={id:'guest_local',name:'Visitor'};
   const imported={starts:['08:00','09:00'],ends:['08:30','10:15'],endOfDayMinutes:690,
     customClasses:['Band'],emptyClasses:['6A'],guests:[guest]};
-  const card={id:'L1',subject:'Art',className:'4A',teachers:['privateA'],periods:'2',venue:'Room',suspended:false};
+  // Use an unmistakable fixture label. A short word like Art can also
+  // appear by chance inside a correctly stored recovery record.
+  const card={id:'L1',subject:'Art (test lesson)',className:'4A',teachers:['privateA'],periods:'2',venue:'Room',suspended:false};
   const first={version:2,lessons:[card],setup:draftSetup(original,undefined,starts)};
   const second={version:2,lessons:[{...card,subject:'English',teachers:[guest.id],periods:'1'}],classImport:imported,
     setup:draftSetup(original,imported,starts)};
@@ -33,7 +35,7 @@ test('Each encrypted copy exports its own teachers, periods, classes and lessons
   const online={date,version:5,staff:[{id:'privateA',name:'Replacement'}],lessons:[{...card,subject:'Music'}]};
   const {drafts}=await tabDraft(date,secret,actor).inspect();
   assert.deepEqual(drafts,[second,first]);
-  assert.doesNotMatch(JSON.stringify([...items]),/Alpha|Visitor|privateA|English|Art|@gsps/);
+  assert.doesNotMatch(JSON.stringify([...items]),/Alpha|Visitor|privateA|English|Art \(test lesson\)|@gsps/);
   for (const copy of drafts) {
     const selected=localDraftOptions(copy,online,starts);
     const {plan}=recoveryPlan(selected);
