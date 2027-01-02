@@ -16,7 +16,7 @@ const currentRelease = (ctx,date) =>
 // Do not present an unknown baseline as a change to a free period.
 function render(body,daily,appliedVersion,publication) {
   const {date,periods,baseline,modified,baselineKnown,linked} = daily;
-  const label = appliedVersion ? (date===today() ? 'Today’s applied timetable' : 'Applied timetable')+' · v'+appliedVersion :
+  const label = appliedVersion && !publication ? (date===today() ? 'Today’s applied timetable' : 'Applied timetable')+' · v'+appliedVersion :
     date===today() ? 'Today’s published timetable' : 'Published timetable';
   const wrap = el('div',null,'table-scroll');
   const table = el('table',null,'ops-teacher-overlay ops-daily-overlay');
@@ -56,14 +56,14 @@ function render(body,daily,appliedVersion,publication) {
     }
   }
   wrap.append(table);
-  const message=appliedVersion ? 'The applied timetable is visible to Roster users. '+
+  const message=appliedVersion ? 'Applied timetable v'+appliedVersion+' is visible to Roster users. '+
     (publication ? 'This view also includes released absences and relief.' : 'Relief assignments are released separately.') :
     label+' includes suspended timetable, absence and relief changes.';
   body.replaceChildren(wrap,el('p',message+' The usual baseline is aligned below for comparison.','hint'));
   const hints=[];
   if (linked && baselineKnown) {
     if (daily.baselineSource==='upload')
-      hints.push(appliedVersion ? 'Usual baseline shows the upload used to start this plan.' : 'Usual baseline shows the uploaded timetable saved with this publication.');
+      hints.push(appliedVersion && !publication ? 'Usual baseline shows the upload used to start this plan.' : 'Usual baseline shows the uploaded timetable saved with this publication.');
     else if (daily.baselineSource==='working')
       hints.push('Usual baseline shows the working timetable used to start this STAPLER plan.');
     else hints.push(appliedVersion ? 'The starting timetable source could not be verified.' : 'Usual baseline was saved with this publication. Its source could not be verified.');
