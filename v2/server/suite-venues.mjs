@@ -36,7 +36,8 @@ function visibleRooms(rooms, user, assigned) {
     : r);
 }
 const readable = (b, user, assigned) => b.owner === user.email ||
-  (active(b) && b.kind === 'Booking' && assigned.has(b.room));
+  (b.kind === 'Booking' && assigned.has(b.room) &&
+    (b.status==='Pending' || (b.status==='Confirmed' && !bookingEnded(b))));
 export function view(data, user, { powerUsers = [] } = {}) {
   const rooms = availableRooms(data?.rooms || [], powerUsers);
   if (user.role === 'admin') return { ...data, rooms };
@@ -139,9 +140,13 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
   }
   // Hidden occupancy rows are projections. Restore private fields from authoritative records.
   if (!admin) {
+    // Index the submitted projection once. Missing private history is
+    // appended below and must still count toward the full register.
+    check(Array.isArray(next.bookings) && next.bookings.length<=5000,'Expected up to 5000 rows.');
+    const positions=new Map(next.bookings.map((row,index)=>[row?.id,index]));
     for (const b of before) {
       if (readable(b, user, assigned)) continue;
-      const index = next.bookings.findIndex((x) => x.id === b.id);
+      const index = positions.get(b.id) ?? -1;
       // Tabs opened before block labels were added submit the older projection.
       const row = next.bookings[index];
       check(

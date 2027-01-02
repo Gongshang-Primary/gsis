@@ -3,7 +3,7 @@ import { unitKey } from '../public/venue-fields.js';
 import { periods } from '../public/suite-roster-policy.js';
 import { bufferPeriods, minute, periodCount } from '../public/lord-schedule.js';
 import { periodTime } from '../public/roster-period-time.js';
-import { interval, venueConflict, timetableRows } from '../public/venue-time.js';
+import { interval, venueConflict, timetableRows, roomPolicy } from '../public/venue-time.js';
 
 // Deploy owns identity. Venues owns operating rules. Never copy a draft or
 // change storage on read. Old manual copies can have a different UUID.
@@ -226,6 +226,17 @@ export function updateOwnerAccess(sql, changed, actor, granted) {
 export function venueAudit(previous, next, actor) {
   const prior = new Map(previous.bookings.map(b => [b.id,b]));
   const actions = [];
+  const rooms=new Map(previous.rooms.map(room=>[room.id,room]));
+  for (const room of next.rooms) {
+    const before=rooms.get(room.id);
+    const oldOwners=new Set(before?.owners || []), owners=room.owners || [];
+    const handover=oldOwners.size!==owners.length || owners.some(email=>!oldOwners.has(email));
+    const from=before ? roomPolicy(before) : 'new', to=roomPolicy(room);
+    if (from===to && !handover) continue;
+    const unit=room.unit.replace(/[\r\n\t]/g,' ');
+    actions.push('Venue '+unit+' ('+room.id+') '+(from===to ? to : from+' to '+to)+
+      (handover ? ', owners changed' : ''));
+  }
   for (const b of next.bookings) {
     if (prior.get(b.id)?.status !== 'Pending' || !['Confirmed','Declined'].includes(b.status)) continue;
     actions.push(b.status + ' ' + b.id + (b.owner === actor ? ' (own booking)' : ''));

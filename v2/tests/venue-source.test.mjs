@@ -823,3 +823,73 @@ for (const side of ['live','retired']) test('A hold at reused unit affects '+sid
  another.data.bookings.push(request(side==='retired'?hall.id:extra.id));
  assert.throws(()=>save(staff,another),/unavailable|overlap|reserved/i);
 });
+test('New owners see active preparation only. Exact end and ownership transfer do not erase booking history',t=>{
+  const {sql,state,save,publish}=fixture(t);
+  const current={role:'power',email:'new@gsps.edu.sg'};
+  for(const user of [owner,current]) sql.exec("INSERT INTO module_members VALUES('venues',?,'power')",user.email);
+  const room={id:crypto.randomUUID(),unit:'Z1',name:'Project space'};
+  const sibling={...room,id:crypto.randomUUID(),unit:'Z2'};
+  publish([room,sibling]);
+  const configure=(who,restricted=false)=>{
+    const snapshot=state();
+    Object.assign(snapshot.data.rooms.find(r=>r.id===room.id),{
+      enabled:true,restricted,owners:who ? [who.email] : []});
+    save(admin,snapshot);
+  };
+  const end=Date.parse(date+'T09:00:00+08:00');
+  let now=end-1;
+  t.mock.method(Date,'now',()=>now);
+  configure(owner);
+  const before=state(staff), first={...request(room.id),purpose:'Prepare glassware'};
+  before.data.bookings.push(first);
+  save(staff,before);
+  const stale=state(owner);
+  assert.equal(stale.data.bookings[0].purpose,first.purpose);
+  now=end;
+  const redacted=state(owner).data.bookings[0];
+  for(const key of ['purpose','owner','size']) assert.equal(redacted[key],undefined);
+  assert.equal(redacted.id,first.id);
+  configure(current,true);
+  const later=state(staff);
+  later.data.bookings.push({...request(room.id,'Pending'),from:'09:00',to:'10:00',purpose:'Prepare easels'});
+  save(staff,later);
+  assert.throws(()=>save(owner,stale),{status:409});
+  const decision=state(current);
+  assert.deepEqual(decision.data.bookings[0],redacted);
+  assert.equal(decision.data.bookings[1].purpose,'Prepare easels');
+  assert.equal(state(owner).data.bookings[1].purpose,undefined);
+  const tamper=structuredClone(decision);
+  tamper.data.bookings[0].purpose='Edited';
+  assert.throws(()=>save(current,tamper),/cannot be modified/);
+  decision.data.bookings[1].status='Confirmed';
+  const saved=save(current,decision);
+  assert.deepEqual(saved.data.bookings[0],redacted);
+  assert.deepEqual(state(staff).data.bookings[0],first);
+  assert.deepEqual(state().data.bookings[0],first);
+  assert.equal(state().data.rooms.find(r=>r.id===sibling.id).enabled,false);
+});
+
+test('Room policy and owner changes identify one exact unit in the audit without preparation or contact details',t=>{
+  const {sql,state,save,publish}=fixture(t);
+  const second={role:'power',email:'next@gsps.edu.sg'};
+  for(const p of [owner,second]) sql.exec("INSERT INTO module_members VALUES('venues',?,'power')",p.email);
+  const selected={id:crypto.randomUUID(),unit:'K1',name:'Generic'}, other={...selected,unit:'K2',id:crypto.randomUUID()};
+  publish([selected,other]);
+  const change=(owners,restricted)=>{
+    const draft=state();
+    Object.assign(draft.data.rooms.find(r=>r.id===selected.id),{enabled:true,owners,restricted,notes:'Private notes'});
+    const {revision}=save(admin,draft);
+    const [event]=sql.exec("SELECT * FROM suite_history WHERE module='venues' AND revision=?",revision);
+    assert.equal(event.actor,admin.email);
+    assert.ok(!event.action.includes(other.id));
+    assert.doesNotMatch(event.action,/@|Private notes/);
+    return event.action;
+  };
+  const initial=change([owner.email],false);
+  assert.ok(initial.includes(selected.id) && initial.includes('K1'));
+  assert.match(initial,/free to notify/);
+  assert.match(change([owner.email],true),/notify to approval/);
+  assert.match(change([second.email],true),/owners changed/);
+  assert.match(change([],false),/approval to free/);
+  assert.equal(change([],false),'save');
+});

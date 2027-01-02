@@ -78,11 +78,16 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
       : [],
   });
   if (setup.midnight || setup.time) await page.clock.install({ time: new Date(today + 'T' + (setup.time || '23:59:30') + '+08:00') });
-  else await page.clock.setFixedTime(new Date(today + 'T08:00:00+08:00'));
+  else await page.clock.setFixedTime(new Date((setup.today || today) + 'T08:00:00+08:00'));
   await page.route('**/*', async (route) => {
     const req = route.request(),
       url = new URL(req.url());
     if (url.origin !== origin) return route.abort();
+    if (setup.backend && ['/v2/venues/api/state','/v2/venues/api/save'].includes(url.pathname)) {
+      const op=url.pathname.split('/').at(-1);
+      try {return route.fulfill({json:setup.backend(user,op,op==='save' ? req.postDataJSON() : undefined)});}
+      catch (error) {return route.fulfill({status:error.status || 400,json:{error:error.message}});}
+    }
     if (url.pathname === '/v2/venues/api/state') return route.fulfill({ json: state() });
     if (url.pathname === '/v2/venues/api/save') {
       const body = req.postDataJSON();
@@ -1950,3 +1955,65 @@ test('Ordinary staff can inspect closed rooms without losing an open selection o
   await expect(button(page,'Manage rooms')).toHaveCount(0);
   await expect(button(page,'Room settings')).toHaveCount(0);
 });
+for (const [mode,width] of [['free',390],['notify',1366],['approval',390]]) {
+  test('New Deploy room keeps '+mode+' policy through reload and real booking at '+width,async({page})=>{
+    const {DatabaseSync}=await import('node:sqlite');
+    const {Suite}=await import('../server/suite.mjs');
+    const db=new DatabaseSync(':memory:');
+    const sql={exec(query,...args){
+      const result=db.prepare(query).all(...args);
+      result.toArray=()=>result.slice();
+      return result;
+    }};
+    try {
+      const admin=person('admin'), owner=person('power');
+      const env={ADMIN_EMAILS:admin.email+',another@gsps.edu.sg'};
+      const backend=(user,op='state',body)=>new Suite(sql,env).run('venues',op,user,body);
+      const selected={id:randomUUID(),unit:'S1',name:'Project space'};
+      const sibling={...selected,id:randomUUID(),unit:'S2'};
+      db.exec('CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
+      sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({venues:[selected,sibling]}));
+      backend(admin,'members',{expectedActor:admin.email,revision:backend(admin).access.revision,
+        operation:'add',role:'power',emails:owner.email});
+      await page.setViewportSize({width,height:850});
+      const {as}=await fixture(page,'admin',[],{backend,today:'2099-04-07'});
+      const dialog=page.getByRole('dialog');
+      const edit=async()=>{
+        await button(page,'Room settings').click();
+        await button(page.getByRole('row').filter({hasText:'S1'}),'Edit').click();
+      };
+      await edit();
+      await dialog.getByLabel('Open for bookings').selectOption('Yes');
+      const owners=dialog.getByLabel('Room ownership',{exact:true});
+      if (mode!=='free') {
+        await owners.selectOption('assigned');
+        await dialog.getByLabel(owner.email).check();
+        await dialog.getByLabel('Booking policy').selectOption(mode);
+      }
+      await button(dialog,'Save changes').click();
+      await expect(dialog).toHaveCount(0);
+      await page.reload();
+      await edit();
+      await expect(owners).toHaveValue(mode==='free'?'none':'assigned');
+      if (mode!=='free') await expect(dialog.getByLabel('Booking policy')).toHaveValue(mode);
+      const rooms=backend(admin).data.rooms;
+      expect(rooms.find(r=>r.id===sibling.id).enabled).toBe(false);
+      expect(rooms.find(r=>r.id===selected.id).enabled).toBe(true);
+      await as('user');
+      const purpose='Set up twelve tables';
+      await cells(page,selected).nth(6).click();
+      await page.getByLabel('Purpose or preparation').fill(purpose);
+      await button(page,'Review booking').click();
+      await button(dialog,mode==='approval'?'Request approval':'Save').click();
+      await expect(dialog).toHaveCount(0);
+      const booking=backend(admin).data.bookings[0];
+      expect(booking).toMatchObject({room:selected.id,purpose,status:mode==='approval'?'Pending':'Confirmed'});
+      if (mode==='free') expect(backend(owner).data.bookings[0].purpose).toBeUndefined();
+      else {
+        await as('power');
+        await button(page,mode==='approval'?'Approvals':'Owner notices').click();
+        await expect(page.locator('main')).toContainText(purpose);
+      }
+    } finally {db.close();}
+  });
+}
