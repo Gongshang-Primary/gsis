@@ -63,17 +63,16 @@ function instructionTable(draft, starts, changed) {
   return wrap;
 }
 
-// Rebuild lesson previews after a start date change. Keep only exact dated
-// keys that still belong to the selection and the current reporting role.
+// Rebuild lesson previews after a start date change. Retain dated drafts
+// within the reporting role, even when temporarily outside the range.
 // Never reuse the general note, reviewed timetable or colleague availability.
-export function retainedReview(review,first,last,canReview) {
+export function retainedReview(review,canReview) {
   if (!review) return {};
-  const included=(day,address)=>day>=first && day<=last && canReview(day,address);
   const lessons=map=>new Map([...(map || [])].filter(([key])=>{
     const [day,address]=JSON.parse(key);
-    return included(day,address);
+    return canReview(day,address);
   }));
-  const personal=new Map([...(review.personal || [])].filter(([,item])=>included(item.date,item.email)));
+  const personal=new Map([...(review.personal || [])].filter(([,item])=>canReview(item.date,item.email)));
   const generalCleared=!!(review.general?.trim() || review.generalCleared);
   return {omit:review.omit===true,notes:lessons(review.notes),choices:lessons(review.choices),personal,generalCleared};
 }
@@ -87,6 +86,8 @@ function planRows(drafts, omitNotes) {
       const pick = selected.find(row => row.period === period);
       if (!text && !pick) continue;
       const item = {date, email, period, lessonId:id, lessonDetails:lessonDetails(lesson)};
+      if (lesson.review) item.review = lesson.review;
+      if (pick?.colleagueReview) item.colleagueReview = pick.colleagueReview;
       if (text) item.text = text;
       if (pick) item.staffId = pick.staffId;
       if (pick?.combine) Object.assign(item,{combine:true,combineDetails:pick.combineDetails});
@@ -106,7 +107,8 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
   const notes = memory.notes ??= new Map();
   const choices = memory.choices ??= new Map();
   const personal = memory.personal ??= new Map();
-  const lessonKey = (day,address,row) => JSON.stringify([day,address,row.id,row.period,...lessonDetails(row),row.shared===true]);
+  const lessonKey = (draft,row) => JSON.stringify([draft.date,draft.email,row.id,row.period,
+    draft.staffId,lessonDetails(row),row.shared===true,row.review]);
 
   function reset() {
     ticket++;
@@ -132,7 +134,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     const drafts = memory.drafts;
     function remember() {
       for (const row of active.lessons) {
-        const key = lessonKey(active.date,active.email,row);
+        const key = lessonKey(active,row);
         if (active.notes.get(row.period)?.trim()) notes.set(key,active.notes.get(row.period));
         else notes.delete(key);
       }
@@ -236,7 +238,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     }
 
     function describe() {
-      const names = (active?.selected || []).map(pick => {
+      const names = (active?.selected || []).filter(pick=>validChoice(active,pick)).map(pick => {
         const colleague = active.colleagues.find(person => person.id === pick.staffId);
         return 'P' + pick.period + ' · ' + (colleague?.name || 'Colleague') + (pick.combine ? ' (combine)' : '');
       });
@@ -249,6 +251,42 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       if (memory.omit) summary.append(el('div','All instructions and general notes are excluded. Relief choices are unchanged. Select No relief instructions again to include matching text.'));
     }
 
+    // A fresh review can invalidate every lesson reference. Keep the author's
+    // text separate from editable instructions and never rebind a proposal.
+    function earlierDrafts() {
+      if (!active.staffId) return;
+      const current = new Set(active.lessons.map(row=>lessonKey(active,row)));
+      const earlier = el('details');
+      const keys = [];
+      for (const key of new Set([...notes.keys(),...choices.keys()])) {
+        const [day,address,,period,staff,details] = JSON.parse(key);
+        if (day!==active.date || address!==active.email || staff!==active.staffId ||
+            !input.periods?.includes(period) || current.has(key)) continue;
+        keys.push(key);
+        earlier.append(el('strong','P'+period+' · '+savedLessonLabel(details)));
+        if (notes.has(key)) {
+          const original = el('p',notes.get(key));
+          original.style.whiteSpace = 'pre-wrap';
+          original.style.overflowWrap = 'anywhere';
+          earlier.append(original);
+        }
+        if (choices.has(key)) earlier.append(el('p','Choose a colleague again.'));
+      }
+      if (!keys.length) return;
+      earlier.prepend(el('summary','Earlier instructions excluded'),
+        el('p','The lesson changed or your review expired. Check each lesson before copying any text into the new review.'));
+      earlier.append(button('Discard earlier drafts',()=>{
+        if (!window.confirm('Discard these earlier drafts for this teacher and date?')) return;
+        for (const key of keys) {
+          notes.delete(key);
+          choices.delete(key);
+        }
+        earlier.remove();
+        describe();
+      }));
+      content.append(earlier);
+    }
+
     function draw() {
       own.hidden = !active.lessons.length;
       submit.disabled = false;
@@ -256,6 +294,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       if (active.lessons.some(l=>l.shared))
         status.append(el('p','Shared lessons need cover only when all their teachers are confirmed absent. Each teacher can add instructions. Choose one colleague per shared period.'));
       content.replaceChildren();
+      earlierDrafts();
       if (active.lessons.length) content.append(instructionTable(active, starts, remember));
       describe();
     }
@@ -266,10 +305,12 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       const day = date.value;
       const key = day + '|' + address;
       active = undefined;
-      individual.value = personal.get(key)?.text || '';
+      individual.disabled = true;
+      individual.value = '';
       individualCount.update();
       individual.oninput = () => {
-        if (individual.value.trim()) personal.set(key,{date:day,email:address,text:individual.value});
+        if (individual.value.trim()) personal.set(key,{date:day,email:address,text:individual.value,
+          ...(active?.staffId && {reviewedStaff:active.staffId})});
         else personal.delete(key);
       };
       override.style.display = multiple || personal.has(key) ? '' : 'none';
@@ -286,6 +327,9 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
         } catch {
           if (ticket !== current) return;
           drafts.delete(key);
+          individual.disabled = false;
+          individual.value = personal.get(key)?.reviewedStaff ? '' : personal.get(key)?.text || '';
+          individualCount.update();
           describe();
           status.textContent = 'Lessons unavailable. You can still submit the absence without instructions.';
           content.append(button('Try again', load));
@@ -294,16 +338,26 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
         }
       }
       if (ticket !== current) return;
+      const previous = personal.get(key);
+      const changedTeacher = previous?.reviewedStaff && previous.reviewedStaff !== result.staffId;
+      individual.disabled = false;
+      individual.value = changedTeacher ? '' : previous?.text || '';
+      individualCount.update();
+      if (changedTeacher) result.message = 'This teacher changed. The earlier personal note is excluded. Check the name and enter a new note if needed.';
       active = {
         email:address, date:day, staffId:result.staffId, name:result.name || people.find(p => p.email === address)?.name || address,
         lessons:[...(result.lessons || [])].sort((a,b) => a.period - b.period),
         colleagues:result.colleagues || [], message:result.message, notes:new Map(), selected:[],
       };
       for (const row of active.lessons) {
-        const id = lessonKey(day,address,row);
+        const id = lessonKey(active,row);
         const text = notes.get(id);
         if (text) active.notes.set(row.period,text);
-        if (choices.has(id)) active.selected.push(choices.get(id));
+        const pick = choices.get(id);
+        if (pick?.colleagueReview && pick.colleagueReview !== active.colleagues.find(c=>c.id===pick.staffId)?.review) {
+          active.message = 'A colleague changed or is no longer available. Choose a colleague again.';
+          choices.delete(id);
+        } else if (pick) active.selected.push(pick);
       }
       drafts.set(key, active);
       draw();
@@ -318,7 +372,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
           if (ticket !== current || !panel.isConnected) throw Error('Review the absence again.');
           const updated = result.lessons || [];
           if (updated.length !== draft.lessons.length || draft.lessons.some(row =>
-            !updated.some(next => lessonKey(date,email,next) === lessonKey(date,email,row))))
+            !updated.some(next => lessonKey({...result,date,email},next) === lessonKey(draft,row))))
             throw Error('The timetable has changed. Review the absence again.');
           draft.colleagues = result.colleagues || [];
           return result;
@@ -328,7 +382,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
           draft.selected = picks;
           panel.dispatchEvent(new Event('input',{bubbles:true}));
           for (const row of draft.lessons) {
-            const id = lessonKey(date,email,row);
+            const id = lessonKey(draft,row);
             const pick = picks.find(pick=>pick.period===row.period);
             if (pick) choices.set(id,pick);
             else choices.delete(id);
@@ -346,7 +400,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
         const [day,address,,period] = JSON.parse(key);
         if (!included(day,address) || !input.periods?.includes(period)) return false;
         const draft = drafts.get(day+'|'+address);
-        return !draft?.lessons.some(row => lessonKey(day,address,row) === key);
+        return !draft?.lessons.some(row => lessonKey(draft,row) === key);
       };
       if (input.reliefRequired !== false && !memory.omit && [...notes.keys()].some(unreviewed) &&
           !window.confirm('Some unsaved notes have no matching lesson in this review. Submit without those notes?')) return;
@@ -360,7 +414,14 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       }
       const plan = planRows(drafts,memory.omit);
       const generalNote = !memory.omit && general.value.trim();
-      const generalNotes = memory.omit ? [] : [...personal.values()].filter(row=>included(row.date,row.email));
+      const generalNotes = [];
+      if (!memory.omit) for (const row of personal.values()) {
+        if (!included(row.date,row.email)) continue;
+        const reviewed = drafts.get(row.date+'|'+row.email);
+        if (row.reviewedStaff && row.reviewedStaff !== reviewed?.staffId) {
+          if (!window.confirm('A dated note no longer matches a reviewed teacher. Submit without that note?')) return;
+        } else generalNotes.push(row);
+      }
       panel.inert = submit.disabled = true;
       try {
         await commit({...input, ...(memory.omit ? {instructionsNA:true} : {}),

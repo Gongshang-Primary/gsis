@@ -1,3 +1,4 @@
+import {reviewItems} from './reviewed-plan.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -40,7 +41,12 @@ function fixture(t) {
 test('Preview gives full timetable for eligible colleagues and limits choices to the selected lessons',t=>{
   const {sql}=fixture(t);
   const view=arrangementPreview(sql,user('teacher'),report);
-  assert.deepEqual(view,{name:'teacher',staffId:'teacher',lessons:[2,3].map(period=>({period,id:'one',subject:'Math',className:'2A',venue:'Hall'})),
+  const visible = structuredClone(view);
+  for (const row of [...visible.lessons,...visible.colleagues]) {
+    assert.match(row.review,/^[0-9a-f-]{36}$/);
+    delete row.review;
+  }
+  assert.deepEqual(visible,{name:'teacher',staffId:'teacher',lessons:[2,3].map(period=>({period,id:'one',subject:'Math',className:'2A',venue:'Hall'})),
     colleagues:[{id:'peer',name:'peer',lessons:[2,5].map(period=>({id:'two',period,subject:'Art',className:'3B',venue:''})),available:[3],combine:[2]}]});
   assert.doesNotThrow(()=>checkPlan(view,[{lessonId:'one',period:2,staffId:'peer',combine:true},
     {lessonId:'one',period:3,staffId:'peer'}]));
@@ -97,7 +103,7 @@ test('removing a shared member with the same label retires proposals, requests a
   const item={date,email:actor.email,lessonId:'one',period:3,staffId:'peer',text:'Read both groups',
     lessonDetails:lessonDetails(preview.lessons[0])};
   const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
-    absenceEntry:{date,alias:actor.email,periods:[3],plan:[item]}});
+    absenceEntry:{date,alias:actor.email,periods:[3],plan:reviewItems(sql,actor,[item])}});
   const {id}=saved.rows.find(row=>row.email===actor.email);
   const confirmed=suite.run('roster','save',admin,{expectedActor:admin.email,revision:saved.revision,
     data:{confirmRelief:{id,date,staffId:'teacher',periods:[3],confirmed:true}}});
@@ -164,7 +170,7 @@ test('Lesson text belongs only to the selected teacher, period and date',t=>{
   const aliases=[user('teacher').email,user('peer').email];
   const item={date,email:aliases[0],period:3,lessonId:'one',text:'Read chapter 2'};
   const result=suite.run('roster','report',admin,{expectedActor:admin.email,revision:0,
-    requestId:crypto.randomUUID(),absenceEntry:{date,alias:aliases[0],aliases,periods:[3],plan:[item]}});
+    requestId:crypto.randomUUID(),absenceEntry:{date,alias:aliases[0],aliases,periods:[3],plan:reviewItems(suite.sql,admin,[item],aliases)}});
   assert.equal(result.rows.find(r=>r.email===aliases[0]).plan[0].text,item.text);
   assert.deepEqual(result.rows.find(r=>r.email===aliases[0]).plan[0].lessonDetails,['Math','2A','Hall','']);
   assert.equal(result.rows.find(r=>r.email===aliases[1]).plan,undefined);
@@ -214,7 +220,7 @@ test('lesson text and arrangements stay scoped to the original teacher and date 
     const entry={date,alias:teacher.email,periods:[period]};
     const save=(revision,absenceEntry,before)=>suite.run('roster','report',admin,{
       expectedActor:admin.email,revision,requestId:crypto.randomUUID(),absenceEntry,before});
-    const saved=save(i*2,{...entry,plan:[{date,email:teacher.email,lessonId:'one',period,staffId:'peer',text:'Lesson only'}]});
+    const saved=save(i*2,{...entry,plan:reviewItems(suite.sql,admin,[{date,email:teacher.email,lessonId:'one',period,staffId:'peer',text:'Lesson only'}])});
     const row=saved.rows.find(r=>r.email===teacher.email && r.date===date);
     assert.equal(row.plan[0].staffId,'peer');
     const moved=save(saved.revision,{...entry,id:row.id,...change},row);
@@ -226,6 +232,7 @@ test('unchanged IDs cannot transfer notes or combinations to changed lessons aft
   const {suite,day,data,sql}=fixture(t), actor=user('teacher');
   const item={date,email:actor.email,period:2,lessonId:'one',text:'At the hall',staffId:'peer',combine:true,
     lessonDetails:['Math','2A','Hall',''],combineDetails:['two','Art','3B','','']};
+  reviewItems(sql,actor,[item]);
   const send=()=>suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
     absenceEntry:{date,alias:actor.email,periods:[2],plan:[item]}});
   day.lessons[0].venue='New venue';
@@ -246,7 +253,7 @@ for (const changed of [false,true]) test('SMC only forwards reviewed teaching te
   const plan=[2,3].map(period=>({date,email:actor.email,period,lessonId:'one',text:'Read chapter '+period,
     lessonDetails:['Math','2A','Hall','']}));
   const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
-    absenceEntry:{date,alias:actor.email,periods:[2,3],plan,generalNote:'Private note',otherReason:'Private reason'}});
+    absenceEntry:{date,alias:actor.email,periods:[2,3],plan:reviewItems(suite.sql,actor,plan),generalNote:'Private note',otherReason:'Private reason'}});
   const row=saved.rows.find(r=>r.email===actor.email);
   day.lessons[0].periods='2';
   day.lessons.push({...day.lessons[0],id:'new',periods:'3',className:'2B'});
@@ -261,7 +268,7 @@ function proposals(t,change=()=>{}) {
   const {sql,day,suite}=fixture(t), actor=user('teacher'), admin=user('admin','admin');
   const plan=[2,3].map(period=>({date,email:actor.email,period,lessonId:'one',staffId:'peer',combine:period===2}));
   const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
-    absenceEntry:{date,alias:actor.email,periods:[2,3],plan,generalNote:'Private note',otherReason:'Private reason'}});
+    absenceEntry:{date,alias:actor.email,periods:[2,3],plan:reviewItems(suite.sql,actor,plan),generalNote:'Private note',otherReason:'Private reason'}});
   const report=saved.rows.find(r=>r.email===actor.email);
   const data=readRoster(sql);
   change(data.days[date],data);
@@ -351,7 +358,7 @@ test('confirming the remaining period never links an older absence to this propo
   const plan=[2,3].map(period=>({date,email:actor.email,period,lessonId:'one',staffId:'peer',
     text:'Read chapter '+period,combine:period===2}));
   const saved=suite.run('roster','report',actor,{expectedActor:actor.email,revision:0,requestId:crypto.randomUUID(),
-    absenceEntry:{date,alias:actor.email,periods:[2,3],plan}});
+    absenceEntry:{date,alias:actor.email,periods:[2,3],plan:reviewItems(sql,actor,plan)}});
   const report=saved.rows.find(r=>r.email===actor.email);
   day.absences.push({id:'previous',staff:'teacher',periods:'2',individualRequests:true});
   writeRoster(sql,{...data,absenceCalendar:[report]});
@@ -618,10 +625,13 @@ function batchSchool(t,{indexed=false,coTeaching=false}={}) {
     const {id}=read().absenceCalendar.find(row=>row.email===aliases[i]);
     return run('save',admin,{data:{confirmRelief:{date,id,staffId,periods,confirmed:true}}});
   };
-  const plan=()=>aliases.flatMap((email,i)=>review(i).lessons.map(l=>({
+  const plan=()=>aliases.flatMap((email,i)=>{
+    const preview=review(i);
+    return preview.lessons.map(l=>({review:l.review,
     date,email,lessonId:l.id,period:l.period,lessonDetails:lessonDetails(l),text:'Group '+i+' P'+l.period,
-    ...(i===0 && l.period===2 && {staffId:'other'}),
-  })));
+    ...(i===0 && l.period===2 && {staffId:'other',colleagueReview:preview.colleagues.find(c=>c.id==='other').review}),
+    }));
+  });
   return {sql,day,data,review,read,save,plan,post,confirm,aliases,run};
 }
 
@@ -849,7 +859,7 @@ test('one teacher can be free on the next date while their local ID was absent o
     assert.deepEqual(read().absenceCalendar,[]);
   }
   post({date,alias:aliases[0],aliases,periods:[3]});
-  post({date:later,alias:aliases[0],periods:[3],plan:[{...choice,date:later}]});
+  post({date:later,alias:aliases[0],periods:[3],plan:reviewItems(sql,user('admin','admin'),[{...choice,date:later}])});
   const rows=read().absenceCalendar;
   assert.deepEqual(rows.filter(r=>r.date===date).map(r=>r.plan),[undefined,undefined]);
   assert.equal(rows.find(r=>r.date===later).plan[0].staffId,'peer');
@@ -862,7 +872,7 @@ test('P0 remains locked when editing the unstarted P16 instruction',t=>{
   const actor=user('teacher');
   const plan=[0,16].map(period=>({date,email:aliases[0],period,text:'Original '+period,
     lessonDetails:['Math','4A','Room',''],lessonId:'endpoints'}));
-  const [row]=post({date,alias:actor.email,periods:[0,16],plan},undefined,actor).rows;
+  const [row]=post({date,alias:actor.email,periods:[0,16],plan:reviewItems(sql,actor,plan)},undefined,actor).rows;
   const fresh=read();
   fresh.days[date].started='0';
   writeRoster(sql,fresh);
@@ -1137,4 +1147,106 @@ for (const gap of [false,true]) test('the report writer applies only a consecuti
   assert.equal(ctx.revision,gap ? revision : revision+1);
   assert.deepEqual(ctx.exchange,gap ? earlier : state(actor).exchange);
   assert.equal(ctx.data.absenceCalendar.length,0);
+});
+
+function reviewedBatch(f) {
+  return f.aliases.flatMap((email,i)=>{
+    const view=f.review(i);
+    return view.lessons.map(l=>{
+      const recipient=i===0 && l.period===2 && view.colleagues.find(c=>c.id==='other');
+      return {date,email,period:l.period,lessonId:l.id,lessonDetails:lessonDetails(l),
+        ...(l.review && {review:l.review}),text:'Instructions for '+i+' P'+l.period,
+        ...(recipient && {staffId:recipient.id,...(recipient.review && {colleagueReview:recipient.review})})};
+    });
+  });
+}
+function setBatchEmail(sql,id,email) {
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',?) WHERE staff=?",email,id);
+}
+function swapSharedClasses(f) {
+  const current=f.read();
+  const [a,b]=current.days[date].lessons;
+  [a.teachers,b.teachers]=[b.teachers,a.teachers];
+  f.run('save',user('admin','admin'),{data:{runs:[],published:{},...current}});
+}
+
+for (const indexed of [false,true]) {
+  for (const change of ['recipient login','absent teacher accounts','shared source classes'])
+    test('New batch rejects stale '+change+' across a fresh preview · indexed '+indexed,t=>{
+      const f=batchSchool(t,{indexed});
+      const prior=reviewedBatch(f);
+      assert.equal(prior.length,4);
+      assert.equal(prior[0].staffId,'other');
+      if (change==='recipient login') setBatchEmail(f.sql,'other',user('replacement').email);
+      if (change==='absent teacher accounts') {
+        setBatchEmail(f.sql,'teacher',f.aliases[1]);
+        setBatchEmail(f.sql,'peer',f.aliases[0]);
+      }
+      if (change==='shared source classes') swapSharedClasses(f);
+      const fresh=reviewedBatch(f);
+      assert.deepEqual(fresh.map(l=>l.lessonDetails),prior.map(l=>l.lessonDetails));
+      const before=f.read().absenceCalendar;
+      assert.throws(()=>f.save(prior),{status:409});
+      assert.deepEqual(f.read().absenceCalendar,before);
+      assert.equal(f.sql.exec("SELECT count(*) AS count FROM suite_history WHERE action='Report absence'")[0].count,0);
+      if (change==='recipient login') {
+        assert.equal(fresh[0].review,prior[0].review);
+        assert.notEqual(fresh[0].colleagueReview,prior[0].colleagueReview);
+      } else assert.notEqual(fresh[0].review,prior[0].review);
+      f.save(fresh);
+      const saved=f.read().absenceCalendar.filter(r=>r.date===date);
+      assert.equal(saved.length,2);
+      assert.ok(saved.every(r=>r.plan.length===2));
+      assert.doesNotMatch(JSON.stringify(saved.map(r=>r.plan)),/"review"|"colleagueReview"|@gsps/);
+    });
+
+  test('Successful pre-reference batch receipt replays after a directory change · indexed '+indexed,t=>{
+    const f=batchSchool(t,{indexed});
+    const admin=user('admin','admin'), requestId=crypto.randomUUID();
+    const entry={alias:f.aliases[0],aliases:f.aliases,date,periods:[2,3],plan:reviewedBatch(f)};
+    const post=absenceEntry=>f.run('report',admin,{revision:0,requestId,absenceEntry});
+    const saved=post(entry);
+    const original=f.read().absenceCalendar;
+    // Model an older, already committed wire request. Its stored result stays
+    // verified. Never allow a replay to rebind the selected colleague.
+    const legacy={...entry,plan:entry.plan.map(({review,colleagueReview,...item})=>item)};
+    const payload=JSON.stringify([0,legacy,null]);
+    f.sql.exec("UPDATE roster_report_receipts SET payload=json_set(payload,'$.payload',?) WHERE actor=? AND request=?",
+      payload,admin.email,requestId);
+    const links=()=>f.sql.exec('SELECT report,period,revision,detail FROM roster_arrangement_links ORDER BY report,period').toArray();
+    const initial=links();
+    assert.equal(initial.length,4);
+    setBatchEmail(f.sql,'other',user('replacement').email);
+    const replay=post(legacy);
+    assert.equal(replay.applied,saved.applied);
+    assert.deepEqual(f.read().absenceCalendar,original);
+    assert.deepEqual(links(),initial);
+    assert.equal(f.sql.exec("SELECT count(*) AS count FROM suite_history WHERE action='Report absence'")[0].count,1);
+    assert.throws(()=>post({...legacy,alias:'someone_else'}),{status:409});
+  });
+}
+
+test('A teacher specific note cannot follow an address to another teacher without a fresh review',t=>{
+  const f=batchSchool(t);
+  const email=f.aliases[0];
+  const note={date,email,text:'Instructions for this teacher',reviewedStaff:f.review(0).staffId};
+  const post=()=>f.post({date,alias:email,aliases:f.aliases,periods:[2,3],generalNotes:[note]});
+  setBatchEmail(f.sql,'teacher',f.aliases[1]);
+  setBatchEmail(f.sql,'peer',email);
+  assert.throws(post,{status:409});
+  assert.deepEqual(f.read().absenceCalendar,[]);
+  note.reviewedStaff=f.review(0).staffId;
+  const saved=post().rows.find(r=>r.email===email);
+  assert.equal(saved.generalNote,note.text);
+  assert.equal(Object.hasOwn(saved,'reviewedStaff'),false);
+});
+
+test('A new plan without lesson evidence or the selected account evidence needs review',t=>{
+  const f=batchSchool(t);
+  for (const field of ['review','colleagueReview']) {
+    const plan=reviewedBatch(f);
+    delete plan[0][field];
+    assert.throws(()=>f.save(plan),{status:409});
+    assert.deepEqual(f.read().absenceCalendar,[]);
+  }
 });

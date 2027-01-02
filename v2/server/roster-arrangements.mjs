@@ -16,6 +16,22 @@ const empty = message => ({name:'', lessons:[], colleagues:[], message});
 const schoolEmail = email => typeof email==='string' && email.length<=76 &&
   /^[a-z0-9][a-z0-9._-]*@gsps\.edu\.sg$/i.test(email);
 
+// A display label cannot identify the person or the class behind it.
+// Keep the private mapping in this school object only. Eviction requires
+// another preview, while a committed receipt always replays first.
+const draftReferences = new WeakMap();
+function draftReference(sql, scope) {
+  let refs = draftReferences.get(sql);
+  if (!refs) draftReferences.set(sql, refs = new Map());
+  const key = JSON.stringify(scope);
+  const prior = refs.get(key);
+  if (prior) return prior;
+  if (refs.size >= 16384) refs.delete(refs.keys().next().value);
+  const ref = crypto.randomUUID();
+  refs.set(key, ref);
+  return ref;
+}
+
 export function arrangementPreview(sql,user,input) {
   if (input.editProposals && !input.reportId) throw new Problem('Choose a saved report first.');
   return arrangementBatch(sql,user,input).review(input.email.toLowerCase(),input.editProposals===true);
@@ -83,6 +99,7 @@ export function arrangementBatch(sql,user,{date,email,periods:requested,reportId
   const starts=preferences(sql).timing.periodStarts;
   const project=providerAvailability(sql,data.absenceCalendar || [],profiles);
   const accounts=uniqueAccounts(profiles);
+  const identities = new Map(directory.map(p => [p.id, p.email]));
   const linked=new Set(directory.filter(p=>p.id && accounts.get(p.email)===p.id).map(p=>p.id));
   // A reported free period disqualifies a provider even if the timetable
   // has no lesson to confirm, including a dated STAPLER local identity.
@@ -122,12 +139,25 @@ export function arrangementBatch(sql,user,{date,email,periods:requested,reportId
     const demands=state.demands.filter(d=>selected.includes(d.period) && d.absentStaffIds.includes(staff.id));
     if (!demands.length) return empty('No lessons need relief for these periods.');
     const lessons=reviewedLessons(timetable,staff,demands);
+    if (!saved) {
+      for (const [index, lesson] of lessons.entries()) {
+        const demand = demands[index];
+        const sources = [...demand.absentStaffIds].sort().map(id => {
+          const source = timetable.rows.get(id)?.find(l => l.period === lesson.period);
+          return [id,identities.get(id),source?.id,source?.className,timetable.teams.get(source?.id)];
+        });
+        lesson.review = draftReference(sql, ['lesson',user.email,date,address,staff.id,
+          lesson.period,lesson.id,sources]);
+      }
+    }
     const colleagues=[];
     const affected=new Set(lessons.map(l=>l.period));
     for (const candidate of timetable.candidates) {
       const available=linked.has(staff.id) ? candidate.available.filter(p=>affected.has(p)) : [];
       const combine=candidate.combine.filter(p=>affected.has(p));
-      if (available.length || combine.length) colleagues.push({...candidate,available,combine});
+      if (available.length || combine.length) colleagues.push({...candidate,available,combine,
+        ...(!saved && {review:draftReference(sql,['colleague',user.email,candidate.id,
+          identities.get(candidate.id),linked.has(candidate.id)])})});
     }
     // A proposal on an earlier confirmation does not lock an unrelated
     // future period. A released period becomes editable on fresh review.

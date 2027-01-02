@@ -4,6 +4,10 @@ Reference build [dd51f4a2](https://github.com/Gongshang-Primary/gsis/tree/dd51f4
 
 ## Staff and duty workflows
 
+Report Absence follows the Classic lesson review and arrangements flow in `roster-update/public/roster-operations-ui.js`. In V2, the author can revisit each selected teacher and day, group adjacent matching lessons, enter optional instructions and choose cover by period. Keep arrangements returns to the draft. Only submission creates the report.
+
+In an open form, narrowing and restoring the dates retains matching notes and proposals within the reporter's permissions. The common note clears on a changed selection. Recheck the lesson and colleague before saving. A changed lesson or expired review can leave a separate read only copy of earlier instructions for the original teacher and date. A replacement account must choose afresh. See [draft recovery acceptance](ROSTER-ACCEPTANCE.md).
+
 1. **Report Absence** → select teacher chips within role scope → inclusive dates → relief choice → reason and conditional detail → select all, clear or toggle individual periods including free time → review without writing. Check a free period alone, a school closure, no baseline and overlapping reports. Open the overlap options to keep, shorten, merge or edit only where permitted.
    * Relief instructions → teacher → date → group consecutive matching lessons. Split on gaps and class, group or venue differences. Preserve each draft across switches. Test blank notes, No relief instructions, lesson text and a general note separately.
    * Own arrangements → partial name → refresh → select one teaching period → same column free slot for cover or eligible existing class for combination → remove or replace choice → Keep arrangements. Close without keeping and compare. Check a concurrent report and a now unavailable colleague. Leave remaining lessons for allocation. Check proposal state independently from report persistence and delivery.

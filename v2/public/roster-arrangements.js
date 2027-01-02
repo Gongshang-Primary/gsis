@@ -71,6 +71,7 @@ export function sameProposal(a,b) {
 export function validChoice(data,choice) {
   const colleague=data.colleagues.find(c=>c.id===choice.staffId);
   return data.lessons.some(l=>l.period===choice.period && (!choice.lessonId || l.id===choice.lessonId)) &&
+    (!choice.colleagueReview || choice.colleagueReview === colleague?.review) &&
     !!colleague?.[choice.combine ? 'combine' : 'available']?.includes(choice.period) &&
     (!choice.combineDetails || JSON.stringify(choice.combineDetails)===JSON.stringify(combinationDetails(colleague,choice.period)));
 }
@@ -252,6 +253,7 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
             const b=button(combine && text ? text : '',()=>{
               if (chosen) choices.delete(p);
               else choices.set(p,{period:p,lessonId:active.id,staffId:c.id,
+                ...(c.review && {colleagueReview:c.review}),
                 ...(combine ? {combine:true,combineDetails:combinationDetails(c,p)} : {})});
               draw();
               const target=table.tBodies[0].rows[visible.indexOf(c)+1].cells[p+1].querySelector('button');
@@ -279,7 +281,9 @@ export function arrangements({date,name,starts,load,selected=[],savedChoices,onK
     scroll.scrollTop=top;
     scroll.scrollLeft=left;
     summary.replaceChildren();
-    if (!visible.length && lessons.length) summary.append(el('span',query ? 'No matching colleagues.' : 'No eligible colleagues.'));
+    if (!visible.length && lessons.length) summary.append(el('span',query
+      ? 'No matching colleagues. Clear the search and try again.'
+      : 'No eligible colleagues. Refresh availability. Ask the duty team to check Available periods in Staff for this date. Free cover also needs a unique school account for each teacher in Contacts. Apply R does not set availability.'));
     keep.disabled=!!original && !lessons.some(l=>!sameProposal(original.get(l.period),choices.get(l.period)));
     for (const choice of [...choices.values()].sort((a,b)=>a.period-b.period)) {
       const colleague=colleagues.find(c=>c.id===choice.staffId);

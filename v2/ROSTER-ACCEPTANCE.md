@@ -1,5 +1,14 @@
 # Roster release acceptance
 
+## Report Absence draft recovery · 2 January 2027 SGT
+
+Use synthetic records only. Select two teachers on two dates with shared periods P2 and P3. Give one teacher a dated note, grouped text and a free colleague for P2. Leave the second teacher blank. Temporarily narrow and restore the dates. Revisit each teacher. Check that only matching lessons and dated notes return. A common note must clear on a new selection.
+
+1. Change the colleague account, interchange the absent teachers or change which class each teacher covers while keeping the same display labels. A stale first submission must leave zero new reports. Try both storage formats.
+2. Start a new school object with the same data. Check Earlier instructions excluded under the same teacher and date. Editable lesson text and choices must be empty. A replacement teacher must see none of the earlier text. Verify discard, cancellation and deliberate omission.
+3. Drop the reply after a successful submission. Retry the same report. Check a single receipt and exactly one record per teacher and date. No colleague request should be sent.
+4. For Own arrangements, check a blank, zero and positive R against both empty and explicit availability. Confirm that a timetabled free period by itself is insufficient for a proposal. Keep school availability and R unchanged.
+
 ## Signed in review and recovery · 2 January 2027 SGT
 
 Dot 381A and 417A reopened V2 after the earlier sign in failure. The screen identified V2. Cloudflare independently reported version 180 from [PR 417](https://github.com/Gongshang-Primary/gsis/pull/417). Read the partial results below as hosted observations at 1363 by 936. They do not verify the later repairs.

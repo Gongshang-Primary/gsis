@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { Suite } from '../server/suite.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 import { emptyDay } from '../public/suite-roster-policy.js';
+import { reviewItems } from './reviewed-plan.mjs';
 
 const first='2099-01-05', second='2099-01-06';
 const origin='https://roster.test';
@@ -19,7 +20,8 @@ async function harness(page,{socket=false,incoming=false,confirmed=false,dropDec
     rows.toArray=()=>rows.slice();
     return rows;
   }};
-  const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  const start=storage=>new Suite(storage,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  let suite=start(sql);
   db.exec('CREATE TABLE publications(data TEXT); CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
   sql.exec('INSERT INTO contact_profiles VALUES(?,?)','teacher',
     JSON.stringify({directoryName:'Example',email:'teacher@gsps.edu.sg'}));
@@ -106,7 +108,8 @@ async function harness(page,{socket=false,incoming=false,confirmed=false,dropDec
     return route.fulfill({body,contentType:name.endsWith('.html')?'text/html':
       name.endsWith('.css')?'text/css':name.endsWith('.js')?'text/javascript':'image/png'});
   });
-  return {traffic,errors,read:()=>readRoster(sql),releaseReport:firstReport?.resolve,
+  return {sql,traffic,errors,read:()=>readRoster(sql),releaseReport:firstReport?.resolve,
+    restart(){suite=start({...sql});},
     close(){firstReport?.resolve();db.close();},
     reports:absenceCalendar=>writeRoster(sql,{...readRoster(sql),absenceCalendar}),
     report:(user,body)=>suite.run('roster','report',user,{expectedActor:user.email,expectedRole:user.role,requestId:crypto.randomUUID(),...body})};
@@ -505,8 +508,9 @@ test('View reads current instruction evidence privately through the scoped route
   try {
     f.reports([]);
     const teacher={email:'teacher@gsps.edu.sg',role:'user'};
-    f.report(teacher,{revision:0,absenceEntry:{alias:teacher.email,date:first,periods:[2,3],plan:[{
-      date:first,email:teacher.email,period:2,lessonId:'one',text:'Private lesson text'}]}});
+    const plan=reviewItems(f.sql,teacher,[{
+      date:first,email:teacher.email,period:2,lessonId:'one',text:'Private lesson text'}]);
+    f.report(teacher,{revision:0,absenceEntry:{alias:teacher.email,date:first,periods:[2,3],plan}});
     await page.goto(opener+'#absencesByDate');
     await page.locator('summary[aria-label^="Actions for"]').click();
     await manageClick(page,'View');
@@ -695,4 +699,126 @@ test('Narrowing an absence keeps exact matching dated instructions and an eligib
     expect(JSON.stringify(saved)).not.toMatch(/Removed|original range/);
     expect(f.errors).toEqual([]);
   } finally { f.close(); }
+});
+
+for (const change of ['recipient','teachers','shared source','restart'])
+  test('New batch review cannot revive a stale proposal after changing '+change,async({page})=>{
+    const f=await harness(page,{batch:true});
+    page.on('dialog',dialog=>dialog.accept());
+    try {
+      await page.goto(opener+'#Report');
+      const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+      const click=name=>page.getByRole('button',{name,exact:true}).click();
+      const review=()=>click("I'm not available during the above selected periods");
+      for (const name of ['teacher','second']) {
+        await alias.fill(name);
+        await alias.press('Enter');
+        await expect(alias).toHaveValue('');
+      }
+      for (const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+      await review();
+      const text=page.getByLabel('Instructions for P2 to P3');
+      const person=page.getByLabel('Absent teacher',{exact:true});
+      await text.fill('Applies only to 2A');
+      const personal=page.getByLabel('Note for this teacher and date',{exact:true});
+      await personal.fill('Only the first teacher');
+      await click('Own arrangements');
+      await click('P2 · Math · 2A + 2B · Hall');
+      await click('Cover by Free Example · P2');
+      await click('Keep arrangements');
+      await expect(page.locator('.review-summary')).toContainText('Free Example');
+      if (change==='restart') f.restart();
+      if (change==='recipient')
+        f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email','replacement@gsps.edu.sg') WHERE staff='free'");
+      if (change==='teachers')
+        f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',CASE staff WHEN 'teacher' THEN 'second@gsps.edu.sg' ELSE 'teacher@gsps.edu.sg' END) WHERE staff IN ('teacher','second')");
+      if (change==='shared source') {
+        const current=f.read();
+        const [a,b]=current.days[first].lessons;
+        [a.teachers,b.teachers]=[b.teachers,a.teachers];
+        writeRoster(f.sql,current);
+      }
+      // Reopening this exact selection must not associate a stale pick
+      // with current proof just because the ID and period still match.
+      await person.selectOption('second@gsps.edu.sg');
+      await expect(text).toHaveValue('');
+      await expect(personal).toHaveValue('');
+      await expect(page.getByText('Earlier instructions excluded')).toHaveCount(0);
+      await person.selectOption('teacher@gsps.edu.sg');
+      await expect(text).toHaveValue(change==='recipient'?'Applies only to 2A':'');
+      await review();
+      await expect(text).toHaveValue(change==='recipient'?'Applies only to 2A':'');
+      await expect(personal).toHaveValue(change==='teachers'?'':'Only the first teacher');
+      const earlier=page.getByText('Earlier instructions excluded');
+      if (change==='restart' || change==='shared source') {
+        await earlier.click();
+        await expect(page.getByText('Applies only to 2A',{exact:true})).toHaveCount(2);
+        await expect(text).toHaveValue('');
+        await click('Discard earlier drafts');
+        await expect(earlier).toHaveCount(0);
+      } else await expect(earlier).toHaveCount(0);
+      await expect(page.locator('.review-summary')).not.toContainText('P2 · Free Example');
+      await click('Own arrangements');
+      await click('Refresh availability');
+      await expect(page.getByRole('button',{name:'Refresh availability'})).toBeEnabled();
+      await expect(page.locator('.arrange-chosen')).toHaveCount(0);
+      await click('Close arrangements');
+      expect(f.read().absenceCalendar).toEqual([]);
+      expect(f.errors).toEqual([]);
+    } finally { f.close(); }
+  });
+
+test('Two dated lesson drafts survive a temporary change to the report start date',async({page})=>{
+  const f=await harness(page,{batch:true,separateRooms:true});
+  page.on('dialog',dialog=>dialog.accept());
+  try {
+    await page.goto(opener+'#Report');
+    const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+    for(const name of ['teacher','second']){
+      await alias.fill(name);
+      await alias.press('Enter');
+      await expect(alias).toHaveValue('');
+    }
+    const end=page.getByLabel('End date',{exact:true});
+    const day=page.getByLabel('Absence date',{exact:true});
+    const start=async value=>{
+      await page.getByLabel('Start date',{exact:true}).fill(value);
+      await page.waitForURL(new RegExp('date='+value));
+    };
+    const review=()=>page.getByRole('button',{name:"I'm not available during the above selected periods",exact:true}).click();
+    const lesson=page.getByLabel('Instructions for P2 to P3');
+    const personal=page.getByLabel('Note for this teacher and date');
+    const general=page.getByLabel('General note for this absence');
+    await end.fill(second);
+    for(const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+    await review();
+    await lesson.fill('Monday lesson');
+    await personal.fill('Monday note');
+    await general.fill('Entire range');
+    await day.selectOption(second);
+    await expect(lesson).toHaveValue('');
+    await lesson.fill('Tuesday lesson');
+    await personal.fill('Tuesday note');
+    await start(second);
+    await review();
+    await expect(lesson).toHaveValue('Tuesday lesson');
+    await expect(general).toHaveValue('');
+    await start(first);
+    await end.fill(second);
+    await review();
+    await expect(lesson).toHaveValue('Monday lesson');
+    await expect(personal).toHaveValue('Monday note');
+    await day.selectOption(second);
+    await expect(lesson).toHaveValue('Tuesday lesson');
+    await expect(personal).toHaveValue('Tuesday note');
+    f.releaseReport();
+    await page.getByRole('button',{name:'Submit absence',exact:true}).click();
+    await expect.poll(()=>f.read().absenceCalendar.length).toBe(4);
+    for(const row of f.read().absenceCalendar) {
+      const own=row.email==='teacher@gsps.edu.sg', name=row.date===first?'Monday':'Tuesday';
+      expect(row.generalNote).toBe(own ? name+' note' : undefined);
+      expect(row.plan?.map(item=>item.text)).toEqual(own ? [name+' lesson',name+' lesson'] : undefined);
+    }
+    expect(f.errors).toEqual([]);
+  } finally {f.close();}
 });
