@@ -1,3 +1,4 @@
+import {whatsapp} from '../server/wa.mjs';
 import {writeRoster} from '../server/suite-roster-storage.mjs';
 import {test,expect} from '@playwright/test';
 import {fileURLToPath} from 'node:url';
@@ -16,6 +17,15 @@ async function open(page,category,hash='assignRelief') {
     if (/^[\w.-]+\.(js|css|html|svg)$/.test(name))
       return route.fulfill({path:fileURLToPath(new URL('../public/'+name,import.meta.url))});
     if (name==='api/state') return route.fulfill({json:{...fixture.state(),user:fixture.admin}});
+    if (name==='api/whatsapp' && ['summaryTimes','saveSummaryTimes'].includes(request.postDataJSON().operation)) {
+      const school={...fixture,env:{},ctx:{storage:{transactionSync:fn=>fn()}}};
+      try {
+        const json=await whatsapp(school,fixture.admin,request.postDataJSON(),()=>{throw Error('No provider');});
+        return route.fulfill({json});
+      } catch (error) {
+        return route.fulfill({status:error.status || 500,json:{error:error.message}});
+      }
+    }
     if (name==='api/save') {
       try {
         const data=request.postDataJSON().data;
@@ -166,5 +176,51 @@ test('Subject families persist without a Deploy catalogue and deleting one leave
   await save.click();
   await expect(d).toHaveCount(0);
   expect(read().policy.subjectFamilies.map(f=>f.name)).toEqual(['Chinese','Malay','Tamil']);
+  expect(errors).toEqual([]);
+});
+for(const width of [360,1280]) test('Duty checks are reviewed and saved independently at '+width,async({page})=>{
+  await page.setViewportSize({width,height:800});
+  const {sql,errors}=await open(page,null,'assignRelief');
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  const parent=page.getByRole('dialog',{name:/System config/});
+  await parent.getByRole('button',{name:'System rules'}).click();
+  const edit=parent.getByRole('button',{name:'Edit summary times'});
+  await edit.click();
+  const dialog=page.getByRole('dialog',{name:'Duty SMC WhatsApp summaries'});
+  const evening=dialog.getByLabel(/Previous evening/), morning=dialog.getByLabel(/^Morning/);
+  const review=dialog.getByRole('button',{name:'Review times'});
+  await expect(morning).toHaveValue('05:45, 06:00, 06:15');
+  await expect(dialog).toContainText('Automatic dispatch is off');
+  await dialog.getByText('Restore default summary times').click();
+  await expect(morning).toHaveValue('05:30, 05:45, 06:00, 06:15, 06:29');
+  await expect(evening).toHaveValue(/21:30$/);
+  await dialog.getByText('Cancel changes').click();
+  await edit.click();
+  await expect(morning).toHaveValue('05:45, 06:00, 06:15');
+  await morning.fill('06:30');
+  await review.click();
+  await expect(morning).toBeFocused();
+  await expect(morning).toHaveAttribute('aria-invalid','true');
+  await morning.fill('');
+  await evening.fill('21:45 16:05, 16:05');
+  await review.click();
+  await expect(evening).toBeFocused();
+  await evening.fill('21:45 16:05');
+  await review.click();
+  await expect(dialog).toContainText('16:05, 21:45');
+  await expect(dialog).toContainText('Morning · Off');
+  await dialog.getByText('Back to times').click();
+  await expect(evening).toHaveValue('21:45 16:05');
+  await review.click();
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1)).toBe(true);
+  await dialog.getByText('Save summary times').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(parent).toContainText('Saved for all dates');
+  await edit.click();
+  await expect(evening).toHaveValue('16:05, 21:45');
+  await expect(morning).toHaveValue('');
+  await dialog.getByText('Cancel changes').click();
+  await parent.getByText('Cancel',{exact:true}).click();
+  expect(sql.exec("SELECT status FROM wa_jobs WHERE name='Duty SMC summary times'").map(r=>r.status)).toEqual(['updated']);
   expect(errors).toEqual([]);
 });

@@ -828,3 +828,10 @@ With the local transport only, simulate a rejected evening summary and a manual 
 ### A duty update before its receipt
 
 Run the two session Worker case in tests/roster-live.spec.js. Hold only the HTTP response to No relief needed after the Worker accepts it. Check that the other session sees the saved choice and the first receives the new count. Return to auto and candidate buttons must remain disabled until the receipt arrives. Then restore the duty, combine classes and verify the exact saved sequence and count.
+
+
+## Duty SMC WhatsApp summary times
+
+1. Use synthetic dates and a provider stub. Check an old installation, Restore and cancel, invalid times, duplicates, empty lists, sorted review, stale revision, wrong role, saved readback and independent allocation rules at phone and desktop widths.
+2. Check the evening boundaries, year rollover, midnight, 06:29 and the separate 06:30 outcome. Require an operational teaching day and a current duty officer. Keep ordinary quiet hours and category gates. Expire custom checks by 30 minutes or the phase boundary.
+3. Stage a later job before upgrade with an uncertain linked retry. It must stay unsent. Verify a settled earlier attempt permits a genuine correction. Remove a check and verify queued jobs and retries for it cannot send. No real recipients.

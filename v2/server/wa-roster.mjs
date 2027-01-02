@@ -1,3 +1,4 @@
+import { summarySlot } from '../public/duty-summary-times.js';
 import { directions } from '../public/roster-notices.js';
 import { uuid } from './classes.mjs';
 import { configuredSchoolDay } from './suite-roster-days.mjs';
@@ -196,9 +197,12 @@ export const privateDutyReason = assigned => assigned
 
 // Keep reports inside their operating window, including jobs queued by
 // earlier releases. The final outcome is useful for the handover until 07:00.
-export function reportDeadline({date,templateKey,key,dueAt}) {
-  if (templateKey==='relief_evening' && Number.isFinite(dueAt))
-    return dayStart(local(dueAt).slice(0,10))+1290*minute;
+export function reportDeadline({date,templateKey,key,dueAt,scheduledSummary}) {
+  if (templateKey==='relief_evening' && Number.isFinite(dueAt)) {
+    const start = dayStart(local(dueAt).slice(0,10));
+    if (!scheduledSummary) return start+1290*minute;
+    return Math.min(dueAt+30*minute,start+1440*minute);
+  }
   if (templateKey==='relief_morning') return dayStart(date)+390*minute;
   if (key?.startsWith('roster:') && key.split(':')[2]==='final-outcome') return dayStart(date)+420*minute;
 }
@@ -266,10 +270,13 @@ function context(o) {
     if (used.has(key)) return;
     const quiet = clock >= 1290 || clock < 345;
     const dueAt =
-      quiet && !options.urgent && !options.lse?.reportId
+      quiet && !options.summaryState && !options.urgent && !options.lse?.reportId
         ? dayStart(today) + (clock >= 1290 ? 1440 + 345 : 345) * minute
         : now;
-    const expiresAt = options.expiresAt ?? reportDeadline({date,templateKey,key,dueAt}) ?? start + 1440 * minute;
+    const scheduledSummary = !!options.summaryState && !!o.smcSummaryTimes;
+    const deadline = reportDeadline({date,templateKey,key,dueAt,scheduledSummary});
+    const expiresAt = scheduledSummary ? Math.min(deadline,dueAt+30*minute) :
+      options.expiresAt ?? deadline ?? start + 1440 * minute;
     if (expiresAt <= dueAt) return;
     used.add(key);
     const fields = {
@@ -287,6 +294,7 @@ function context(o) {
       expiresAt,
       urgent: !!options.urgent,
       ...(options.summaryState && {summaryState:options.summaryState}),
+      ...(scheduledSummary && {scheduledSummary}),
       ...(options.lse ? { lse: options.lse } : {}),
 
       ...(options.ruleKey ? { ruleKey: options.ruleKey } : {}),
@@ -540,9 +548,8 @@ function rosterChange(c) {
 }
 // Classic evening preparation targets tomorrow in Singapore. Do not jump
 // over a closure or use the next record found in an incomplete calendar.
-export function eveningTarget(now) {
-  const clock=Math.floor((now-dayStart(local(now).slice(0,10)))/minute);
-  return clock>=960 && clock<1290 && clock%30===0 ? local(now+86400000).slice(0,10) : null;
+export function eveningTarget(now, times) {
+  return summarySlot('relief_evening',now,times) ? local(now+86400000).slice(0,10) : null;
 }
 
 function scheduled(c, o) {
@@ -653,8 +660,8 @@ function scheduled(c, o) {
       );
     return;
   }
-  const evening = date===eveningTarget(now) && (!o.nextSchoolDay || date===o.nextSchoolDay);
-  const morning = date === today && [345, 360, 375].includes(clock);
+  const evening = date===eveningTarget(now,o.smcSummaryTimes) && (!o.nextSchoolDay || date===o.nextSchoolDay);
+  const morning = date === today && summarySlot('relief_morning',now,o.smcSummaryTimes);
   if (!evening && !morning) return;
   const { totals, health,rows,demands } = currentDay(c);
   const peers=rows.filter(row=>row.origin==='peer' || row.origin==='mutual');

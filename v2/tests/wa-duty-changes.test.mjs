@@ -447,3 +447,56 @@ for (const outcome of ['accepted','rejected','uncertain']) test('An administrato
   assert.deepEqual(targets(changed),outcome==='uncertain' ? ['6580000004'] : ['6580000003','6580000004']);
   assert.deepEqual(targets(await f.tick('17:30')),[]);
 });
+
+for (const outcome of ['uncertain','accepted']) test('Queued while older dispatch logic was active, after linked retry '+outcome,async t=>{
+ const f=setup(t);
+ await f.tick('16:00','rejected');const [{id}]=f.sql.exec("SELECT id FROM wa_retry");
+ const admin={role:'admin',email:email('admin')};
+ await whatsapp(f.school,admin,{operation:'retry',expectedActor:admin.email,id,requestId:crypto.randomUUID()},()=>assert.fail());
+ const attempt=await f.tick('16:01',outcome==='uncertain');
+ assert.deepEqual(attempt.history,['rejected',outcome]);
+ f.assign('C','peer');
+ const due=at('16:30');
+ const [job]=rosterNotices({date,contacts:f.contacts,data:f.data,mode:'scheduled',now:due});
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(job.summaryState));
+ const digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+ job.summaryId='duty-summary:'+job.date+':'+encodeURIComponent(job.recipient.id)+':'+digest+':'+job.dueAt;
+ f.sql.exec("INSERT INTO wa_jobs(id,at,name,status,due,payload) VALUES(?,?,?,'queued',?,?)",job.summaryId,due,job.templateKey,due,JSON.stringify(job));
+ const now=due+61_000;t.mock.timers.setTime(now);
+ let attempts=0;
+ await dispatch(f.school,async()=>{attempts++;return Response.json({messages:[{id:crypto.randomUUID()}]});},now);
+ assert.equal(attempts,outcome==='accepted'?1:0,'History '+f.history().map(h=>h.status).join(', '));
+});
+test('Only an administrator with the current revision can change the two checks',async t=>{
+  const f=setup(t), admin={email:email('admin'),role:'admin'};
+  const send=()=>assert.fail('Saving cannot send');
+  const read={expectedActor:admin.email,operation:'summaryTimes'};
+  const state=await whatsapp(f.school,admin,read,send);
+  assert.deepEqual(state.smcSummaryTimes.morning,['05:45','06:00','06:15']);
+  const body={...read,operation:'saveSummaryTimes',revision:state.revision,
+    smcSummaryTimes:{evening:['21:29','16:04'],morning:['06:29']}};
+  await assert.rejects(whatsapp(f.school,{...admin,role:'power'},body,send),e=>e.status===403);
+  for(const times of [['16:00','16:00'],['15:59'],['24:00'],['17:0']])
+    await assert.rejects(whatsapp(f.school,admin,{...body,smcSummaryTimes:{evening:times,morning:[]}},send),e=>e.status===400);
+  const changed=await whatsapp(f.school,admin,body,send);
+  assert.deepEqual(changed.smcSummaryTimes.evening,['16:04','21:29']);
+  assert.equal(changed.enabled,state.enabled);
+  assert.equal(changed.revision,state.revision+1);
+  await assert.rejects(whatsapp(f.school,admin,body,send),e=>e.status===409);
+  assert.deepEqual(targets(await f.tick('16:00')),[]);
+  assert.deepEqual(targets(await f.tick('16:04')),['6580000003']);
+  assert.deepEqual(targets(await f.tick('21:29')),[]);
+  f.assign('C','peer');
+  assert.deepEqual(targets(await f.tick('06:29')),['6580000003']);
+});
+
+test('Early and late checks stay on the intended date and expire within thirty minutes',t=>{
+  const f=setup(t);
+  const smcSummaryTimes={evening:['21:29','21:30','23:59'],morning:['00:00','06:29']};
+  for (const [time,end] of [['21:29','21:59'],['21:30','22:00'],['23:59','00:00'],['00:00','00:30'],['06:29','06:30']]) {
+    const [job]=rosterNotices({mode:'scheduled',smcSummaryTimes,contacts:f.contacts,date,data:f.data,now:at(time)});
+    assert.equal(job.dueAt,at(time));
+    assert.equal(job.expiresAt,at(end));
+    assert.equal(job.recipient.id,'S');
+  }
+});

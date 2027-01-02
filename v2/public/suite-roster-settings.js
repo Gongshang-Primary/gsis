@@ -1,3 +1,4 @@
+import { editSummaryTimes } from './duty-summary-editor.js';
 import {subjectSettings} from './roster-subject-settings.js';
 import { defaultPeerCutoff } from './roster-peer-clock.js';
 import { reliefPeriods,settingsPeriods } from './roster-periods.js';
@@ -481,6 +482,8 @@ export function editSetting(day, save, defaultsOnly = false,ctx={}) {
       );
     }
     renderRestrictions();
+    const summaryStatus = el('p','All dates. Save these times separately from allocation rules.');
+    summaryStatus.setAttribute('role','status');
     body.replaceChildren(
       el('h3', 'Before allocation'),
       defaultsOnly
@@ -488,6 +491,8 @@ export function editSetting(day, save, defaultsOnly = false,ctx={}) {
         : field('Started periods on ' + day.date, day.started, (v) => (day.started = v), {
             placeholder: '0-3,6',
           }),
+      !readonly && ctx.whatsapp ? group('Duty SMC WhatsApp summaries',summaryStatus,
+        button('Edit summary times',()=>editSummaryTimes(ctx,summaryStatus))) : '',
       group('Colleague requests',
         field('Reservation cutoff in Singapore',policy.peerCutoff ?? defaultPeerCutoff,
           v=>{policy.peerCutoff=v;},{type:'time',required:true}),
