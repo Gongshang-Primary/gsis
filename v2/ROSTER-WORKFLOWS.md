@@ -385,3 +385,6 @@ The applied timetable becomes visible immediately. Released relief stays on the 
 ### Split lessons with existing relief
 
 Keep the original card for one part of the lesson. Keep the same teachers, class and subject across the original periods. Apply checks the complete split against the previous timetable. Different rooms appear separately in the request details. Review any changed room or freed period before Daily Notify. A split alone does not give a teacher a second relief charge.
+### Duty notice retries
+
+Daily Notify follows the Admin retry for that exact duty notice. A sending or uncertain attempt holds further sends for that teacher and date, even after a timetable change. Check the delivery evidence before taking action. A completed notice shows the recorded masked destination. If another send is eligible after a rejection, compare the previous and current masks before sending.

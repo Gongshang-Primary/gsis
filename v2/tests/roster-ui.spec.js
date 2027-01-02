@@ -64,6 +64,7 @@ async function open(page, role, suffix, selected = date) {
       ctx.data.absenceCalendar = [{date,email:'example@gsps.edu.sg',leaveSchoolEarly:true}];
       ctx.absenceContacts = [{id:'a',email:'example@gsps.edu.sg',name:'Example A'}];
       const timingHeld = location.search.includes('bells=1');
+      const failed = location.search.includes('failed=1');
       const summary = timingHeld ? 'P2 Art 3A · Earlier 08:00 to 08:30 · Now 08:10 to 08:30' : 'Cancelled P2 Art 3A';
       const review = {staff:'b',name:'Example B',recipient:'•••• 9999',template:'relief_updated',summary};
       ctx.whatsapp = async (op,body) => {
@@ -76,7 +77,8 @@ async function open(page, role, suffix, selected = date) {
         }
         if (op === 'dailyNotices') return { enabled:true, publication:'release', knownRelease:true,
           messages:[{id:'b',name:review.name,recipient:review.recipient,summary,review,
-            periods:timingHeld?['P2 Art 3A']:[],timingHeld,canSend:true,status:'No send recorded',reviewId:'review-b'},
+            periods:timingHeld?['P2 Art 3A']:[],timingHeld,canSend:true,status:'No send recorded',reviewId:'review-b',
+            ...(failed && {status:'failed',previousRecipient:'•••• 4444',review:null})},
           {id:'c',name:'Example C',recipient:'•••• 1111',periods:['P2 Art 3A'],canSend:false,status:'uncertain'},
           {id:'a',name:'Example A',recipient:'•••• 2222',periods:['P4 Art 4A'],acknowledged:true,canSend:false,status:'accepted'},
           {id:'d',name:'External D',recipient:'',periods:['P3 EL 5A'],canSend:false,needsPrivateLink:true,
@@ -296,6 +298,21 @@ test('Staff can search the released timetable and no draft controls or prior res
   await page.locator('input[type=date]').first().fill('2027-01-05');
   await expect(page.getByText('Timetable not yet available for this date.')).toBeVisible();
   await expect(page.locator('main')).not.toContainText('Studio');
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('Daily Notify distinguishes a failed destination from the proposed number',async ({page})=>{
+  await page.setViewportSize({width:360,height:780});
+  const errors=await open(page,'admin','&failed=1#dailyNotify');
+  await page.getByRole('button',{name:'WhatsApp status'}).click();
+  const report=page.getByRole('dialog',{name:'WhatsApp · '+date});
+  await expect(report).toContainText('failed at •••• 4444');
+  await report.getByRole('button',{name:'Review message'}).click();
+  const review=page.getByRole('dialog',{name:'Send published relief?'});
+  await expect(review).toContainText('Example B · •••• 9999');
+  await expect(review).toContainText('Previous status · failed at •••• 4444');
+  expect(await review.evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
   expect(errors).toEqual([]);
 });

@@ -801,3 +801,6 @@ Use an ordinary approved planner and a separate officer. Have each apply a teach
 ### STAPLER split continuity
 
 Split a continuous lesson into separate cards. Keep one original card and change a future room. Check the correct room and instructions in each period, one original agreement, unchanged R, and no duplicate decisions. Repeat from the first imported timetable, after another Apply and after recovery. Test a missing period, a replaced team, an unrelated card with a similar name and a supplied origin map. None grants new consent. A damaged period reference, parent or version must fail recovery.
+### Retry and duty changes
+
+Use a simulated rejection followed by an Admin retry. Replay the retry and verify one job. Check that a read receipt reaches Daily Notify. Repeat with a timeout and change the bells. Confirm that manual and automatic sends stay held and that the original rejection and retry remain visible in history. Verify the previous and current masks on an eligible send after a number change. Restore a rehearsal snapshot with and without the retry table.

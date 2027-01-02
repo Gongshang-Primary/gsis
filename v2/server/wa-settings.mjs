@@ -159,7 +159,7 @@ export function savePreferences(sql, body) {
     )
       sql.exec(
         "UPDATE wa_jobs SET id=?,status='cancelled',detail='Notification settings changed.',payload=NULL WHERE id=?",
-        job.ackStaffId ? 'cancelled:' + crypto.randomUUID() : row.id,
+        job.ackStaffId && !job.retried ? 'cancelled:' + crypto.randomUUID() : row.id,
         row.id,
       );
   }

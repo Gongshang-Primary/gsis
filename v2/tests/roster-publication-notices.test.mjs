@@ -67,6 +67,7 @@ function fixture(t) {
     if (!wake) school.lastNoticeTick = Math.floor(Date.now()/60000);
     await dispatch(school, async (_,options) => {
       submitted.push(JSON.parse(options.body).to);
+      if (fail==='reject') return Response.json({error:{code:100}},{status:400});
       if (fail) throw Error('Interrupted');
       return Response.json({messages:[{id:crypto.randomUUID()}]});
     });
@@ -1171,4 +1172,58 @@ test('The saving officer and the recipient’s other tab see the same cancellati
   assert.deepEqual(hidden.waCancellations,{});
   assert.equal(hidden.waDuties[date],undefined);
   assert.equal(jobs().length,0);
+});
+for(const manual of [false,true]) for(const uncertain of [false,true]) {
+  test('Daily Notify follows the one retry through '+(uncertain?'a timeout':'a read receipt')+
+    ' after '+(manual?'manual':'automatic')+' submission',async t=>{
+    t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+    const {sql,call,publish,preview,drain,draft}=fixture(t);
+    draft('a');
+    publish(manual?quiet():(await preview('changed')).release);
+    const daily=async()=>(await call('dailyNotices')).messages.find(r=>r.id==='a');
+    if(manual) await call('dailySend',manualRequest(await call('dailyNotices'),'a'));
+    assert.deepEqual(await drain('reject'),['6580000000']);
+    const rejected=(await call('state')).history.find(row=>row.retryable);
+    const action={id:rejected.id,requestId:crypto.randomUUID()};
+    await call('retry',action);
+    await call('retry',action);
+    assert.equal((await daily()).status,'queued');
+    assert.deepEqual(await drain(uncertain),['6580000000']);
+    if (!uncertain) {
+      assert.equal((await daily()).status,'accepted');
+      sql.exec("UPDATE wa_jobs SET status='read' WHERE status='accepted'");
+      sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.mobile','90002222') WHERE staff='a'");
+      const item=await daily();
+      assert.equal(item.status,'read');
+      assert.equal(item.recipient,'•••• 0000');
+      assert.match((await preview('all')).skipped[0].reason,/read/);
+    } else {
+      await bells(call,{1:'07:35'});
+      const next=await preview('changed');
+      assert.deepEqual(next.messages,[]);
+      assert.match(next.skipped[0].reason,/uncertain/);
+      publish(next.release);
+      assert.equal((await daily()).status,'uncertain');
+      assert.equal((await daily()).canSend,false);
+      assert.deepEqual(await drain(),[]);
+    }
+    assert.equal(sql.exec("SELECT count(*) AS n FROM wa_jobs WHERE status='rejected'")[0].n,1);
+    assert.equal((await call('state')).history.filter(row=>row.retryable).length,0);
+  });
+}
+
+test('A reviewed resend distinguishes the failed destination from the new number',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:at('06:00')});
+  const {sql,call,publish,preview,drain,draft}=fixture(t);
+  draft('a');
+  publish((await preview('changed')).release);
+  await drain();
+  sql.exec("UPDATE wa_jobs SET status='failed' WHERE status='accepted'");
+  sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.mobile','90002222') WHERE staff='a'");
+  const daily=await call('dailyNotices');
+  assert.equal(daily.messages[0].recipient,'•••• 2222');
+  assert.equal(daily.messages[0].previousRecipient,'•••• 0000');
+  await call('dailySend',manualRequest(daily,'a'));
+  assert.deepEqual(await drain(),['6590002222']);
+  assert.equal((await call('dailyNotices')).messages[0].recipient,'•••• 2222');
 });

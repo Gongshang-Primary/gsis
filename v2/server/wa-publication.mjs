@@ -17,32 +17,50 @@ export const automaticKey = (date,id,staff) =>
 
 // A newer publication can replace the origin for a changed duty. It cannot
 // resolve an in flight or uncertain submission to this teacher on this date.
-export function heldDutyNotices(sql,date) {
+export function heldDutyNotices(sql,date,recipients) {
   const held=new Map();
-  for (const row of sql.exec(`SELECT id,status FROM wa_jobs
-    WHERE status IN ('sending','uncertain') AND
-      (id GLOB ? OR (id GLOB 'manual:*' AND EXISTS
+  // A retry gets a separate provider receipt. Recover its original duty
+  // key before testing the date, even after the payload was cleared.
+  for (const row of sql.exec(`SELECT * FROM (
+      SELECT coalesce(l.original,j.id) AS id,j.status,j.recipient,j.rowid AS position
+      FROM wa_jobs j LEFT JOIN wa_retry_attempts l ON l.attempt=j.id
+      WHERE j.status IN ('sending','uncertain')) h
+    WHERE id GLOB ? OR id GLOB ? OR (id GLOB 'manual:*' AND EXISTS
         (SELECT 1 FROM roster_visible_prior WHERE day=? AND publication=
-          substr(wa_jobs.id,8,instr(substr(wa_jobs.id,8),':')-1))))
-    ORDER BY rowid`,'roster:'+date+':publication%3A*',date)) {
+          substr(h.id,8,instr(substr(h.id,8),':')-1)))
+    ORDER BY position`,'roster:'+date+':publication%3A*','roster:'+date+':directions%3A*',date)) {
+    let staff;
     if (row.id.startsWith('manual:')) {
-      held.set(row.id.slice(row.id.indexOf(':',7)+1),row.status);
+      staff=row.id.slice(row.id.indexOf(':',7)+1);
     } else {
-      const staff=row.id.split(':')[3];
+      staff=row.id.split(':')[3];
       if (!staff) continue;
-      try { held.set(decodeURIComponent(staff),row.status); }
-      catch { held.set(staff,row.status); }
+      try { staff=decodeURIComponent(staff); }
+      catch { /* An older key can already be plain text. */ }
     }
+    held.set(staff,row.status);
+    recipients?.set(staff,row.recipient);
   }
   return held;
+}
+
+// Keep both attempts for audit. The result of a retry supersedes its
+// rejection only for that exact notice, never for a separate instruction.
+export function currentAttempt(sql,...keys) {
+  const [row]=sql.exec(`SELECT coalesce(a.status,j.status) AS status,
+      coalesce(a.recipient,j.recipient) AS recipient
+    FROM wa_jobs j LEFT JOIN wa_retry_attempts l ON l.original=j.id
+    LEFT JOIN wa_jobs a ON a.id=l.attempt
+    WHERE j.id IN (${keys.map(()=>'?').join(',')})
+    ORDER BY coalesce(a.status,j.status) IN ('uncertain','sending','queued','rejected') DESC,
+      coalesce(a.at,j.at) DESC,coalesce(a.rowid,j.rowid) DESC LIMIT 1`,...keys);
+  return row;
 }
 
 export function dutyReceipt(sql,date,id,staff,publication=id,previous) {
   // An assignment and a separate instruction can both have receipts. An
   // accepted message must never cover up a pending or uncertain submission.
-  const [row] = sql.exec(
-    `SELECT status,recipient FROM wa_jobs WHERE id IN (?,?,?,?)
-     ORDER BY status IN ('uncertain','sending','queued','rejected') DESC,at DESC,rowid DESC LIMIT 1`,
+  const row = currentAttempt(sql,
     'manual:' + id + ':' + staff, automaticKey(date,id,staff),
     ['roster',date,'directions:' + id,staff].map(encodeURIComponent).join(':'),
     'manual:' + publication + ':' + staff,

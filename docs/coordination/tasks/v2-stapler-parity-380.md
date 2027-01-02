@@ -319,3 +319,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Physical room identity
 
 [Keep booking rules on permanent Deploy room identities](v2-venues-physical-identity-517.md)
+
+### 3 January 2027 · Retry outcomes
+
+[Track duty notice retries across timetable changes](v2-roster-retry-receipts-518.md)
