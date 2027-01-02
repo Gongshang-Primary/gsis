@@ -83,3 +83,48 @@
 .roster-planner .ops-top-candidates button {
   white-space: normal;
 }
+.roster-online [data-duty-cell][data-editor] {
+  outline: 3px solid #d36600;
+  outline-offset: -3px;
+}
+.roster-online [data-duty-cell][data-editor]::after {
+  content: 'Editing · ' attr(data-editor);
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: .2rem;
+  color: #7b3400;
+  background: #ffebc7;
+}
+.roster-cell-status:not([hidden]) {
+  order: 19;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .55rem;
+  color: #123757;
+  background: #edf6ff;
+  border-left: 4px solid #136dc3;
+}
+.roster-cell-status span { flex: 1 1 16rem; }
+.roster-planner .ops-work-head { flex-wrap: wrap; }
+.roster-planner .ops-work-head > :is(.ops-forecast,.ops-limit,.ops-blocked) {
+  flex: 1 1 100%;
+  white-space: normal;
+  font-size: .86rem;
+}
+.roster-planner .ops-top-candidates small { display: block; }
+.roster-planner .ops-limit { background: #fff0c6; color: #7a3700; font-weight: 600; }
+.roster-planner .ops-blocked { color: #653424; }
+.roster-planner [data-pick][aria-pressed=true] {
+  background: #075b49;
+  border-color: #075b49;
+  color: white;
+  outline: 2px solid #075b49;
+  outline-offset: 2px;
+}

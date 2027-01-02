@@ -542,13 +542,7 @@ function selectionChecks(checks) {
     ' outside the comparison to keep consecutive lessons together' : ' unchecked') : '');
 }
 
-export function run(day, id, mode, at, countsForDate) {
-  const s = schedule(day, id);
-  // Fill gaps may replace a future automatic proposal after a late report.
-  // Never change a protected, manual, peer or already started commitment.
-  if (day.reportedAway?.length) s.assignments = s.assignments.filter(a =>
-    a.origin !== 'automatic' || a.protected || s.startedPeriods.includes(a.period) ||
-    !reportedConflict(day, a.staffId, a.period));
+export function includeWeeklyDuties(day,s,countsForDate) {
   // Opening R accounts for earlier publications. Reserve later duties only
   // against the hard cap, never against R or the saved opening a second time.
   if (countsForDate && s.staff.some(p=>p.employmentCapRequired)) {
@@ -565,6 +559,16 @@ export function run(day, id, mode, at, countsForDate) {
       }
     }
   }
+}
+
+export function run(day, id, mode, at, countsForDate) {
+  const s = schedule(day, id);
+  // Fill gaps may replace a future automatic proposal after a late report.
+  // Never change a protected, manual, peer or already started commitment.
+  if (day.reportedAway?.length) s.assignments = s.assignments.filter(a =>
+    a.origin !== 'automatic' || a.protected || s.startedPeriods.includes(a.period) ||
+    !reportedConflict(day, a.staffId, a.period));
+  includeWeeklyDuties(day,s,countsForDate);
   requireThat(s.demands.length, 'No lessons need cover for this date.');
   const policy = validatePolicy(day.policy);
   const result = runEngine(s, policy, { mode, review:true });

@@ -255,3 +255,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Live duty locks and recovery
 
 [Coordinate authenticated duty editors and restore manual receipts](v2-duty-cell-locks-501.md)
+
+### 3 January 2027 · Officer assignment editor
+
+[Connect manual relief edits across officer views and show projected workload](v2-live-assign-relief-502.md)
