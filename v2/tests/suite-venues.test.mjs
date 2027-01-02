@@ -534,3 +534,15 @@ for (const room of [notifyRoom,hall]) for (const series of ['',id()]) {
     validate(decide,edit,admin,scope);
   });
 }
+
+test('A reservation that ended can still be declined but cannot gain a late approval',()=>{
+  const stored={rooms:[notifyRoom],bookings:[request({date:'2020-02-03'})]};
+  for(const actor of [admin,power]) {
+    const late=draft(stored,actor);
+    late.bookings[0].status='Confirmed';
+    assert.throws(()=>validate(late,stored,actor,scope),/ended/);
+    const decline=draft(stored,actor);
+    decline.bookings[0].status='Declined';
+    validate(decline,stored,actor,scope);
+  }
+});

@@ -17,6 +17,8 @@ export function requiresApproval(room, later = false, prior) {
 // Singapore calendar dates have fixed 24 hour days. Compare at minute
 // resolution so a room's turnaround can extend into the adjacent date.
 export const dayMinutes = 1440;
+export const bookingEnded = booking =>
+  !(Date.parse(booking.date + 'T' + booking.to + ':00+08:00') > Date.now());
 export function interval(room, date, from, to) {
   const day = Date.parse(date) / 60000;
   return { room, day, start: day + from, end: day + to };
