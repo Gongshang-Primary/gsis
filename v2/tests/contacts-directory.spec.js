@@ -58,7 +58,7 @@ async function openDirectory(page, prefix, width, multiple = false) {
     }
     const show = () => renderDirectory(document.querySelector('#page'), state, { status: () => {} });
     window.dispose = show();
-    window.deploymentReady = () => {
+    window.deploymentReady = (subjects = false) => {
       state.deploymentPending = false;
       state.deploymentAvailable = true;
       state.people[0].teachingAssignments = [
@@ -74,10 +74,88 @@ async function openDirectory(page, prefix, width, multiple = false) {
       ];
       state.people[1].formTeacher = '1A';
       state.people[1].ftLevels = ['P1'];
+      if (subjects) {
+        state.subjectHeaders = ['FT', 'SS', 'EL', 'Sci', 'Art'];
+        state.people[0].teachingAssignments.push(
+          { subject: 'SS', level: 4, groupName: '4Rs' },
+          { subject: 'EL', level: 3, groupName: '3P' },
+        );
+        state.people[1].teachingAssignments.push(
+          { subject: 'SS', level: 3, groupName: '3P' },
+          { subject: 'EL', level: 4, groupName: '4Rs' },
+        );
+        state.people.push({
+          id: 'third', name: 'Gamma', active: 'Y', teachingAssignments: [
+            { subject: 'SS', level: 3, groupName: 'Blue', classNames: ['3P'] },
+            { subject: 'SS', level: 4, groupName: 'Blue', classNames: ['4Rs', '4Rs'] },
+          ],
+        });
+        if (location.pathname === '/contacts/') window.dispose();
+      }
       window.dispose = show();
     };
   }, multiple);
 }
+test('SS shows only its classes, with exact class filters, phone search and visible export', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 360);
+  await page.evaluate(() => window.deploymentReady(true));
+  const dialog = page.getByRole('dialog');
+  await button(page, 'Tools').click();
+  await button(page, 'Columns').click();
+  for (const label of ['SS', 'EL', 'FT', 'Art', 'Science', 'Subjects'])
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveCount(1);
+  await dialog.getByLabel('SS', { exact: true }).check();
+  await button(dialog, 'Apply').click();
+  const rows = page.locator('.sheet-grid tbody tr:visible');
+  const ss = rows.locator('[data-field="classes:SS"]');
+  await expect(ss).toHaveText(['4Rs', '3P', '3P, 4Rs']);
+  const search = page.getByRole('searchbox', { name: 'Search contacts' });
+  for (const [query, name] of [['4Rs SS', 'Alpha'], ['3p ss', 'Beta'], ['SS 3P', 'Beta']]) {
+    await search.fill(query);
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText(name);
+    await expect(rows.last()).toContainText('Gamma');
+  }
+  await search.clear();
+  await button(page, 'Filter SS').click();
+  await expect(dialog.locator('.sheet-values label')).toHaveText(['3P', '4Rs']);
+  await button(dialog, 'Clear').click();
+  await dialog.getByLabel('4Rs', { exact: true }).check();
+  await button(dialog, 'OK').click();
+  await expect(ss).toHaveText(['4Rs', '3P, 4Rs']);
+  await button(page, 'Clear filters').click();
+  await button(page, '+ Add filter').click();
+  await button(dialog, 'SS').click();
+  for (const label of ['4Rs', '3P']) await dialog.getByLabel(label, { exact: true }).check();
+  await expect(button(dialog, 'Show 3 contacts')).toBeEnabled();
+  await button(dialog, 'Match ALL').click();
+  await button(dialog, 'Show 1 contact').click();
+  await expect(rows).toContainText('Gamma');
+  await page.setViewportSize({ width: 1220, height: 780 });
+  await expect(ss).toBeVisible();
+  await button(page, 'Export Excel').click();
+  const download = page.waitForEvent('download');
+  await button(page, 'Export Visible').click();
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(await (await download).path());
+  const tab = workbook.worksheets[0];
+  expect(tab.rowCount).toBe(2);
+  expect(tab.getRow(2).getCell(tab.getRow(1).values.indexOf('SS')).value).toBe('3P, 4Rs');
+});
+
+test('Columns offers late subject headers without losing pending choices', async ({ page }) => {
+  await openDirectory(page, '/temp/', 320);
+  await button(page, 'Tools').click();
+  await button(page, 'Columns').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Subjects', { exact: true }).check();
+  await page.evaluate(() => window.deploymentReady(true));
+  await expect(dialog.getByLabel('Subjects', { exact: true })).toBeChecked();
+  await dialog.getByLabel('SS', { exact: true }).check();
+  await button(dialog, 'Apply').click();
+  await expect(page.locator('tbody tr:visible [data-field="classes:SS"]')).toHaveText(['4Rs', '3P']);
+});
+
 test('ordinary Contacts users can opt in to find inactive staff without contact actions', async ({ page }) => {
   await openDirectory(page, '/contacts/', 1200);
   const toggle = page.getByLabel('Show inactive staff');
