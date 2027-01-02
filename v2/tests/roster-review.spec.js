@@ -404,6 +404,66 @@ test('two teachers can review a shared class with separate instructions and a si
   } finally {f.close();}
 });
 
+test('reviewing a partial clash keeps the typed teacher and both dates without changing the original report',async({page})=>{
+  test.setTimeout(80000);
+  const f=await harness(page,{batch:true,separateRooms:true});
+  const click=(name,scope=page)=>scope.getByRole('button',{name,exact:true}).click();
+  const proceed="I'm not available during the above selected periods";
+  const old=managedRow(first,'teacher@gsps.edu.sg',[2]);
+  try {
+    f.reports([old]);
+    await page.setViewportSize({width:360,height:760});
+    await page.goto(opener+'#Report');
+    const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+    await alias.fill('teacher');
+    await alias.press('Enter');
+    await expect(alias).toHaveValue('');
+    await alias.fill('second');
+    await page.getByLabel('End date',{exact:true}).fill(second);
+    for (const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+    await click(proceed);
+    const review=page.getByRole('button',{name:'Review remaining teachers'});
+    await expect(review).toBeVisible();
+    await review.click();
+    const dialog=page.getByRole('dialog');
+    for(const text of ['teacher@gsps.edu.sg','second@gsps.edu.sg',first,second,'every selected date'])
+      await expect(dialog).toContainText(text);
+    await expect(dialog).not.toContainText(old.generalNote);
+    await click('Cancel',dialog);
+    await expect(alias).toHaveValue('second');
+    await expect(review).toBeVisible();
+    await review.click();
+    await click('Keep 1 teacher',dialog);
+    await expect(dialog).toHaveCount(0);
+    await expect(alias).toHaveValue('');
+    await expect(page.getByRole('button',{name:/Remove .*second@/})).toHaveCount(1);
+    await expect(page.getByRole('button',{name:/Remove .*teacher@/})).toHaveCount(0);
+    await expect(page.getByLabel('End date',{exact:true})).toHaveValue(second);
+    expect(f.traffic.filter(r=>r.action==='report')).toHaveLength(0);
+    expect(f.read().absenceCalendar).toEqual([old]);
+    await click(proceed);
+    await page.getByLabel('General note for this absence').fill('Only for the remaining teacher');
+    f.releaseReport();
+    const confirmation=page.waitForEvent('dialog');
+    const submit=click('Submit absence');
+    const prompt=await confirmation;
+    expect(prompt.message()).toBe('Save 2 calendar days, including weekends, for Example Two?');
+    await prompt.dismiss();
+    await submit;
+    expect(f.traffic.filter(r=>r.action==='report')).toHaveLength(0);
+    page.once('dialog',prompt=>prompt.accept());
+    await click('Submit absence');
+    await expect(page.locator('#status')).toContainText('Absence saved');
+    const rows=f.read().absenceCalendar;
+    expect(rows.find(r=>r.id===old.id)).toEqual(old);
+    expect(rows.filter(r=>r.id!==old.id)).toMatchObject([first,second].map(date=>({
+      date,email:'second@gsps.edu.sg',periods:[2,3],generalNote:'Only for the remaining teacher',
+    })));
+    expect(f.traffic.filter(r=>r.action==='report')).toHaveLength(1);
+    expect(f.errors).toEqual([]);
+  } finally {f.close();}
+});
+
 test('two shared reports reach the right published colleagues without private notes',async({page})=>{
   test.setTimeout(120000);
   const f=await harness(page,{batch:true});
