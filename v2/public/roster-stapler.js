@@ -858,7 +858,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       if (interrupted || cache.get(key)?.recovered || (changed() &&
         (!mine() || cache.get(key).version!==state.version)))
         throw Error('Check the recovered draft and current version in Plan management first.');
-      const read=()=>state && ({...state,starts:state.starts ?? schoolStarts(ctx),canEdit:mine()});
+      const read=()=>state && ({...state,starts:state.starts ?? schoolStarts(ctx),canEdit:mine(),
+        currentAbsences:absences.snapshot()});
       // The original editor keeps its own per-command history. Management
       // can undo a visit as one step, up to the next successful online save.
       let entry;
@@ -869,6 +870,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
             throw Error('Refresh the plan and review the selected week before exporting.');
           return ctx.stapler(input);
         } : undefined,
+        updateAbsences(currentAbsences) {
+          if (live() && panel===classic && state?.canApply)
+            absences.accept({...state,currentAbsences});
+        },
         async absences(online) {
           try {
             return await ctx.stapler({action:'absences',date,version:online.version,

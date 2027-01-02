@@ -29,7 +29,7 @@ function workspace(source,bridge) {
     result=result.replace(before,()=>after);
   }
   replace("s.ctx.api('operations',{operation:'stapler',date,absencesOnly:true,leaseSessionId})",
-    's.ctx.absences(s.plan,s.currentAbsences)');
+    's.ctx.absences(s.plan,s.currentAbsences,applicable)');
   replace("esc(periodLabel(p))+(s.data.canEdit?", "esc('P'+periodNumber(p))+'<br>'+esc(periodLabel(p).split(' · ').at(-1))+(s.data.canEdit?");
   // A hidden pane cannot follow until layout resumes. The divider updates
   // both panes immediately. Ignore its queued echo if the other pane has

@@ -83,3 +83,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 14:37 Singapore. [Return to the saved revision on complete Undo](v2-stapler-undo-445.md) follows PR 445. Cover the original editor and Plan management together.
 
 2 January 2027 at 14:44 Singapore. [Keep dated staff eligibility offline](v2-offline-eligibility-446.md) follows PR 446. Check staff restrictions, dated exceptions and the saved local file.
+
+2 January 2027 at 14:50 Singapore. [Keep the current absence check across both planner views](v2-stapler-absence-refresh-447.md) follows PR 447. Old replies must not change the warnings after Undo.

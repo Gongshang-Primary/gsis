@@ -180,3 +180,7 @@ If you opened a local draft, Undo keeps the changes you brought into the planner
 Choose **Download STAPLER**, then **Roster V2 offline**. Include the selected roster only on an authorised device. In **Staff**, open **Unavailable for new relief** to check any restrictions from the download. The dated exception for a daily teacher applies only for the available periods.
 
 Save the HTML copy or the local JSON to keep this information. The file cannot check later changes in Contacts. Use a fresh download if eligibility changed or if you started with a file from before this correction. Keep any unsaved work as a separate copy. A staff spreadsheet or a new aSc timetable alone cannot establish eligibility.
+
+## Check current absences while planning
+
+A plan manager can select **Refresh absences** for the open date. If you edit while the check runs, check again when prompted. **Reported absent** marks the verified school period. Moving a lesson or using Undo does not move the absence. The latest check follows you between the grids and Plan management. If verification fails, select **Retry absences**. An unverified period gives no evidence of availability.
