@@ -232,3 +232,50 @@ test('Duty edits share a lock across teacher and class views and save only the f
     expect(errors).toEqual([]);
   } finally { await Promise.all(contexts.map(c=>c.close())); }
 });
+test('A sponsored planner without duty can apply from the built Roster without releasing relief',async({browser,baseURL})=>{
+  test.skip(!baseURL?.startsWith('http://127.0.0.1:'),'Local Worker only');
+  const {emptyDay}=await import('../public/suite-roster-policy.js');
+  const date='2099-01-07',api='/v2/roster/api/',headers={origin:baseURL};
+  const [manager,planner]=await Promise.all([browser.newContext({baseURL}),browser.newContext({baseURL})]);
+  try {
+    await planner.addCookies([{url:baseURL,name:'gsis_local_role',value:'kp'}]);
+    await planner.route('https://**/*',route=>route.abort());
+    const state=async context=>await (await context.request.get(api+'state',{headers})).json();
+    const current=await state(manager), author=await state(planner);
+    const post=async(context,user,op,body)=>{
+      const reply=await context.request.post(api+op,{headers,data:{expectedActor:user.email,...body}});
+      expect(reply.status(),(await reply.text()).slice(0,160)).toBe(200);
+      return reply.json();
+    };
+    const draft={...emptyDay(date),staff:[{id:'event-a',name:'Planner fixture',group:'EO',quota:'4',available:'0-12'}],
+      lessons:[{id:'class',subject:'Art',teachers:['event-a'],periods:'1',className:'3A'}]};
+    const {revision}=await post(manager,current.user,'save',{revision:current.revision,
+      data:{runs:[],published:{},...current.data,days:{...current.data.days,[date]:draft}}});
+    const plan=(action,fields={})=>post(planner,author.user,'stapler',{date,action,...fields});
+    const request=await plan('request',{sponsor:current.user.email});
+    await post(manager,current.user,'stapler',{date,action:'decide',id:request.requests[0].id,decision:'approve',allowApply:true});
+    const open=await plan('acquire',{version:0,revision,copyLessons:true});
+    const guard={revision,token:open.token,reviewedStarts:open.schoolPeriodStarts};
+    const saved=await plan('save',{...guard,version:0,lessons:[{...open.lessons[0],subject:'Drama'}]});
+    const ready=await plan('confirm',{...guard,version:saved.version});
+    expect(ready.canApply).toBe(false);
+    expect(ready.canApplyPlan).toBe(true);
+    await plan('release',guard);
+    const page=await planner.newPage();
+    const click=name=>page.getByRole('button',{name,exact:true}).click();
+    await page.goto('/v2/roster/?date='+date+'#Stapler');
+    const row=page.getByRole('row').filter({has:page.locator('time[datetime="'+date+'"]')});
+    await row.getByRole('button',{name:'Open plan',exact:true}).click();
+    await click('Start editing');
+    await click('Apply to Roster');
+    const dialog=page.getByRole('dialog',{name:'Apply to Roster'});
+    await expect(dialog).toContainText('only this plan');
+    await dialog.getByRole('button',{name:'Apply to Roster',exact:true}).click();
+    await expect(row).toContainText('Applied · revision 2');
+    const after=await state(manager);
+    expect(after.revision).toBe(revision+1);
+    expect(after.data.days[date].lessons[0].subject).toBe('Drama');
+    expect(after.data.published[date]).toBeUndefined();
+    expect(after.data.onDuty?.[date]).toBeUndefined();
+  } finally {await Promise.all([manager.close(),planner.close()]);}
+});

@@ -45,6 +45,11 @@ function setup(sql) {
   // A request to start a plan has no saved version yet. Zero is a real plan.
   sql.exec(`CREATE TABLE IF NOT EXISTS stapler_grants(
     request TEXT PRIMARY KEY,firstVersion INTEGER NOT NULL,approvedBy TEXT,approvedAt INTEGER)`);
+  // Older sponsors agreed only to editing and confirmation. Do not
+  // extend those decisions when the new application control is installed.
+  sql.exec('CREATE TABLE IF NOT EXISTS stapler_activation_grants(request TEXT PRIMARY KEY)');
+  sql.exec(`CREATE TABLE IF NOT EXISTS stapler_sponsored_actions(
+    day TEXT,version INTEGER,kind TEXT,request TEXT,actor TEXT,at INTEGER,PRIMARY KEY(day,version,kind))`);
   sql.exec('CREATE TABLE IF NOT EXISTS stapler_names(day TEXT PRIMARY KEY,name TEXT,actor TEXT,at INTEGER)');
   sql.exec('CREATE TABLE IF NOT EXISTS stapler_locks(day TEXT PRIMARY KEY,owner TEXT,token TEXT,expiresAt INTEGER)');
   sql.exec(`CREATE TABLE IF NOT EXISTS stapler_versions(
@@ -780,6 +785,8 @@ function access(sql,user,date,data,now) {
   return {
     permitted, sponsors:options, requests, canSponsor:manager && upcoming,
     ...(!manager && permitted && {planGrant:active.id,planStart:start}),
+    ...(!manager && permitted && writable &&
+      first(sql,'SELECT 1 FROM stapler_activation_grants WHERE request=?',active.id) && {canApplyPlan:true}),
     canRequest:upcoming && !manager && !active && !!options.length,
     canEdit:writable && permitted,canConfirm:writable && permitted,canApply:writable && manager,
   };
@@ -812,6 +819,8 @@ function authority(sql,user,date,body,rights,now) {
   sql.exec('UPDATE stapler_requests SET status=?,decidedBy=?,decidedAt=? WHERE id=?',status,user.email,now,row.id);
   if (decision==='approve')
     sql.exec('UPDATE stapler_grants SET approvedBy=?,approvedAt=? WHERE request=?',user.email,now,row.id);
+  if (decision==='approve' && body.allowApply===true)
+    sql.exec('INSERT INTO stapler_activation_grants VALUES(?)',row.id);
   if (comment.trim()) sql.exec('INSERT INTO stapler_comments(request,status,comment) VALUES(?,?,?)',row.id,status,comment.trim());
   // A grant can predate the planner's own duty or administrator role.
   // Revoking it must not take away their independent editing authority.
@@ -961,6 +970,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     output.savedVersion=state.version;
     state={...state,version:selected};
     output.canEdit=output.canConfirm=false;
+    delete output.canApplyPlan;
   }
   const day=data.days?.[date];
   let initial=rights.planStart>0 ? read(sql,date,rights.planStart) : initialPlan(sql,date,state);
@@ -1118,6 +1128,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         if (target) check(state.version && Number.isSafeInteger(body.targetVersion) && body.targetVersion>=0 &&
           body.targetVersion<=state.version,'Choose a saved plan.');
         const confirm=action==='confirm';
+        if (confirm) check(rights.canConfirm,'Confirmation requires current planning access.',403);
         if (confirm) check(state.version && state.version!==state.confirmedVersion,
           'Save a reviewed draft before confirming.',409);
         const selected=target ? (body.targetVersion===0 ? initial : read(sql,date,body.targetVersion)) : plan;
@@ -1161,6 +1172,9 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
           if (confirm) check(lessons.some(operationalLesson),'Save at least one lesson before confirming.');
           plan={...setup,lessons,...(body.worksheet!==undefined ? {worksheet:body.worksheet} : {})};
           save(sql,date,state.version+1,user.email,now,action,target?body.targetVersion:null,plan);
+          if (confirm && rights.planGrant)
+            sql.exec("INSERT INTO stapler_sponsored_actions VALUES(?,?,'confirm',?,?,?)",
+              date,state.version+1,rights.planGrant,user.email,now);
           state=current(sql,date);
         }
       }
@@ -1178,6 +1192,25 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     visible.history=visible.history.filter(r=>r.version>=rights.planStart)
       .map(r=>r.source<rights.planStart ? {...r,source:null} : r);
     if (visible.appliedVersion<rights.planStart) visible.appliedVersion=null;
+  }
+  // A sponsored editor sees only the impact of the exact confirmed
+  // revision while holding its lease. Never include the operational grid.
+  if (output.canApplyPlan && lock?.owner===user.email && state.version &&
+      state.version===state.confirmedVersion && state.version!==state.appliedVersion) {
+    const starts=output.schoolPeriodStarts;
+    const proposed={date,staplerDate:date,lessons:operationalLessons(plan.lessons)};
+    try {
+      const members=reviewedMembers(plan.members,initialPlan(sql,date,state));
+      const reviewDay=day || {...emptyDay(date),recess:data.recess};
+      output.blocked=blocked(sql,data,date,now) || setupIssue(sql,plan) || '';
+      if (!output.blocked && (staffIssue({...plan,members},reviewDay,published,operationalLesson) ||
+          placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,
+            currentAbsences(sql,date,revision,state.version,now,plan,day)) ||
+          (reviewDay.recess && reviewBreaks(reviewDay,plan,state.version,starts)?.issues.length)))
+        output.blocked=sponsoredReview;
+      if (!output.blocked)
+        output.venueImpact={date,version:state.version,...venueImpact(sql,day,proposed,starts,now)};
+    } catch { output.blocked=sponsoredReview; }
   }
   // Only the applying officer reviews what the selected date would replace.
   // Changes to that grid never alter the draft, its history or its staff.
@@ -1270,12 +1303,23 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   return output;
 }
 
+const sponsoredReview='This timetable needs review by the duty officer before Apply.';
 export function applyStapler(sql,previous,user,command,revision,now=Date.now()) {
   const {date}=command || {};
   checkUser(user,date);
-  check(manages(user,previous,date),'Only an administrator or the duty officer can apply this plan.',403);
-  check(date>=new Date(now+8*3600000).toISOString().slice(0,10),'This date has passed.',409);
   setup(sql);
+  const sponsored=!manages(user,previous,date);
+  if (sponsored) {
+    const rights=access(sql,user,date,previous,now);
+    check(rights.canApplyPlan && command.planGrant===rights.planGrant,
+      'Approval to apply this dated plan is required.',403);
+    check(Object.keys(command).every(k=>['date','version','revision','token','reviewedStarts','planGrant','venueReview'].includes(k)),
+      'Apply only this reviewed plan.');
+    check(command.venueReview?.date===date && command.venueReview.version===command.version &&
+      Number.isSafeInteger(command.venueReview.count) && command.venueReview.count>=0,
+      'Refresh this plan and review the booking impact.',409);
+  }
+  check(date>=new Date(now+8*3600000).toISOString().slice(0,10),'This date has passed.',409);
   const state=current(sql,date);
   check(state.version && command.revision===revision && command.version===state.version &&
     state.version===state.confirmedVersion && state.version!==state.appliedVersion,
@@ -1298,14 +1342,14 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
     [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)];
   const published=staffDirectory(sql,day);
   const staffBlock=staffIssue({...plan,members},day,published,operationalLesson);
-  check(!staffBlock,staffBlock,409);
+  check(!staffBlock,sponsored ? sponsoredReview : staffBlock,409);
   // Recheck inside the applying transaction. A saved version, an earlier
   // preview and even the user's editing lease are not availability evidence.
   let availability;
   try { availability=currentAbsences(sql,date,revision,state.version,now,plan,day); }
   catch { throw new Problem('Current absences are unavailable. Refresh the plan before applying.',503); }
   const conflict=placementIssue(plan.lessons,source(sql,date,day,false,members).lessons,plan.staff,availability);
-  check(!conflict,conflict,409);
+  check(!conflict,sponsored ? sponsoredReview : conflict,409);
   const teachers=new Map(members.map(r=>[r.alias,r.id]));
   const lessons=operationalLessons(validated(date,plan.staff,plan.lessons,plan)).map(row=>({...row,teachers:row.teachers.map(id=>{
     check(teachers.has(id),'Check teacher links before applying this version.',409);
@@ -1333,6 +1377,10 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   try { schedule(updated); }
   catch (e) { throw new Problem(e.message); }
   sql.exec('INSERT INTO stapler_applied VALUES(?,?,?,?)',date,state.version,user.email,now);
+  const request=sponsored ? command.planGrant : first(sql,
+    "SELECT request FROM stapler_sponsored_actions WHERE day=? AND version=? AND kind='confirm'",date,state.version)?.request;
+  if (request) sql.exec("INSERT INTO stapler_sponsored_actions VALUES(?,?,'apply',?,?,?)",
+    date,state.version,request,user.email,now);
   saveAppliedTimetable(sql,updated,state.version,command.reviewedStarts);
   sql.exec('DELETE FROM stapler_locks WHERE day=?',date);
   return {...previous,days:{...previous.days,[date]:updated}};
