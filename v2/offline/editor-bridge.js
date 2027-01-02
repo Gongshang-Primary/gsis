@@ -332,8 +332,7 @@ function install(s,data) {
   checks.className='planner-checks';
   workspace.before(checks);
   checks.append(...s.ctx.container.querySelectorAll('[data-comparison],[data-plan-warnings],[data-current-absences]'));
-  const instructions=s.ctx.planningNotes?.();
-  if(instructions) {
+  if(s.ctx.hasPlanningNotes?.()) {
     const open=document.createElement('button');
     open.type='button';
     open.textContent='Planning notes';
