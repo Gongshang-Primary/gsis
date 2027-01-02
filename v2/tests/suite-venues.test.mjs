@@ -69,20 +69,20 @@ test('Venues owner privacy and protection for other staff across ordinary bookin
     owner: user.email,
     status: 'Pending',
   });
-  validate(next, d, user);
+  validate(next, d, user, scope);
   assert.deepEqual(next.bookings[0], d.bookings[0]);
   for (const status of ['Confirmed', 'Cancelled']) {
-    const edit = structuredClone(view(next, user));
+    const edit = structuredClone(view(next, user, scope));
     edit.bookings[0].status = status;
     if (status === 'Confirmed') edit.bookings[1].status = 'Confirmed';
-    assert.throws(() => validate(edit, next, user));
+    assert.throws(() => validate(edit, next, user, scope));
   }
   const approved = structuredClone(next);
   approved.bookings[1].status = 'Confirmed';
   validate(approved, next, power, scope);
-  const cancel = structuredClone(view(approved, user));
+  const cancel = structuredClone(view(approved, user, scope));
   cancel.bookings[1].status = 'Cancelled';
-  validate(cancel, approved, user);
+  validate(cancel, approved, user, scope);
 });
 test('Venues protects room setup, timetable blocks and history', () => {
   const d = create();
@@ -262,36 +262,79 @@ test('Admins grant current Power Users, and owners can only configure their own 
   }
 });
 
-test('Normal first occurrence confirms, special and legacy require approval even for owners, dates decide order', () => {
-  for (const room of [hall, special, { ...hall, restricted:undefined }, { ...hall, restricted:true }]) {
+const notifyRoom = { ...hall, owners:[power.email] };
+test('All callers follow the same first and later date rules, even with a reversed submission order', () => {
+  for (const [room, firstStatus, laterStatus] of [
+    [hall,'Confirmed','Confirmed'],
+    [{...hall,restricted:true,owners:[]},'Confirmed','Confirmed'],
+    [{...hall,restricted:undefined},'Confirmed','Confirmed'],
+    [notifyRoom,'Confirmed','Pending'],
+    [{...notifyRoom,restricted:true},'Pending','Pending'],
+    [{...notifyRoom,restricted:undefined},'Pending','Pending'],
+    [special,'Pending','Pending'],
+  ]) {
     for (const actor of [user, power, admin]) {
       const stored = { rooms: [room], bookings:[] };
-      const immediate = room === hall;
       const series = id();
       const next = draft(stored, actor);
-      const first = request({ owner:actor.email, purpose:'', series, status:immediate ? 'Confirmed' : 'Pending' });
-      const second = { ...first, id:id(), date:'2027-04-16', status:'Pending' };
+      if (actor === user && room.owners?.length) {
+        assert.equal(next.rooms[0].hasOwners,true);
+        assert.deepEqual(next.rooms[0].owners,[]);
+        assert.doesNotMatch(JSON.stringify(next), /p@gsps|other@gsps/);
+        const forged = structuredClone(next);
+        delete forged.rooms[0].hasOwners;
+        assert.throws(()=>validate(forged, stored, actor, scope),/Administrator/);
+      }
+      const first = request({ owner:actor.email, purpose:'', series, status:firstStatus });
+      const second = { ...first, id:id(), date:'2027-04-16', status:laterStatus };
       next.bookings.push(second, first);
       validate(next, stored, actor, scope);
+      assert.deepEqual(next.rooms,stored.rooms);
       for (const index of [0, 1]) {
         const wrong = draft(stored, actor);
         wrong.bookings = structuredClone(next.bookings);
-        wrong.bookings[index].status = index === 1 && immediate ? 'Pending' : 'Confirmed';
+        wrong.bookings[index].status = wrong.bookings[index].status==='Confirmed' ? 'Pending' : 'Confirmed';
         assert.throws(() => validate(wrong, stored, actor, scope));
       }
+      if (laterStatus !== 'Pending') continue;
       const separate = draft(next, actor);
       separate.bookings[0].status = 'Confirmed';
-      if (actor === admin || (room === special && actor === power)) validate(separate, next, actor, scope);
+      if (actor === admin || actor === power) validate(separate, next, actor, scope);
       else assert.throws(() => validate(separate, next, actor, scope), /assigned room/);
     }
   }
 });
 
+test('An owner can change a former special room to notify without releasing pending reservations',()=>{
+  const stored={rooms:[special],bookings:[request()]};
+  const edit=draft(stored,power);
+  Object.assign(edit.rooms[0],{special:false,restricted:false});
+  validate(edit,stored,power,scope);
+  assert.deepEqual(edit.rooms,[{...special,special:false,restricted:false}]);
+  assert.deepEqual(edit.bookings,stored.bookings);
+  const removed=draft(edit,admin);
+  removed.rooms[0].owners=[];
+  validate(removed,edit,admin,scope);
+  assert.deepEqual(removed.bookings,stored.bookings);
+});
+
+test('Stale notify owners close the venue until deliberate reconfiguration',()=>{
+  const stored={rooms:[notifyRoom],bookings:[]};
+  const revoked={powerUsers:[]};
+  const next=draft(stored,user,revoked);
+  assert.equal(next.rooms[0].enabled,false);
+  next.bookings.push(request({status:'Confirmed'}));
+  assert.throws(()=>validate(next,stored,user,revoked),/current approver/);
+  assert.equal(stored.rooms[0].enabled,true);
+});
+
 function weeklyRequest() {
   const first = request({series:id(),status:'Confirmed'});
   const second = {...first,id:id(),date:'2027-04-16',status:'Pending'};
-  const stored = {rooms:[hall], bookings:[first,second]};
-  validate(stored,{rooms:[hall],bookings:[]},user);
+  const base = {rooms:[notifyRoom],bookings:[]};
+  const stored = draft(base,user);
+  stored.bookings.push(first,second);
+  validate(stored,base,user,scope);
   return stored;
 }
 
@@ -306,18 +349,18 @@ test('Amendments cannot switch the first date of a series, including in a single
     edit.bookings[0].date = first;
     edit.bookings[1].date = second;
     edit.bookings.reverse();
-    assert.throws(()=>validate(edit,stored,user),/first occurrence/);
+    assert.throws(()=>validate(edit,stored,user,scope),/first occurrence/);
   }
   const safe = draft(stored,user);
   safe.bookings[0].date = '2027-04-14';
   safe.bookings.reverse();
-  validate(safe,stored,user);
+  validate(safe,stored,user,scope);
   const cancel = draft(safe,user);
   cancel.bookings[1].status = 'Cancelled';
-  validate(cancel,safe,user);
+  validate(cancel,safe,user,scope);
   const amend = draft(cancel,user);
   amend.bookings[0].purpose = 'Still awaits approval';
-  validate(amend,cancel,user);
+  validate(amend,cancel,user,scope);
   assert.equal(amend.bookings[0].status,'Pending');
 });
 
@@ -327,16 +370,16 @@ test('A legacy reordered series keeps pending amendments separate from the actua
   for (const actor of [user,admin]) {
     const edit = draft(legacy,actor);
     Object.assign(edit.bookings[1],{purpose:'Different meeting',status:'Confirmed'});
-    assert.throws(()=>validate(edit,legacy,actor),/approval/);
+    assert.throws(()=>validate(structuredClone(edit),legacy,actor,scope),/approval/);
     edit.bookings[1].status = 'Pending';
-    validate(edit,legacy,actor);
+    validate(edit,legacy,actor,scope);
     const approved = draft(edit,admin);
     approved.bookings[1].status = 'Confirmed';
-    validate(approved,edit,admin);
+    validate(approved,edit,admin,scope);
   }
   const decision = draft(legacy,user);
   decision.bookings[1].status = 'Confirmed';
-  assert.throws(()=>validate(decision,legacy,user),/administrator/);
+  assert.throws(()=>validate(decision,legacy,user,scope),/administrator/);
 });
 
 test('Admin reassignment and batch decisions keep each review scoped without exposing another holder', () => {

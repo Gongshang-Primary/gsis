@@ -440,8 +440,9 @@ test('Published rooms appear automatically, keep Deploy identifiers and accept o
   const modal = page.getByRole('dialog');
   for (const name of ['Unit number', 'Venue name']) await expect(modal.getByLabel(name)).not.toBeEditable();
   await modal.getByLabel('Open for bookings').selectOption('Yes');
-  await modal.getByLabel('Special venue').selectOption('Yes');
-  await expect(modal.getByLabel('Always require approval')).toBeDisabled();
+  await expect(modal.getByLabel('Booking policy')).toBeHidden();
+  await modal.getByLabel('Room ownership').selectOption('assigned');
+  await expect(modal.getByLabel('Booking policy')).toHaveValue('approval');
   await expect(modal.getByRole('checkbox')).toHaveCount(1);
   expect(await modal.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await button(modal, 'Save changes').click();
@@ -452,7 +453,7 @@ test('Published rooms appear automatically, keep Deploy identifiers and accept o
   await page.reload();
   await expect(cells(page, studio).first()).toBeEnabled();
   expect(read().rooms.find((r) => r.id === studio.id)).toMatchObject({
-    special: true,
+    special: false,
     restricted: true,
     owners: [person('power').email],
   });
@@ -689,7 +690,7 @@ test('Only an assigned Power User sees the private request and changes ordinary 
   await expect(button(page, 'Booking policy')).toHaveCount(1);
   await button(page, 'Booking policy').click();
   await expect(dialog.getByLabel('Venue name')).toHaveCount(0);
-  await dialog.getByLabel('Always require approval').selectOption('No');
+  await dialog.getByLabel('Booking policy',{exact:true}).selectOption('notify');
   await button(dialog, 'Save changes').click();
   await expect(dialog).toHaveCount(0);
   expect(read().rooms.find((r) => r.id === studio.id)).toMatchObject({
@@ -713,12 +714,12 @@ test('Only an assigned Power User sees the private request and changes ordinary 
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('tbody')).toContainText('2027-02-08');
 });
-test('Special rooms require separate approval for every date even for the assigned owner', async ({
+test('Former special rooms default to separate approval for every date even for the assigned owner', async ({
   page,
 }) => {
   const { studio, read } = await fixture(page, 'power', [], { studio: { special: true, restricted: false } });
   await button(page, 'Room dashboard').click();
-  await expect(button(page, 'Booking policy')).toHaveCount(0);
+  await expect(button(page, 'Booking policy')).toHaveCount(1);
   await button(page, 'Book a venue').click();
   await cells(page, studio).nth(2).click();
   await button(page, 'Review booking').click();
@@ -1485,4 +1486,192 @@ test('My bookings keeps both digits when typing days and months',async({page})=>
     await expect(date).toBeFocused();
     await date.fill('');
   }
+});
+
+// Reuse the real suite shell, room projections and booking validator from fixture().
+// Only calculate proposed messages in memory. No provider or live recipients.
+function syntheticVenueNotices(previous, data) {
+  const members = ['user','power'].map(person).concat({ role:'power', email:'unassigned@gsps.edu.sg' });
+  const contacts = members.map(({ email }, index) => ({
+    email, id:email, name:'Fixture ' + index, mobile:'8000000' + index,
+  }));
+  return { previous, data, contacts, members, revision:9, now:Date.parse(today + 'T08:00:00+08:00') };
+}
+
+for (const deployed of [false, true])
+  test('Admin assigns and removes an ordinary room owner in ' + (deployed ? 'Deploy' : 'local') + ' rooms', async ({page})=>{
+    const {read,studio}=await fixture(page,'admin',[],{
+      deployed, studio:{owners:[],restricted:false},
+    });
+    const edit=async()=>{
+      await button(page,'Room settings').click();
+      await button(page.getByRole('row').filter({hasText:'Studio'}),'Edit').click();
+    };
+    const dialog=page.getByRole('dialog',{name:'Edit venue'});
+    const owner=dialog.getByLabel(person('power').email);
+    const ownership=dialog.getByLabel('Room ownership',{exact:true});
+    const policy=dialog.getByLabel('Booking policy',{exact:true});
+    const saved=()=>read().rooms.find(r=>r.id===studio.id);
+    const save=async()=>{
+      await button(dialog,'Save changes').click();
+      await expect(dialog).toHaveCount(0);
+      await page.reload();
+      await edit();
+    };
+    await edit();
+    await expect(dialog.getByLabel('Special venue')).toHaveCount(0);
+    await expect(ownership.locator('option:checked')).toHaveText('No owner');
+    await ownership.selectOption({label:'Assigned owners'});
+    await expect(owner).toBeVisible();
+    await expect(dialog.getByLabel(person('user').email)).toHaveCount(0);
+    await owner.check();
+    await policy.selectOption({label:'Confirm and notify owners'});
+    await save();
+    expect(saved()).toMatchObject({owners:[person('power').email],restricted:false});
+    await expect(ownership.locator('option:checked')).toHaveText('Assigned owners');
+    await expect(owner).toBeChecked();
+    await expect(policy.locator('option:checked')).toHaveText('Confirm and notify owners');
+    await policy.selectOption({label:'Require owner approval'});
+    await save();
+    expect(saved()).toMatchObject({owners:[person('power').email],restricted:true});
+    await expect(policy.locator('option:checked')).toHaveText('Require owner approval');
+    await ownership.selectOption({label:'No owner'});
+    await save();
+    await expect(dialog.getByLabel('Special venue')).toHaveCount(0);
+    await expect(ownership.locator('option:checked')).toHaveText('No owner');
+    expect(saved().owners || []).toEqual([]);
+    expect(saved().enabled).toBe(true);
+  });
+
+for (const restricted of [false,true])
+  test('Ordinary room owners receive a single ' + (restricted ? 'approval request' : 'confirmed booking notice'), async ({page})=>{
+    const {venueNotices}=await import('../server/wa-venues.mjs');
+    const {read,as,studio,other}=await fixture(page,'user',[],{
+      deployed:true,studio:{restricted,owners:[person('power').email]},
+    });
+    const before=structuredClone(read());
+    const purpose='Private rehearsal arrangement';
+    await cells(page,studio).nth(6).click();
+    await page.getByLabel('Purpose or preparation').fill(purpose);
+    await button(page,'Review booking').click();
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).not.toContainText(person('power').email);
+    await button(dialog,restricted?'Request approval':'Save').click();
+    await expect(dialog).toHaveCount(0);
+    const saved=read().bookings.at(-1);
+    expect(saved).toMatchObject({room:studio.id,status:restricted?'Pending':'Confirmed',owner:person('user').email,purpose});
+    const args=syntheticVenueNotices(before,read());
+    const notices=venueNotices(args).filter(job=>job.bookingId===saved.id);
+    expect.soft(notices.map(job=>job.recipient.email).sort()).toEqual([person('power').email,person('user').email].sort());
+    expect(JSON.stringify(notices.map(job=>job.fields))).not.toContain(purpose);
+    expect(venueNotices({...args,previous:read()})).toHaveLength(0);
+    await as('power');
+    await expect(button(page,'Room settings')).toHaveCount(0);
+    await button(page,'Approvals').click();
+    const request=page.getByRole('row').filter({hasText:purpose});
+    await expect(request).toHaveCount(restricted?1:0);
+    if (restricted) {
+      await button(request,'Approve').click();
+      await button(dialog,'Approve').click();
+      await expect(dialog).toHaveCount(0);
+      expect(read().bookings.at(-1)).toEqual({...saved,status:'Confirmed'});
+    } else await expect(button(page,'Approve')).toHaveCount(0);
+    await as('user');
+    await button(page,'My bookings').click();
+    await expect(page.getByRole('row').filter({hasText:purpose})).toContainText('Confirmed');
+    expect(read().bookings[0]).toEqual(other);
+  });
+
+test('Confirmed booking link lets current assigned owner read without deciding or amending', async ({page})=>{
+  const {read,studio,other}=await fixture(page,'power',[],{
+    studio:{restricted:false,owners:[person('power').email]},
+  });
+  const target={...other,id:randomUUID(),room:studio.id,from:'11:00',to:'11:30',owner:person('user').email,purpose:'Private rehearsal arrangement'};
+  read().bookings.push(target);
+  const writes=[];
+  page.on('request',req=>{if(req.url().endsWith('/api/save'))writes.push(req.url())});
+  await page.goto(origin+'/v2/venues/?booking='+target.id);
+  await expect(button(page,'Room dashboard')).toBeVisible();
+  await expect.soft(page.locator('body')).toContainText(target.purpose);
+  await expect(page.locator('body')).not.toContainText(other.purpose);
+  for(const label of ['Approve','Decline','Amend','Cancel'])await expect(button(page,label)).toHaveCount(0);
+  read().rooms.find(r=>r.id===studio.id).owners=[];
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Booking unavailable'})).toBeVisible();
+  await expect(page.locator('body')).not.toContainText(target.purpose);
+  expect(writes).toEqual([]);
+});
+
+for (const scenario of [
+  {policy:'No owner', owners:[], restricted:false, statuses:['Confirmed','Confirmed','Confirmed']},
+  {policy:'Confirm and notify owners', owners:[person('power').email], restricted:false, statuses:['Confirmed','Pending','Pending']},
+  {policy:'Require owner approval', owners:[person('power').email], restricted:true, statuses:['Pending','Pending','Pending']},
+])
+  test('Weekly review, saved dates and approvals match policy ' + scenario.policy,async({page})=>{
+    const {read,as,studio}=await fixture(page,'user',[],{
+      studio:{owners:scenario.owners,restricted:scenario.restricted},
+    });
+    const purpose='Weekly studio group';
+    await cells(page,studio).nth(6).click();
+    await button(page,'Repeating').click();
+    await page.getByLabel('Purpose or preparation').fill(purpose);
+    await button(page,'Review booking').click();
+    const dialog=page.getByRole('dialog');
+    await dialog.getByLabel('Number of weekly occurrences').fill('3');
+    const preview=dialog.getByRole('list',{name:'Booking dates'}).getByRole('listitem');
+    await expect(preview).toHaveCount(3);
+    expect.soft(await preview.locator('span').allTextContents()).toEqual(
+      scenario.statuses.map(s=>s==='Pending'?'Needs approval':'Confirms if available'));
+    await expect(dialog).not.toContainText(person('power').email);
+    await button(dialog,scenario.restricted?'Request approval':'Save').click();
+    await expect(dialog).toHaveCount(0);
+    const bookings=read().bookings.filter(b=>b.purpose===purpose);
+    expect(bookings.map(b=>b.date)).toEqual(['2027-02-01','2027-02-08','2027-02-15']);
+    expect.soft(bookings.map(b=>b.status)).toEqual(scenario.statuses);
+    expect(new Set(bookings.map(b=>b.series)).size).toBe(1);
+    await page.reload();
+    await button(page,'My bookings').click();
+    const rows=page.getByRole('row').filter({hasText:purpose});
+    await expect(rows).toHaveCount(3);
+    for(const [i,b] of bookings.entries())
+      expect.soft(await rows.filter({hasText:b.date}).innerText()).toContain(scenario.statuses[i]);
+    await as('power');
+    if (scenario.owners.length) {
+      await button(page,'Approvals').click();
+      const pending=page.getByRole('row').filter({hasText:purpose});
+      await expect(pending).toHaveCount(scenario.statuses.filter(s=>s==='Pending').length);
+      for (const [index,b] of bookings.entries())
+        await expect(pending.filter({hasText:b.date})).toHaveCount(scenario.statuses[index]==='Pending'?1:0);
+    } else {
+      await expect(button(page,'Book a venue')).toBeVisible();
+      await expect(page.locator('body')).not.toContainText(purpose);
+      await expect(button(page,'Approve')).toHaveCount(0);
+    }
+  });
+test('Assigned owner can change policy only for the assigned room without changing ownership',async({page})=>{
+  const {read,studio,as}=await fixture(page,'power',[],{studio:{restricted:true}});
+  const otherRooms=read().rooms.filter(room=>room.id!==studio.id);
+  await button(page,'Room dashboard').click();
+  const settings=button(page.getByRole('row').filter({hasText:'Studio'}),'Booking policy');
+  await expect(button(page,'Booking policy')).toHaveCount(1);
+  await settings.click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog.getByLabel('Room ownership')).toHaveCount(0);
+  await expect(dialog.getByLabel(person('power').email)).toHaveCount(0);
+  const policy=dialog.getByLabel('Booking policy',{exact:true});
+  await expect(policy.locator('option:checked')).toHaveText('Require owner approval');
+  await policy.selectOption({label:'Confirm and notify owners'});
+  await button(dialog,'Save changes').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().rooms.find(r=>r.id===studio.id)).toMatchObject({owners:[person('power').email],restricted:false});
+  expect(read().rooms.filter(room=>room.id!==studio.id)).toEqual(otherRooms);
+  await as('user');
+  await button(page,'Room dashboard').click();
+  await expect(button(page,'Booking policy')).toHaveCount(0);
+  await button(page,'Book a venue').click();
+  await cells(page,studio).nth(6).click();
+  await button(page,'Review booking').click();
+  await button(dialog,'Save').click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().bookings.at(-1)).toMatchObject({room:studio.id,status:'Confirmed'});
 });

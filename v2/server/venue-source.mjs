@@ -208,7 +208,8 @@ export function detachOwners(sql, revoked, actor) {
   for (const room of data.rooms || []) {
     if (!room.owners?.some(email => revoked.includes(email))) continue;
     room.owners = room.owners.filter(email => !revoked.includes(email));
-    if (room.special && !room.owners.length) room.enabled = false;
+    // Losing access is not an administrator choosing unrestricted booking.
+    if (!room.owners.length) room.enabled = false;
     count++;
   }
   if (!count) return;

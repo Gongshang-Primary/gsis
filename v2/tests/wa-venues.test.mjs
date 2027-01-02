@@ -44,7 +44,7 @@ test('Pending venue notices require current membership and ownership of this roo
   assert.deepEqual(recipients({ contacts: contacts.map(c => c.id === 'Reviewer' ? {...c, active:false} : c) }),
     ['User']);
   room.special = false;
-  assert.deepEqual(recipients(), ['User']);
+  assert.deepEqual(recipients(), ['User', 'Reviewer']);
 });
 test('Booking and pending amendments go to the holder, assigned owner only once', () => {
   const args = { ...opts, data: data(booking) },
@@ -121,11 +121,41 @@ test('Only new current owners get approval notices when a pending special room c
   assert.deepEqual(run(),[]);
   updated.rooms[0].owners = [next.email];
   updated.rooms[0].special = false;
-  assert.deepEqual(run(),[]);
+  assert.deepEqual(run().map(job=>job.recipient.email),[next.email]);
   updated.rooms[0].special = true;
   for (const status of ['Confirmed','Cancelled','Declined']) {
     const approved={...booking,status};
     assert.deepEqual(run({previous:data(approved),data:{...updated,bookings:[approved]}}),[]);
   }
-  assert.deepEqual(approvals,[next.email,next.email]);
+  assert.deepEqual(approvals,[next.email,next.email,next.email]);
+});
+
+test('Confirm and notify targets each current owner once on creation or amendment only',()=>{
+  const fresh=data({...booking,status:'Confirmed'});
+  Object.assign(fresh.rooms[0],{special:false,restricted:false,owners:[contacts[0].email,contacts[1].email]});
+  const run=(previous={},options={})=>venueNotices({...opts,data:fresh,previous,...options});
+  const jobs=run();
+  assert.deepEqual(jobs.map(j=>[j.templateKey,j.recipient.id]),[['venue_booking','User'],['venue_owner','Reviewer']]);
+  assert.equal(jobs[1].ruleKey,'venue_booking');
+  assert.doesNotMatch(JSON.stringify(jobs[1].fields),/Sensitive|@gsps|800000/);
+  assert.equal(jobs[1].fields.booking_suffix,booking.id);
+  assert.deepEqual(run(fresh),[]);
+  assert.deepEqual(run({}, {members:[]}).map(j=>j.templateKey),['venue_booking']);
+  assert.deepEqual(run(data(booking)).map(j=>j.templateKey),['venue_booking']);
+  const before=structuredClone(fresh);
+  fresh.bookings[0].from='08:00';
+  assert.deepEqual(run(before).map(j=>j.templateKey),['venue_booking','venue_owner']);
+  fresh.rooms[0].owners=[];
+  assert.deepEqual(run().map(j=>j.templateKey),['venue_booking']);
+});
+
+test('Only cancellation from confirmed due to a recorded timetable change gets the dedicated notice',()=>{
+  const cancelled=data({...booking,status:'Cancelled',timetableConflict:'baseline'});
+  const previous=data({...booking,status:'Confirmed'});
+  const run=(prior=previous)=>venueNotices({...opts,data:cancelled,previous:prior}).map(j=>j.templateKey);
+  assert.deepEqual(run(),['venue_cancellation']);
+  assert.deepEqual(run(data(booking)),['venue_booking']);
+  assert.deepEqual(run(cancelled),[]);
+  delete cancelled.bookings[0].timetableConflict;
+  assert.deepEqual(run(),['venue_booking']);
 });

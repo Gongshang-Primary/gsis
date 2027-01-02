@@ -55,6 +55,63 @@ contracts.set(identity(venueApprovalTemplate), {
   fields: ['requester','venue','day','start','end'],
 });
 
+export const venueCancellationTemplate = {
+  "name": "gsis_venue_cancellation_v1",
+  "language": "en_GB",
+  "category": "UTILITY",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "Your venue booking has been cancelled due to a timetable change.\n\n*Venue:* {{1}}\n*Date (Day):* {{2}}\n*Time:* {{3}}\n*Reason:* {{4}}\n\nPlease arrange an alternative venue."
+    },
+    {
+      "type": "BUTTONS",
+      "buttons": [
+        {
+          "type": "URL",
+          "text": "View booking",
+          "url": "https://gsis.gsps.edu.sg/v2/venues/?booking={{1}}"
+        }
+      ]
+    }
+  ]
+};
+contracts.set(identity(venueCancellationTemplate), {
+  ...venueCancellationTemplate,
+  key: 'venue_cancellation',
+  preferred: true,
+  fields: ['venue','day','time','reason'],
+});
+
+// This proposal has no fallback status. Match only an approved live listing.
+export const venueOwnerTemplate = {
+  "name": "gsis_venue_owner_v1",
+  "language": "en_GB",
+  "category": "UTILITY",
+  "components": [
+    {
+      "type": "BODY",
+      "text": "Confirmed venue booking\n\n{{1}} has booked a room you manage.\nVenue: {{2}}\nDate (Day): {{3}}\nTime: From {{4}} to {{5}}\n\nNo approval is needed for this date."
+    },
+    {
+      "type": "BUTTONS",
+      "buttons": [
+        {
+          "type": "URL",
+          "text": "View booking",
+          "url": "https://gsis.gsps.edu.sg/v2/venues/?booking={{1}}"
+        }
+      ]
+    }
+  ]
+};
+contracts.set(identity(venueOwnerTemplate), {
+  ...venueOwnerTemplate,
+  key: 'venue_owner',
+  preferred: true,
+  fields: ['requester','venue','day','start','end'],
+});
+
 // Only copy public schema. Meta's examples can contain real names, phone numbers and signed media URLs.
 function publicComponent(c) {
   const result = { type: upper(c.type) };
@@ -153,7 +210,7 @@ function compile(meta) {
             row.button ??= 'static';
             if (!b.url.includes('{{')) continue;
             if (!/^[^{}]*\{\{1\}\}$/.test(b.url)) throw Error('Unsupported URL button variables.');
-            const field = (c?.key.startsWith('lord_') || c?.key === 'venue_approval') ? 'booking_suffix' : c ? 'linkToken' : 'button_' + index;
+            const field = (c?.key.startsWith('lord_') || c?.key.startsWith('venue_')) ? 'booking_suffix' : c ? 'linkToken' : 'button_' + index;
             row.button = 'token';
             row.bindings.push({ type: 'button', sub_type: 'url', index, fields: [{ field }] });
           } else if (b.type === 'COPY_CODE') {
@@ -173,6 +230,7 @@ function compile(meta) {
     // Only exact approved contracts are automatic. Other live variants remain available for manual testing.
     row.preferred =
       !!c?.preferred &&
+      (!c.key.startsWith('venue_') || row.category === c.category) &&
       row.status === 'APPROVED' &&
       JSON.stringify(components) === JSON.stringify(c.components);
   } catch (error) {

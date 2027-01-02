@@ -223,3 +223,26 @@ test('Venue approvals bind the five body fields and put only the booking ID in t
   changed.components[1].buttons[0].url = 'https://example.org/{{1}}';
   assert.throws(()=>render(changed), /No approved/);
 });
+
+test('Venue cancellation and owner notices require separate approved wording and the exact school link',async()=>{
+  const {venueCancellationTemplate,venueOwnerTemplate}=await import('../server/wa-catalog.mjs');
+  for(const [key,template,body] of [
+    ['venue_cancellation',venueCancellationTemplate,{venue:'Lab',day:'6 Jan 2027 (Wed)',time:'09:00 to 10:00',reason:'the baseline timetable requires the room'}],
+    ['venue_owner',venueOwnerTemplate,{requester:'Example',venue:'Lab',day:'6 Jan 2027 (Wed)',start:'P4 09:00',end:'P5 10:00'}],
+  ]) {
+    const values={...body,booking_suffix:crypto.randomUUID()};
+    const render=t=>templateFor(key,values,mergeTemplates([t]));
+    const approved={...template,status:'APPROVED'};
+    const [content,button]=render(approved).components;
+    assert.deepEqual(content.parameters.map(p=>p.text),Object.values(body));
+    assert.equal(button.parameters[0].text,values.booking_suffix);
+    for (const changes of [{status:'PENDING'},{language:'en_US'},{category:'MARKETING'}])
+      assert.throws(()=>render({...approved,...changes}),/No approved/);
+    const changed=structuredClone(approved);
+    changed.components[1].buttons[0].url='https://example.org/{{1}}';
+    assert.throws(()=>render(changed),/No approved/);
+    const different=structuredClone(approved);
+    different.components[0].text+=' Other wording.';
+    assert.throws(()=>render(different),/No approved/);
+  }
+});

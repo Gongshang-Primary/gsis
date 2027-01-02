@@ -29,7 +29,7 @@ import { directionNotices, rosterNotices, noticeDirectory, rosterChangeDates, ls
   reportDeadline, accountWarning, externalDuty, hasSchoolLogin, privateDutyLink, privateDutyReason } from './wa-roster.mjs';
 import { lessonEventNotices, previewPublication, reviewedPublication, cancelHiddenNotices, dutyReceipt, noticeSummary, automaticKey } from './wa-publication.mjs';
 import { venueMailConnected, queueVenueMail } from './venue-mail.mjs';
-import { approvalFields, approvalOwners, noticeRoom, venueMembers, venueNotices } from './wa-venues.mjs';
+import { approvalFields, approvalOwners, cancellationFields, notifiedOwners, noticeRoom, venueMembers, venueNotices } from './wa-venues.mjs';
 
 const minute = 60000,
   day = 1440 * minute;
@@ -336,7 +336,7 @@ function enqueue(sql, jobs, data, actor) {
       job.booking = data.bookings.find((b) => b.id === bookingId);
       // A date or owner can revert before dispatch, making old snapshots
       // valid again. Only a new notice can replace a queued one of its kind.
-      if (templateKey === 'venue_approval' || templateKey === 'venue_booking')
+      if (templateKey.startsWith('venue_'))
         sql.exec(`UPDATE wa_jobs SET status='cancelled',detail='Superseded venue notice.',payload=NULL
           WHERE status='queued' AND name=? AND NOT EXISTS (SELECT 1 FROM wa_jobs WHERE id=?)
           AND json_extract(payload,'$.bookingId')=? AND json_extract(payload,'$.recipient.email')=?`,
@@ -524,15 +524,23 @@ function valid(sql, job, now) {
         resolver(current.email, true)?.id !== recipient.id) return false;
     // The room label may change independently of an unchanged reservation.
     // Refresh only that label. All other approval fields must still match.
-    if (job.templateKey === 'venue_approval') {
-      if (!approvalOwners(b, room, venueMembers(sql)).includes(current.email)) return false;
-      const fields = approvalFields(b,room,lseTeacher(directory,b.owner)?.name);
-      if (JSON.stringify({...job.fields, venue:fields.venue}) !== JSON.stringify(fields)) return false;
-      job.fields = fields;
-    } else {
-      if (job.templateKey !== 'venue_booking' || b.owner !== current.email) return false;
+    if (job.templateKey === 'venue_booking') {
+      if (b.owner !== current.email) return false;
       job.fields.venue = room.unit || room.name;
+      return true;
     }
+    let fields;
+    if (job.templateKey === 'venue_cancellation') {
+      fields = cancellationFields(b,room);
+      if (!fields.reason || b.owner !== current.email) return false;
+    } else {
+      const eligible = job.templateKey === 'venue_approval' ? approvalOwners
+        : job.templateKey === 'venue_owner' ? notifiedOwners : null;
+      if (!eligible?.(b,room,venueMembers(sql)).includes(current.email)) return false;
+      fields = approvalFields(b,room,lseTeacher(directory,b.owner)?.name);
+    }
+    if (JSON.stringify({...job.fields, venue:fields.venue}) !== JSON.stringify(fields)) return false;
+    job.fields = fields;
     return true;
   }
   const deadline = reportDeadline(job);

@@ -1,5 +1,17 @@
 import { unitKey } from './venue-fields.js';
 
+// Staff see the policy without receiving other owners' account details.
+// Older special rooms stay approval only until explicitly reconfigured.
+export function roomPolicy(room) {
+  if (room?.special) return 'approval';
+  if (!room?.owners?.length && !room?.hasOwners) return 'free';
+  return room.restricted === false ? 'notify' : 'approval';
+}
+export function requiresApproval(room, later = false) {
+  const policy = roomPolicy(room);
+  return policy === 'approval' || (policy === 'notify' && !!later);
+}
+
 // Singapore calendar dates have fixed 24 hour days. Compare at minute
 // resolution so a room's turnaround can extend into the adjacent date.
 export const dayMinutes = 1440;
