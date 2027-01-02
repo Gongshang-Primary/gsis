@@ -5,6 +5,8 @@ import { linkedContacts } from './contacts-projection.mjs';
 import { preferredValue } from './contact-preferred.mjs';
 
 export function setupPull(sql) {
+  sql.exec(`CREATE TABLE IF NOT EXISTS deploy_contact_bases(
+    target TEXT PRIMARY KEY,epoch TEXT NOT NULL,source INTEGER NOT NULL,data TEXT NOT NULL)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS deploy_contact_pulls(
     plan TEXT PRIMARY KEY, epoch TEXT NOT NULL, source INTEGER NOT NULL,
     revision INTEGER NOT NULL, saved INTEGER NOT NULL, data TEXT NOT NULL)`);
@@ -114,7 +116,7 @@ export function pullReview(sql, plan) {
   return {
     source,
     revision: plan.revision,
-    ...choices(plan, sourceRows(sql), prior),
+    ...choices(plan, sourceRows(sql), anchor(sql, plan.id)),
     last: prior && { source: prior.source, saved: prior.saved },
   };
 }
@@ -122,7 +124,12 @@ export function pullReview(sql, plan) {
 // Never accept a different decision set under a prior receipt. The command
 // is private and is never included in plan reads, history or backup exports.
 function pullCommand(body) {
-  return JSON.stringify([body.source?.epoch, body.source?.revision, body.decisions, body.clearAssignmentsRevision]);
+  return JSON.stringify([
+    body.source?.epoch,
+    body.source?.revision,
+    body.decisions,
+    body.clearAssignmentsRevision,
+  ]);
 }
 
 export function pullReplay(sql, user, body) {
@@ -144,7 +151,7 @@ export function preparePull(sql, plan, body, checkLock) {
   if (body.source?.epoch !== version.epoch || body.source?.revision !== version.revision)
     throw new Problem('Contacts changed during review. Pull the latest version and compare again.', 409);
   const directory = sourceRows(sql);
-  const { rows } = choices(plan, directory, lastPull(sql, plan.id));
+  const { rows } = choices(plan, directory, anchor(sql, plan.id));
   const selected = body.decisions;
   if (!Array.isArray(selected) || selected.length !== rows.length)
     throw new Problem('Review every matched teacher before saving this pull.', 409);
@@ -187,6 +194,7 @@ export function preparePull(sql, plan, body, checkLock) {
         const draft = { basicName: teacher.basicName, status: teacher.status };
         entries.push([teacher.staffId, { source, draft, preferred: planned.get(teacher.id) }]);
       }
+      writeBase(sql, updated.id, version, entries);
       const saved = Date.now();
       sql.exec(
         'INSERT OR REPLACE INTO deploy_contact_pulls VALUES(?,?,?,?,?,?)',
@@ -216,4 +224,98 @@ export function preparePull(sql, plan, body, checkLock) {
       return result;
     },
   };
+}
+// A base records what this exact draft or edition was compared against.
+// It cannot stand in for the administrator's last explicit pull receipt.
+function writeBase(sql, target, version, entries) {
+  sql.exec(
+    'INSERT OR REPLACE INTO deploy_contact_bases VALUES(?,?,?,?)',
+    target,
+    version.epoch,
+    version.revision,
+    JSON.stringify(entries),
+  );
+}
+
+function base(sql, target) {
+  const [row] = sql.exec('SELECT * FROM deploy_contact_bases WHERE target=?', target);
+  if (!row) return;
+  return { ...row, staff: new Map(JSON.parse(row.data)) };
+}
+
+function anchor(sql, id) {
+  return base(sql, id) ?? lastPull(sql, id);
+}
+
+export function startContacts(sql, plan, original) {
+  if (!original) {
+    // A brand new empty plan has not copied any old choices.
+    const [version] = sql.exec('SELECT epoch,revision FROM contacts_source WHERE id=1');
+    if (version) writeBase(sql, plan.id, version, []);
+    return;
+  }
+  const prior = anchor(sql, original.id);
+  if (!prior) return;
+  // Copy the source that was actually checked, even when it is now stale.
+  // Private preferred name proposals remain in the original draft.
+  const entries = [...prior.staff].map(([id, { source, draft }]) => [id, { source, draft }]);
+  writeBase(sql, plan.id, { epoch: prior.epoch, revision: prior.source }, entries);
+}
+
+export function compareContacts(sql, plan, edition, version) {
+  const prior = edition ? base(sql, 'edition:' + edition) : anchor(sql, plan.id);
+  const last = edition ? null : lastPull(sql, plan.id);
+  const display = last && { source: last.source, saved: last.saved };
+  if (prior?.epoch === version.epoch && prior.source === version.revision)
+    return {
+      fresh: true,
+      last: display,
+      proposals: [...prior.staff.values()].filter((r) => r.preferred !== undefined).length,
+    };
+  const directory = sourceRows(sql);
+  let changed = 0,
+    missing = 0,
+    matched = 0;
+  for (const { staffId } of plan.teachers ?? []) {
+    const now = directory.get(staffId);
+    const was = prior?.staff.get(staffId)?.source;
+    if (!now) {
+      if (was) missing++;
+    } else {
+      matched++;
+      if (!was || ['basicName', 'ttbName', 'status', 'preferredName'].some((key) => was[key] !== now[key]))
+        changed++;
+    }
+  }
+  return { fresh: false, last: display, previous: prior?.source, matched, changed, missing };
+}
+
+export function publishPreferences(sql, plan) {
+  const prior = anchor(sql, plan.id);
+  for (const { staffId } of plan.teachers ?? []) {
+    const name = prior?.staff.get(staffId)?.preferred;
+    if (name === undefined) continue;
+    const [row] = sql.exec('SELECT data FROM contact_profiles WHERE staff=?', staffId);
+    const profile = row ? JSON.parse(row.data) : {};
+    if (name) profile.preferredName = preferredValue(name);
+    else delete profile.preferredName;
+    sql.exec(
+      `INSERT INTO contact_profiles(staff,data) VALUES(?,?)
+      ON CONFLICT(staff) DO UPDATE SET data=excluded.data WHERE data<>excluded.data`,
+      staffId,
+      JSON.stringify(profile),
+    );
+  }
+}
+
+export function publishedContacts(sql, snapshot, edition, fromDraft) {
+  const directory = sourceRows(sql);
+  const entries = [];
+  for (const { staffId, basicName, status } of snapshot.teachers ?? []) {
+    const source = directory.get(staffId);
+    if (source) entries.push([staffId, { source, draft: { basicName, status } }]);
+  }
+  const version = contactsVersion(sql);
+  writeBase(sql, 'edition:' + edition, version, entries);
+  if (fromDraft) writeBase(sql, snapshot.id, version, entries);
 }

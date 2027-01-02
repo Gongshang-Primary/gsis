@@ -21,7 +21,9 @@ export function setupContactsSource(sql) {
 
 export function contactsVersion(sql) {
   const [row] = sql.exec(`SELECT epoch,revision FROM contacts_source WHERE id=1
-    AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='contact_profiles')`);
+    AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='contact_profiles')
+    AND 3=(SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='contact_profiles'
+      AND name IN ('contacts_source_INSERT','contacts_source_UPDATE','contacts_source_DELETE'))`);
   if (!uuid(row?.epoch) || !Number.isSafeInteger(row.revision) || row.revision < 0)
     throw new Problem('Contacts is unavailable. Retry the directory check before publishing.', 409);
   return { epoch: row.epoch, revision: row.revision };

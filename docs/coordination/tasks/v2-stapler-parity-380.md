@@ -363,3 +363,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Contacts pull
 
 [Record a complete reviewed Contacts pull for each saved Deploy plan](v2-deploy-contacts-pull-528.md)
+
+### 3 January 2027 · Contacts publication
+
+[Require a verified Contacts comparison before publishing a plan or edition](v2-deploy-contacts-gate-529.md)

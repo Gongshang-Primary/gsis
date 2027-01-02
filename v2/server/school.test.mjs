@@ -927,3 +927,28 @@ test('Deploy retries return one receipt and never reinstate an edition after ano
   const editions = (await api('editions', {})).editions.filter(e => e.name === draft.name);
   assert.deepEqual(editions.map(e => e.id), [back.publicationReceipt.edition, receipt.edition]);
 });
+test('The local Worker saves one Contacts pull and commits a private preference through Publish', async () => {
+  const draft = (await api('create', {name:'Pull review'})).plans.at(-1);
+  const target = ({id,revision}) => ({id,revision});
+  const added = (await api('teachers',{...target(draft),edits:[{
+    id:crypto.randomUUID(),added:true,values:{basicName:'Test planner',status:'Active'}
+  }]})).plans.at(-1);
+  const plan=(await api('publish',await reviewDraft(api,added))).plans.at(-1);
+  const body=target(plan);
+  await api('contact-pull-review',body,403,true);
+  const review=await api('contact-pull-review',body);
+  assert.equal(review.rows.length,1);
+  const request={...body,source:review.source,operationId:crypto.randomUUID(),
+    decisions:[{id:review.rows[0].id,fields:{},preferred:'Private choice'}]};
+  const saved=await api('pull-contacts',request);
+  assert.equal(saved.pullReceipt.matched,1);
+  assert.ok(!JSON.stringify(saved).includes('Private choice'));
+  assert.equal((await api('pull-contacts',request)).pullReplay,true);
+  const publish=await reviewDraft(api,saved.plans.at(-1));
+  assert.equal(publish.contacts.proposals,1);
+  const after=await api('publish',publish);
+  const pull=await api('contact-pull-review',target(after.plans.at(-1)));
+  assert.equal(pull.rows[0].incoming,'Private choice');
+  assert.equal(pull.rows[0].conflict,false);
+  assert.equal(pull.last.source,review.source.revision);
+});

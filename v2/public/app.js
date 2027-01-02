@@ -152,6 +152,12 @@ const ctx = {
   },
   mutate,
   go: navigate,
+  reviewTeachers(id) {
+    if (!canLeave()) return false;
+    page = 'Teachers';
+    load(id);
+    return true;
+  },
   request,
   acceptReader(next) {
     const previous = page;

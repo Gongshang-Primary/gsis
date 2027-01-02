@@ -71,6 +71,8 @@ test('Review every match. Keep local name edits and reject forged source values 
   const draft = f.change(f.draft, { basicName: 'Thursday' });
   const body = f.decide(draft);
   assert.throws(() => f.save({ ...body, decisions: [] }), /every matched/);
+  assert.equal(body.decisions[0].fields.basicName, 'draft');
+  body.decisions[0].fields.basicName = '';
   assert.throws(() => f.save(body), /Choose/);
   const field = body.decisions[0].fields;
   field.basicName = 'Forgery';

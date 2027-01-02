@@ -1,4 +1,4 @@
-import { setupPull, pullStatus, pullReview, pullReplay, preparePull } from './contact-pull.mjs';
+import { startContacts, setupPull, pullStatus, pullReview, pullReplay, preparePull } from './contact-pull.mjs';
 import { setupContactsSource } from './contacts-source.mjs';
 import { readerState } from './deploy-reader.mjs';
 import { setupPublications, publicationRequest, checkPublication, recordPublication } from './publication.mjs';
@@ -246,13 +246,23 @@ export class Store {
     if (publication?.replay) return { ...this.read(user), ...publication.replay };
     const { plans, published } = this.read(user, true);
     if (action === 'recover') {
-      const [entry] = this.sql.exec('SELECT data FROM recovery WHERE id=?', body.point);
+      const fromEdition = body.edition !== undefined;
+      if (fromEdition && (!Number.isSafeInteger(body.edition) || body.edition < 1 || body.point !== undefined))
+        throw new Problem('Choose a publication.');
+      const [entry] = fromEdition
+        ? this.sql.exec('SELECT data FROM publications WHERE rowid=?',body.edition)
+        : this.sql.exec('SELECT data FROM recovery WHERE id=?', body.point);
       if (!entry) throw new Problem('Recovery point not found.');
       const restored = JSON.parse(entry.data);
       const original = restored.id;
       restored.id = crypto.randomUUID();
       restored.name = metadata({ name: body.name }, null, plans).name;
       restored.revision = 1;
+      if (fromEdition) {
+        delete restored.publishedAt;
+        delete restored.publishedBy;
+        restored.audit=[];
+      }
       this.sql.exec('INSERT INTO plans VALUES(?,?)', restored.id, JSON.stringify(restored));
       this.sql.exec(
         'INSERT INTO audit VALUES(?,?)',
@@ -262,7 +272,7 @@ export class Store {
           action,
           sourcePlanId: original,
           at: new Date().toISOString(),
-          detail: 'Recovered into a separate draft',
+          detail: fromEdition ? 'Copied publication '+body.edition+' for Contacts review' : 'Recovered into a separate draft',
         }),
       );
       return this.read(user);
@@ -458,6 +468,7 @@ export class Store {
         plan.splits = original?.splits ?? {};
         plan.types = typeRows(plan.subjects, original?.types);
         plan.loads = loadRows(plan.subjects, original?.loads);
+        startContacts(this.sql,plan,original);
         if (original) {
           detail = 'Copied ' + original.name + ' at revision ' + original.revision + ' as ' + plan.name;
         } else detail = plan.name;
@@ -659,6 +670,9 @@ export class Store {
         if (locks.some((lock) => lock.planId === plan.id))
           throw new Problem('This plan is being edited.', 409);
         this.sql.exec('DELETE FROM plans WHERE id=?', plan.id);
+        this.sql.exec('DELETE FROM deploy_contact_pulls WHERE plan=?', plan.id);
+        this.sql.exec('DELETE FROM deploy_contact_bases WHERE target=?', plan.id);
+        this.sql.exec('DELETE FROM deploy_pull_receipts WHERE plan=?', plan.id);
         snapshot(this.sql, plan, user, 'Trash');
         this.sql.exec('DELETE FROM reversals WHERE plan=?', plan.id);
         this.sql.exec(
