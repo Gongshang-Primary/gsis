@@ -12,7 +12,7 @@ const smc = { email: 'duty.smc@gsps.edu.sg', role: 'user' };
 const staff = { email: 'teacher@gsps.edu.sg', role: 'user' };
 const stamp = () => new Date().toISOString();
 
-function fixture(t, legacy = false) {
+function fixture(t, legacy = false, group='') {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const sql = {
@@ -22,7 +22,7 @@ function fixture(t, legacy = false) {
       return rows;
     },
   };
-  const suite = new Suite(sql, { ADMIN_EMAILS: admin.email + ',second@gsps.edu.sg' });
+  const suite = new Suite(sql, { ADMIN_EMAILS: admin.email + ',second@gsps.edu.sg', ROSTER_STAFF_GROUP:group });
   sql.exec('CREATE TABLE publications(data TEXT)');
   sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY,data TEXT)');
   const day = emptyDay(date);
@@ -41,7 +41,10 @@ function fixture(t, legacy = false) {
     return suite.run('roster', 'save', user, { revision, expectedActor: user.email, data });
   };
   const trail = (user = smc) => state(user).allocationTrail;
-  return { state, save, sql, trail };
+  const drive=(user,change,revision=state(user).revision)=>suite.run('roster','save',user,{
+    revision, expectedActor:user.email, data:{dailyLogExport:change},
+  });
+  return { state, save, sql, trail, drive };
 }
 
 function auto(data, mode = 'auto') {
@@ -685,4 +688,54 @@ test('Daily history uses the roster date and archive order across month and year
   assert.throws(()=>dailyAllocationLog([...logs,{...a,text:a.text+'Revised'}],jan),/Refresh/);
   assert.throws(()=>dailyAllocationLog(logs,'2027-02-29'),/valid roster date/);
   assert.equal(dailyAllocationLog(logs,'2028-02-29'),null);
+});
+
+test('One persistent daily Drive reservation across tabs, lost replies and later publications',t=>{
+  const {state,save,drive}=fixture(t,false,'teachers@gsps.edu.sg');
+  save(admin,d=>{d.allocationFolderId='staffFolder';});
+  save(smc,auto);
+  save(admin,publish);
+  const initial=state(admin);
+  const through=initial.allocationLogs[0].id;
+  const reserve={action:'reserve',date,file:'reservedFile',through};
+  assert.throws(()=>drive(smc,reserve),/administrator/i);
+  assert.throws(()=>drive(admin,{...reserve,through:crypto.randomUUID()}),/visible/i);
+  const result=drive(admin,reserve);
+  const first=result.data.allocationDaily[date];
+  assert.equal(first.file,reserve.file);
+  assert.equal(first.pending.through,through);
+  assert.equal(state().data.allocationDaily,undefined);
+  assert.throws(()=>drive(admin,reserve,initial.revision),/saved changes/);
+  assert.throws(()=>drive(admin,reserve),/in progress/);
+  assert.throws(()=>save(admin,d=>{delete d.allocationDaily;}),/daily log/i);
+  assert.throws(()=>save(admin,d=>{d.allocationDaily[date].file='anotherFile';}),/daily log/i);
+  save(smc,publish);
+  const receipt={...reserve,action:'verify',ticket:first.pending.ticket};
+  assert.throws(()=>drive(admin,{...receipt,file:'anotherFile'}),/reservation/i);
+  assert.throws(()=>drive(admin,{...receipt,through:state().allocationLogs[0].id}),/reservation/i);
+  const after=drive(admin,receipt);
+  assert.deepEqual(after.allocationLogs.map(r=>r.file),['',reserve.file]);
+  assert.equal(after.data.allocationDaily[date].through,through);
+  const next={...reserve,through:after.allocationLogs[0].id};
+  assert.throws(()=>drive(admin,{...next,file:'anotherFile'}),/same file/);
+  const second=drive(admin,next).data.allocationDaily[date];
+  assert.notEqual(first.pending.ticket,second.pending.ticket);
+  assert.throws(()=>drive(admin,receipt),/reservation/);
+  save(smc,d=>{d.visibility[date]=false;});
+  const done={...next,action:'verify',ticket:second.pending.ticket};
+  assert.throws(()=>drive(admin,done),/visible/i);
+  save(smc,d=>{d.visibility[date]=true;});
+  const complete=drive(admin,done);
+  assert.deepEqual(complete.allocationLogs.map(r=>r.file),[reserve.file,reserve.file]);
+  assert.deepEqual(complete.data.allocationDrive[through],after.data.allocationDrive[through]);
+  assert.throws(()=>drive(admin,next),/already/);
+});
+
+test('No daily export reservation without an explicit school reader group',t=>{
+  const {state,save,drive}=fixture(t);
+  save(admin,d=>{d.allocationFolderId='staffFolder';});
+  save(admin,publish);
+  const through=state().allocationLogs[0].id;
+  assert.throws(()=>drive(admin,{action:'reserve',date,through,file:'reservedFile'}),/staff reader group/i);
+  assert.equal(state(admin).data.allocationDaily,undefined);
 });

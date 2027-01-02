@@ -479,6 +479,7 @@ const roster = {
         'Open How relief works. Choose My calculations for your weekly relief quota and published charges. Open Formula and terms to check the values. The calculation uses full precision. A previous date can have a different opening balance.',
         'Choose Business rules. Check the source, date and revision. Review the group order and limits. Expand How preferences work and Period and subject rules. The current rules can differ from the rules for a past run.',
         'Choose Read a log. Select Open allocation log, select the date and choose View log for the publication. Find your class and period.',
+        'For school copies, connect as an administrator with the configured staff reader group and a dedicated Shared Drive folder. Leave the tab open. Retry pending checks the saved file before uploading. If a change is unresolved, keep the earlier copy and check with the administrator. Hiding a date does not recall a shared file.',
         'Run by identifies who started the automatic choice. A manual override records who changed it. A peer exchange is a separate agreement. Published by identifies who released the timetable. A later run that keeps the choice does not replace the original operator.',
         'Use Copy prompt for the current rules and questions only. A log may reflect earlier settings. Check the recorded decision first. Remove names and private details before sharing any extracts.'
       ], ['Keep private run reports with authorised staff. A staff facing reason must contain no absence details.']),

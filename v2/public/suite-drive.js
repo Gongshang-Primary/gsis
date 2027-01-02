@@ -1,3 +1,4 @@
+import { dailyAllocationLog } from './roster-daily-log.js';
 // Browser-only Google Drive client. Credentials live in this tab's memory.
 // Private evidence and school-visible publications use separate exports.
 const scope = 'https://www.googleapis.com/auth/drive.file';
@@ -32,7 +33,7 @@ export function prepareDrive() {
     });
   return loading;
 }
-async function api(token, path, params, init = {}) {
+async function api(token, path, params, init = {}, withTag=false) {
   const url = endpoint + path + '?' + new URLSearchParams(params);
   const res = await fetch(url, {
     ...init,
@@ -55,6 +56,7 @@ async function api(token, path, params, init = {}) {
     );
   }
   if (params.alt==='media') return res.arrayBuffer();
+  if (withTag) return {file:await res.json(),tag:res.headers.get('ETag')};
   return res.json();
 }
 
@@ -105,6 +107,42 @@ function receipt(file, checksum, size, folderId, sharedDrive) {
     throw Error('Could not verify the Drive file and its content. Check Drive before retrying.');
   return { id: file.id, url: 'https://drive.google.com/file/d/' + file.id + '/view' };
 }
+async function createTextFile(token,remote,id,name,mimeType,folderId,bytes,support) {
+  const boundary = 'gsis' + crypto.randomUUID();
+  const metadata = JSON.stringify({
+    id: remote,
+    name,
+    mimeType,
+    appProperties: { gsisExport: id },
+    ...(folderId ? { parents: [folderId] } : {}),
+  });
+  const body = new Blob([
+    '--' +
+      boundary +
+      '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
+      metadata +
+      '\r\n--' +
+      boundary +
+      '\r\nContent-Type: ' +
+      mimeType +
+      '\r\n\r\n',
+    bytes,
+    '\r\n--' + boundary + '--\r\n',
+  ]);
+  let file;
+  try {
+    file = await api(
+      token,
+      '/upload/drive/v3/files',
+      { uploadType: 'multipart', fields, ...support },
+      { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body },
+    );
+  } catch (err) {
+    if (err.status !== 409) throw err;
+    file = await api(token, '/drive/v3/files/' + remote, { fields, ...support });
+  }
+  return file;
+}
 export function uploadPrivate(record) {
   return uploadFile(record);
 }
@@ -144,39 +182,7 @@ async function uploadFile({ id, name, text, mimeType = 'text/plain' }, folderId,
       sessionStorage.setItem(marker, remote);
     }
     if (!driveId.test(remote)) throw Error('Invalid reserved Drive identifier.');
-    const boundary = 'gsis' + crypto.randomUUID();
-    const metadata = JSON.stringify({
-      id: remote,
-      name,
-      mimeType,
-      appProperties: { gsisExport: id },
-      ...(folderId ? { parents: [folderId] } : {}),
-    });
-    const body = new Blob([
-      '--' +
-        boundary +
-        '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
-        metadata +
-        '\r\n--' +
-        boundary +
-        '\r\nContent-Type: ' +
-        mimeType +
-        '\r\n\r\n',
-      bytes,
-      '\r\n--' + boundary + '--\r\n',
-    ]);
-    let file;
-    try {
-      file = await api(
-        token,
-        '/upload/drive/v3/files',
-        { uploadType: 'multipart', fields, ...support },
-        { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body },
-      );
-    } catch (err) {
-      if (err.status !== 409) throw err;
-      file = await api(token, '/drive/v3/files/' + remote, { fields, ...support });
-    }
+    const file=await createTextFile(token,remote,id,name,mimeType,folderId,bytes,support);
     const saved = receipt(file, checksum, bytes.length, folderId, sharedDrive);
     sessionStorage.removeItem(marker);
     return saved;
@@ -357,7 +363,8 @@ async function preparePicker() {
 async function verifyStaffReaders(token, id, staffGroup, managerGroup) {
   const group = staffGroup?.trim().toLowerCase();
   const manager = managerGroup?.trim().toLowerCase();
-  if (group && !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(group)) throw Error('Invalid school staff group.');
+  if (!group) throw Error('Configure the school staff reader group.');
+  if (!/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(group)) throw Error('Invalid school staff group.');
   if (manager && (manager === group || !/^[-._a-z0-9]+@gsps\.edu\.sg$/.test(manager)))
     throw Error('Invalid school manager group.');
   let staff = false;
@@ -375,9 +382,7 @@ async function verifyStaffReaders(token, id, staffGroup, managerGroup) {
       const email = p.emailAddress?.toLowerCase();
       if (p.type === 'user' && email?.endsWith('@' + school)) continue;
       if (manager && p.type === 'group' && email === manager && p.role === 'organizer') continue;
-      const permitted = group
-        ? p.type === 'group' && email === group
-        : p.type === 'domain' && p.domain === school;
+      const permitted = p.type === 'group' && email === group;
       if (!permitted || p.role !== 'reader')
         throw Error('Unexpected Shared Drive access. Restrict permissions to school accounts and staff readers.');
       staff = true;
@@ -477,18 +482,104 @@ export async function pickAllocationFolder(ctx) {
   return id;
 }
 
-export async function uploadAllocationLog({ log, folderId, staffGroup, managerGroup }) {
-  if (!hasDrive(credential?.email)) throw Error('Connect school Drive first.');
-  if (!/^[a-f0-9-]{36}$/.test(log?.id) || !/^20\d\d-\d\d-\d\d$/.test(log.date) ||
-      typeof log.text !== 'string' || !log.text.startsWith('GSiS Roster | ' + log.date + ' | Publication ' + log.id + '\n'))
-    throw Error('Choose a published allocation log.');
-  const session = credential;
-  const sharedDrive = await allocationFolder(session, folderId, staffGroup, managerGroup);
-  const result = await uploadFile({
-    id: 'allocation.' + log.id,
-    name: 'Relief allocation ' + log.date + ' ' + log.id + '.txt',
-    text: log.text,
-  }, folderId, sharedDrive);
-  await verifyStaffReaders(session.token, result.id, staffGroup, managerGroup);
+// A recovered reservation can verify an earlier write. It must never
+// authorise a second replacement after an ambiguous response.
+export async function uploadAllocationLog(ctx,date,active=()=>true) {
+  const {allocationFolderId:folder,rosterStaffGroup:group,rosterManagerGroup:manager}=ctx;
+  const session=credential;
+  if (!group?.trim()) throw Error('Configure a school staff reader group before uploading daily logs.');
+  const check=()=>{
+    if (!active() || ctx.user.role!=='admin' || !session || session!==credential ||
+        !hasDrive(ctx.user.email) || ctx.allocationFolderId!==folder)
+      throw Error('Check the administrator account and reconnect school Drive.');
+  };
+  check();
+  const {token}=session;
+  const support={supportsAllDrives:true};
+  const logs=ctx.allocationLogs.filter(log=>log.date===date);
+  const prior=ctx.data.allocationDaily?.[date];
+  const recovering=prior?.pending;
+  const through=recovering?.through || logs[0]?.id;
+  function snapshot(id) {
+    const index=logs.findIndex(log=>log.id===id);
+    if (index<0 || !id) throw Error('Refresh the published allocation logs.');
+    return dailyAllocationLog(logs.slice(index),date);
+  }
+  const target=snapshot(through);
+  const key='allocation.day.'+date;
+  const drive=await allocationFolder(session,folder,group,manager);
+  const path='/drive/v3/files/';
+  const bytes=new TextEncoder().encode(target.text);
+  const checksum=await checksumOf(bytes);
+  let remote=prior?.file;
+  async function inspect() {
+    if (!driveId.test(remote || '')) throw Error('Check the reserved Drive file.');
+    const result=await api(token,path+remote,{...support,fields:fields+',name,mimeType,appProperties'}, {},true);
+    const meta=result.file;
+    if (meta.id!==remote || meta.name!==target.name || meta.mimeType!=='text/plain' ||
+        meta.appProperties?.gsisExport!==key || meta.trashed ||
+        meta.driveId!==drive || meta.parents?.length!==1 || meta.parents[0]!==folder)
+      throw Error('Cannot verify the original daily file. Check the Shared Drive.');
+    await verifyStaffReaders(token,remote,group,manager);
+    check();
+    return result;
+  }
+  let existing;
+  if (!remote) {
+    // Do not silently adopt a similarly named school document or create
+    // a duplicate after restoring an older Roster backup.
+    const listing=await api(token,'/drive/v3/files',{...support,includeItemsFromAllDrives:true,
+      corpora:'drive',driveId:drive,spaces:'drive',pageSize:1,fields:'files(id),nextPageToken,incompleteSearch',
+      q:"trashed = false and ('"+folder+"' in parents and name='"+target.name+"' or appProperties has { key='gsisExport' and value='"+key+"' })"});
+    if (!Array.isArray(listing.files) || listing.files.length || listing.nextPageToken || listing.incompleteSearch)
+      throw Error('Check Drive for an existing daily log before creating another.');
+    remote=(await api(token,path+'generateIds',{count:1,space:'drive'})).ids?.[0];
+    if (!driveId.test(remote || '')) throw Error('Google could not reserve a file identifier.');
+  } else {
+    try {existing=await inspect();}
+    catch (error) {
+      if (!recovering || prior.through || error.status!==404) throw error;
+    }
+  }
+  const exact=existing?.file.sha256Checksum===checksum && Number(existing.file.size)===bytes.length;
+  if (existing && !exact) {
+    if (recovering) throw Error('The earlier upload is unresolved. Verify the file before making any further changes.');
+    const earlier=snapshot(prior.through);
+    const original=new TextEncoder().encode(earlier.text);
+    if (!target.text.startsWith(earlier.text+'\n')) throw Error('The previous log is not an exact prefix. Review Drive.');
+    receipt(existing.file,await checksumOf(original),original.length,folder,drive);
+    if (!/^"[^"]+"$/.test(existing.tag || ''))
+      throw Error('Drive did not supply a file version for a safe update. The existing log was left unchanged.');
+  }
+  check();
+  const change={date,through,file:remote};
+  if (!recovering && !exact) await ctx.save({dailyLogExport:{...change,action:'reserve'}});
+  if (recovering && !existing)
+    await ctx.save({dailyLogExport:{...change,action:'resume',ticket:recovering.ticket}});
+  const current=ctx.data.allocationDaily?.[date];
+  if (!current?.pending && exact && current?.through===through)
+    return receipt(existing.file,checksum,bytes.length,folder,drive);
+  if (!current?.pending || current.file!==remote || current.pending.through!==through)
+    throw Error('Refresh and review the daily log reservation.');
+  check();
+  if (!existing) {
+    await createTextFile(token,remote,key,target.name,'text/plain',folder,bytes,support);
+  } else if (!exact) {
+    try {
+      await api(token,'/upload/drive/v3/files/'+remote,{...support,uploadType:'media',fields:'id'},
+        {method:'PATCH',headers:{'Content-Type':'text/plain; charset=UTF-8','If-Match':existing.tag},body:bytes});
+    } catch (error) {
+      // Only an explicit refusal settles this attempt. An interrupted
+      // request might have committed and must be reconciled by content.
+      if (error.status!==412) throw error;
+      check();
+      await ctx.save({dailyLogExport:{...change,action:'refused',ticket:current.pending.ticket}});
+      throw Error('The file changed. Check Drive and retry after reviewing the change.');
+    }
+  }
+  const verified=exact ? existing : await inspect();
+  const result=receipt(verified.file,checksum,bytes.length,folder,drive);
+  check();
+  await ctx.save({dailyLogExport:{...change,action:'verify',ticket:current.pending.ticket}});
   return result;
 }
