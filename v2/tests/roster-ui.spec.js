@@ -105,10 +105,130 @@ async function open(page, role, suffix, selected = date) {
         label:'P2 · 2A · Math',fromName:'Example A',toName:'Example B',outcome:'review',
         reason:'SMC must review both classes in Assign Relief.'}];
     }
+    if (location.search.includes('ruleFixture')) {
+      ctx.data.absenceTypes=['Training','Appointment'].map((label,i)=>({
+        id:'reason'+i,label,allowSelectAll:true,todayOnly:false,requiresDetail:false,
+        allowedPeriods:null,minStartMinutes:null,afterMinutes:null,
+      }));
+      ctx.data.recess={baseName:'Indoor',activations:[{
+        id:'first',from:date,to:date,levels:[1],periodsByLevel:{1:[3]},
+      }]};
+      ctx.save=async changes=>{
+        if (window.failRuleSave) throw Error('Please retry this save.');
+        window.writes.push(changes);
+        Object.assign(ctx.data,changes);
+      };
+    }
     mount(document.querySelector('main'),ctx);
   },{date:selected,role});
   return errors;
 }
+
+for (const tab of ['Manage Absence Type','Recess Regression']) test('Rule drafts survive a cancelled date change, Home and save error in '+tab,async({page})=>{
+  const errors=await open(page,'admin','&ruleFixture#'+encodeURIComponent(tab),'2099-01-05');
+  const types=tab==='Manage Absence Type';
+  const field=page.getByLabel(types?'Absence type':'Group name',{exact:true}).first();
+  const save=page.getByRole('button',{name:types?'Save absence types':'Save name',exact:true});
+  const date=page.getByLabel('Roster date');
+  const prompts=[];
+  page.on('dialog',async d=>{prompts.push(d.message());await d.dismiss();});
+  await field.fill('Edited label');
+  await date.fill('2099-01-06');
+  await expect(date).toHaveValue('2099-01-05');
+  await expect(field).toHaveValue('Edited label');
+  await page.evaluate(()=>{window.failRuleSave=true;});
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('Please retry this save.');
+  await page.getByRole('button',{name:'Home',exact:true}).first().click();
+  await expect(field).toHaveValue('Edited label');
+  expect(prompts).toHaveLength(2);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  await page.evaluate(()=>{window.failRuleSave=false;});
+  await save.click();
+  await expect.poll(()=>page.evaluate(()=>window.writes.length)).toBe(1);
+  await date.fill('2099-01-06');
+  await expect(date).toHaveValue('2099-01-06');
+  await expect(field).toHaveValue('Edited label');
+  expect(prompts).toHaveLength(2);
+  expect(errors).toEqual([]);
+});
+
+test('Absence type changes warn on leaving only while different from saved rules', async({page})=>{
+  const errors=await open(page,'admin','&ruleFixture#Manage%20Absence%20Type','2099-01-05');
+  const changes=page.getByText('Unsaved changes',{exact:true});
+  const first=page.locator('.ops-type-card').first();
+  const second=page.locator('.ops-type-card').last();
+  const wouldBlock=()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
+  await first.getByText('Move down').click();
+  await expect(changes).toBeVisible();
+  expect(await wouldBlock()).toBe(true);
+  await second.getByText('Move up').click();
+  await expect(changes).toBeHidden();
+  expect(await wouldBlock()).toBe(false);
+  const handle=first.locator('.ops-drag-handle');
+  await handle.hover();
+  await page.mouse.down();
+  const target=await second.locator('.ops-drag-handle').boundingBox();
+  await page.mouse.move(target.x+4,target.y+4,{steps:12});
+  await page.mouse.up();
+  await expect(first.getByLabel('Absence type')).toHaveValue('Appointment');
+  await expect(changes).toBeVisible();
+  await second.getByText('Move up').click();
+  await first.getByText('Timing and selection rules').click();
+  const period=first.locator('.ops-period').first();
+  await period.click();
+  await expect(changes).toBeVisible();
+  await period.click();
+  await expect(changes).toBeHidden();
+  const active=first.getByLabel('Available for new reports');
+  await active.uncheck();
+  await expect(changes).toBeVisible();
+  await active.check();
+  await expect(changes).toBeHidden();
+  await page.getByText('Add absence type',{exact:true}).click();
+  await expect(changes).toBeVisible();
+  page.once('dialog',d=>d.accept());
+  await page.getByLabel('Roster date').fill('2099-01-06');
+  await expect(page.locator('.ops-type-card')).toHaveCount(2);
+  expect(await wouldBlock()).toBe(false);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('A partly typed absence time cannot silently remove a restriction',async({page})=>{
+  const errors=await open(page,'admin','&ruleFixture#Manage%20Absence%20Type','2099-01-05');
+  const card=page.locator('.ops-type-card').first();
+  await card.locator('summary').click();
+  const field=card.getByLabel('Submit from');
+  await field.focus();
+  await page.keyboard.press('0');
+  await page.keyboard.press('9');
+  expect(await field.evaluate(f=>f.validity.badInput)).toBe(true);
+  await expect(page.getByText('Unsaved changes',{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
+  page.once('dialog',d=>d.dismiss());
+  await page.getByRole('button',{name:'Home',exact:true}).first().click();
+  expect(await field.evaluate(f=>f.validity.badInput)).toBe(true);
+  await page.getByText('Save absence types',{exact:true}).click();
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+  await expect(page.getByRole('alert')).toContainText('Complete or clear');
+  await expect(page.getByText('Unsaved changes',{exact:true})).toBeVisible();
+  await card.getByText('Move down').click();
+  await expect(card.getByLabel('Absence type')).toHaveValue('Training');
+  await field.fill('09:30');
+  await page.getByText('Save absence types',{exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.writes[0]?.absenceTypes[0].afterMinutes)).toBe(570);
+  await card.locator('summary').click();
+  await field.focus();
+  await page.keyboard.press('Backspace');
+  expect(await field.evaluate(f=>f.validity.badInput)).toBe(true);
+  await page.getByText('Save absence types',{exact:true}).click();
+  await expect(page.getByRole('alert')).toContainText('Complete or clear');
+  expect(await page.evaluate(()=>window.writes.length)).toBe(1);
+  await field.fill('09:30');
+  await expect(page.getByText('Unsaved changes',{exact:true})).toBeHidden();
+  expect(errors).toEqual([]);
+});
 
 test('teacher opens a direct peer request on a phone and can search permitted tasks', async ({page}) => {
   await page.setViewportSize({width:360,height:780});

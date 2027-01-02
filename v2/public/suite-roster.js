@@ -1165,6 +1165,14 @@ export function mount(root, ctx) {
     if (intent!=='logout' && stopPlanning?.canLeave?.()===false) return false;
     const edited = reportDirty();
     if (!edited) return true;
+    if (['Manage Absence Type','Recess Regression'].includes(edited.dataset.reportEditing)) {
+      if (edited.inert || ctx.rosterSaving) {
+        ctx.status('Wait for the current save.');
+        return false;
+      }
+      // A failed navigation leaves the rule editor and its guard intact.
+      return confirm('Discard unsaved changes in ' + edited.dataset.reportEditing + '?');
+    }
     if (edited.hasAttribute('data-absence-form')) {
       ctx.cancelRosterOpen?.();
       if (ctx.rosterSaving) {
@@ -1394,7 +1402,10 @@ export function mount(root, ctx) {
         ui: target, tab, day, starts: ctx.periodStarts,
         days: ctx.data.days || {}, published: ctx.data.published || {},
         absenceTypes: ctx.data.absenceTypes, recess: ctx.data.recess, admin,
-        save: async command => { await ctx.save(command); render(); },
+        save: async (command,{keepEditor}) => {
+          await ctx.save(command);
+          if (!keepEditor) render();
+        },
       });
     }
     if (tab === 'Custom Notifications' && admin) return customNotices(ui, ctx, date, render);

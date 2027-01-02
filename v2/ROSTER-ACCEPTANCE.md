@@ -46,6 +46,12 @@ Dot 381A and 417A reopened V2 after the earlier sign in failure. The screen iden
 4. In the [planner tests](tests/stapler-workload.spec.js) delay a renewal through expiry. Return to Plan management, reacquire the date and recover the Card Pit. Deliver the old success and error separately. Neither may replace the new lock. Revoke an old grant after a planner joins the duty team and separately while they still rely on the grant.
 5. Hide each pane in turn. Scroll horizontally, restore it and check P9 against P9. Move the divider to both limits. Verify the first recess title below the class heading. Filter away the selected card and clear the selection. Move a complete level beside an incomplete one and restore the downloaded plan. Check a displaced lesson in both panes with comparison on and off.
 
+## Protecting unsaved rules · 2 January 2027 SGT
+
+1. In [Manage Absence Type](tests/roster-ui.spec.js), move a type by button and by drag. Undo the order, period and availability changes. Only an actual change should warn before leaving.
+2. In [Recess Regression](tests/roster-recess.spec.js), change a period, then cancel Edit, Clear and Deactivate. The draft and existing plans must remain intact. Save name must preserve the unfinished plan without saving it. A plan change must never rename the group.
+3. In both pages, try a different date, return Home and close the tab. Cancel each prompt and check the draft. Simulate a failed save and retry. After success, change date without another prompt. Use local fixtures only.
+
 ## Reading incomplete allocation evidence · 2 January 2027 SGT
 
 1. Use [My Relief Duties](tests/roster-personal-day.spec.js) on a released test day. Compare the upper row against the dated duty table. Both must show the same P3 lesson. Read the ordinary timetable below it. Do not treat a blank weekend as a working date.

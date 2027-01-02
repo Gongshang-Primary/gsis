@@ -445,18 +445,43 @@ function periodGrid(starts, value, update) {
   return grid;
 }
 
-function typeEditor(host, types, starts, submit) {
+function typeEditor(host, types, starts, submit, mark) {
   for (const type of types) type.requiresDetail = requiresReasonDetail(type);
   const list = el('div',null,'ops-type-list');
+  // Older types omit some defaults. Compare the values shown by the controls.
+  const snapshot = () => JSON.stringify(types.map(t => [
+    t.id, t.label, t.active !== false, t.requiresDetail, t.leaveSchoolEarly === true,
+    t.allowSelectAll, t.todayOnly, t.afterMinutes, t.minStartMinutes,
+    periods.filter(p => !t.allowedPeriods || t.allowedPeriods.includes(p)),
+  ]));
+  const original = snapshot();
+  // Native time inputs return an empty string for both an unfinished time
+  // and an intentional clear. Never erase the former on redraw or save.
+  const incomplete = () => list.querySelector('input[type=time]:invalid');
+  const check = () => mark(!!incomplete() || snapshot()!==original);
+  const canRedraw = () => {
+    const input = incomplete();
+    if (!input) return true;
+    input.closest('details').open = true;
+    input.reportValidity();
+    return false;
+  };
+  list.oninput = check;
+  // Chromium can change badInput while the field value stays empty. In that
+  // case it emits no input event for a partly typed hour or minute.
+  list.onkeyup = list.onfocusout = event => {
+    if (event.target.type==='time') check();
+  };
   let dragged = null;
   function move(i, j) {
-    if (j < 0 || j >= types.length || i === j) return;
+    if (j < 0 || j >= types.length || i === j || !canRedraw()) return;
     types.splice(j, 0, ...types.splice(i, 1));
     draw();
     list.children[j].querySelector('input').focus();
   }
   function draw() {
     list.replaceChildren();
+    check();
     if (!types.length) list.append(el('p', 'No types set. Staff can report an absence without a type.', 'hint'));
     types.forEach((t, i) => {
       const card = el('section', null, 'ops-type-card');
@@ -485,6 +510,7 @@ function typeEditor(host, types, starts, submit) {
       up.disabled = !i;
       down.disabled = i === types.length-1;
       actions.append(up, down, button('Remove', () => {
+        if (!canRedraw()) return;
         if (!confirm('Remove this type from new reports? Past reports keep their label.')) return;
         types.splice(i,1);
         draw();
@@ -498,7 +524,10 @@ function typeEditor(host, types, starts, submit) {
       control(inputs,'Earliest period start','time',clock(t.minStartMinutes),v => { t.minStartMinutes = minutes(v); });
       details.append(el('summary','Timing and selection rules'), inputs,
         el('p','Select allowed periods. Times are in Singapore time.', 'hint'),
-        periodGrid(starts,t.allowedPeriods ?? periods,v => { t.allowedPeriods = v.length === 17 ? null : v; }));
+        periodGrid(starts,t.allowedPeriods ?? periods,v => {
+          t.allowedPeriods = v.length === 17 ? null : v;
+          check();
+        }));
       card.append(row);
       control(card,'Available for new reports','checkbox',t.active !== false,v => { t.active = v; });
       control(card,'Require reason details','checkbox',t.requiresDetail,v => { t.requiresDetail = v; });
@@ -510,11 +539,18 @@ function typeEditor(host, types, starts, submit) {
   }
   const actions = el('div',null,'ops-actions');
   actions.append(button('Add absence type', () => {
+    if (!canRedraw()) return;
     types.push({id:'type-'+crypto.randomUUID(),label:'',todayOnly:false,allowSelectAll:true,requiresDetail:false,
       allowedPeriods:null,minStartMinutes:null,afterMinutes:null});
     draw();
     list.lastElementChild.querySelector('input').focus();
   }), button('Save absence types', () => submit(() => {
+    const invalid = incomplete();
+    if (invalid) {
+      invalid.closest('details').open = true;
+      check();
+      throw Error('Complete or clear the time before saving absence types.');
+    }
     const rows = validateAbsenceTypes(types.map(t => ({...t,label:t.label.trim()})),[],starts);
     return {absenceTypes:rows};
   }), 'primary'));
@@ -562,23 +598,33 @@ function periodLabel(row,level) {
   return row.periodsByLevel[level].map(p=>'P'+p).join(', ') || 'Select periods';
 }
 
-function recessEditor(host, recess, day, starts, submit, days, published) {
+function recessEditor(host, recess, day, starts, submit, days, published, mark) {
   const draft = el('div', null, 'ops-recess-form');
   const list = el('div');
   const top = el('div', null, 'ops-actions');
-  let showPreview;
+  let originalName = recess.baseName;
+  let showPreview, planChanged = false;
+  const discardPlan = () => !planChanged || confirm('Discard unsaved changes to this recess plan?');
   const base = control(top, 'Group name', 'text', recess.baseName, v => { recess.baseName = v; showPreview(); });
   base.maxLength = 80;
-  const persist = (rows, existing) => submit(() => {
-    const next = validateRecess({baseName:recess.baseName.trim(),activations:rows});
+  const persist = (rows, existing, savingPlan=false) => submit(() => {
+    const next = validateRecess({baseName:originalName,activations:rows});
     validateRecessChange(next,{days,recess},starts);
+    if (originalName!==recess.baseName) throw Error('Choose Save name or restore the group name before changing recess plans.');
+    if (!savingPlan && !discardPlan()) return;
     if (!existing) return {recess:next};
     reviewRecessEdit(existing,next,days,published,()=>submit(()=>({recess:next})));
   });
-  top.append(button('Save name', () => persist(recess.activations)));
+  top.append(button('Save name', () => submit(() => ({
+    recess:validateRecess({baseName:recess.baseName.trim(),activations:recess.activations}),
+  }), saved => {
+    originalName = base.value = recess.baseName = saved.recess.baseName;
+    showPreview();
+  })));
   host.append(el('p','For indoor recess, add supervision by class. Assign and publish separately.', 'hint'),
     top, draft, list);
   function edit(existing) {
+    if (!discardPlan()) return;
     draft.replaceChildren();
     const row = structuredClone(existing || {
       id:crypto.randomUUID(),from:day.date,to:day.date,levels:[],periodsByLevel:{},
@@ -597,8 +643,13 @@ function recessEditor(host, recess, day, starts, submit, days, published) {
       el('p','Follow timetable uses each class’s break in the applied STAPLER plan or the baseline for that day. Selected periods stay fixed when breaks move.', 'hint'));
     const preview = el('div', null, 'ops-recess-groups');
     preview.setAttribute('aria-live','polite');
+    let originalPlan;
     showPreview = show;
     function show() {
+      if (originalPlan) {
+        planChanged = JSON.stringify(row)!==originalPlan;
+        mark(planChanged || originalName!==recess.baseName);
+      }
       preview.replaceChildren();
       if (!row.levels.length) return;
       const today = singaporeToday();
@@ -664,10 +715,14 @@ function recessEditor(host, recess, day, starts, submit, days, published) {
       holder.hidden = !row.levels.includes(l);
       if (!holder.hidden) refresh();
     }
+    // Establish the starting point after normalising the period controls.
+    originalPlan = JSON.stringify(row);
+    planChanged = false;
+    mark(originalName!==recess.baseName);
     const actions = el('div',null,'ops-actions');
     actions.append(button(existing ? 'Save changes' : 'Activate', () => persist(existing
       ? recess.activations.map(a => a.id === row.id ? row : a)
-      : [...recess.activations,row],existing), 'primary'), button('Clear', () => edit()));
+      : [...recess.activations,row],existing,true), 'primary'), button('Clear', () => edit()));
     draft.append(range,fields,el('small','Check form classes and venues on each date. Overlapping plans share duties.', 'hint'), preview,actions);
   }
   edit();
@@ -695,21 +750,34 @@ export function rosterRules({ui, tab, day, days, published = {}, starts, absence
   const host = el('div');
   const status = el('p',null,'error');
   status.setAttribute('role','alert');
-  root.append(host,status);
-  async function submit(prepare) {
+  const warning = el('p',null,'hint');
+  warning.setAttribute('role','status');
+  warning.hidden = true;
+  root.append(warning,host,status);
+  function mark(dirty) {
+    if (dirty) host.dataset.reportEditing = tab;
+    else delete host.dataset.reportEditing;
+    warning.hidden = !dirty;
+    warning.textContent = dirty ? 'Unsaved changes' : '';
+  }
+  async function submit(prepare, keepEditor) {
     if (host.inert) return;
     host.inert = true;
     try {
       const changes = prepare();
       status.textContent = '';
-      if (changes) await save(changes);
+      if (changes) {
+        await save(changes,{keepEditor:!!keepEditor});
+        if (keepEditor) keepEditor(changes);
+        else mark(false);
+      }
     } catch (e) {
       status.textContent = e.message;
     } finally {
       host.inert = false;
     }
   }
-  if (tab === 'Manage Absence Type') typeEditor(host, structuredClone(absenceTypes), starts, submit);
+  if (tab === 'Manage Absence Type') typeEditor(host, structuredClone(absenceTypes), starts, submit, mark);
   else recessEditor(host, structuredClone(recess || {baseName:'Haze Recess',activations:[]}),
-    day, starts, submit, days || {[day.date]:day}, published);
+    day, starts, submit, days || {[day.date]:day}, published, mark);
 }
