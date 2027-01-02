@@ -90,6 +90,7 @@ export function simulationPeers({day,accounts=[],starts,peerStaff},keys) {
     return {officers,linked:[...lookup.keys()],held:holds.size,peer:{actor,blocks,requests}};
   }
   return {data,project,act,roster,change,refreshed,result,
+    onDuty:actor=>officers.includes(actor),
     scheduled(next){exchange=next;},
     timed:()=>exchange?.requests.some(r=>r.status==='pending')};
 }

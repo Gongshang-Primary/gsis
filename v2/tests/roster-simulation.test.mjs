@@ -248,3 +248,51 @@ test('Only the saved deadline and lesson start can end a pending hold',async t=>
   assert.equal(after.peer.requests[0].status,'expired');
   await request({snapshot,events:[...events,reply('accept')]},admin,400);
 });
+test('A simulated officer can review, replace and undo agreed cover without a live receipt',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2099-01-04T15:00:00+08:00')});
+  const {school,date:schoolDate}=await import('./relief-eligibility-fixture.mjs');
+  const f=school(t),before=f.read(),request=rehearsal(f);
+  const body={date:schoolDate,virtual:schoolDate};
+  const {snapshot}=await request(body);
+  const run=(events,review,actor='T3',status=200)=>
+    request({...body,snapshot,events,review,actor},f.admin,status);
+  const events=[{type:'lineup',officers:['T3']},{...absence,periods:[2]},ask,reply('accept')];
+  const {manual,staff}=await run(events,'D1');
+  assert.equal(manual.request,'Q1');
+  assert.equal(manual.from,'T2');
+  assert.equal(staff[1].remaining,5);
+  assert.equal(manual.candidates.find(p=>p.key==='T3').after.remaining,4);
+  assert.doesNotMatch(JSON.stringify(manual),/gsps|email|staffId|lessonId/);
+  const decision={type:'manual',key:manual.key,actor:'T3',identity:manual.identity,action:'replacePeer',to:'T3'};
+  await run(events,'D1','T2',400);
+  for (const patch of [{actor:'T1'},{key:'D2'},{action:'skip',to:null},{action:'assign'},{to:'T2'},{to:'T1'}])
+    await run([...events,{...decision,...patch}],undefined,'T3',400);
+  const after=[...events,decision];
+  const result=await run(after,undefined,'T2');
+  assert.equal(result.peer.requests[0].status,'replaced');
+  assert.deepEqual(result.demands.map(d=>[d.cover,d.origin]),[['T3','smc']]);
+  assert.deepEqual(result.staff.map(p=>p.remaining),[7,6,4]);
+  assert.equal(result.log.at(-1).manual.actor,'T3');
+  assert.deepEqual(await run(after,undefined,'T2'),result);
+  await run([...after,decision],undefined,'T3',400);
+  assert.deepEqual((await run(events,'D1')).manual,manual);
+  assert.deepEqual(f.read(),before);
+});
+
+test('Manual gaps keep their decisions on another absence and clear when the original absence is cancelled',async t=>{
+  const f=defaultSchool(t);
+  const request=rehearsal(f);
+  const {snapshot}=await request();
+  const run=(events,review,status=200)=>request({snapshot,events,actor:'T2',review},admin,status);
+  const events=[line,absence],{manual}=await run(events,'D1');
+  for (const action of ['skip','clear']) {
+    const marked=[...events,{type:'manual',key:'D1',action,to:null,actor:'T2',identity:manual.identity}];
+    const checked=await run([...marked,{...absence,teacher:'T2',periods:[12]},evening],'D1');
+    assert.equal(checked.demands[0].origin,action==='skip'?'No relief':'Manual blank');
+    assert.match(checked.demands[0].why,/simulated officer/);
+    const cancelled=[...marked,{...absence,periods:[]}];
+    const again=await run([...cancelled,absence,evening]);
+    assert.equal(again.demands[0].origin,'automatic');
+    await run([...marked,{type:'advance',time:virtual+'T08:00'}],'D1',400);
+  }
+});

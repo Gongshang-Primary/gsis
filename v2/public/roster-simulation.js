@@ -1,5 +1,6 @@
 import {button,el} from './ui.js';
 import {enhanceStaffSelect} from './staff-picker.js';
+import {loadText,warningText} from './roster-manual-ranks.js';
 import {nextDraftSlot} from './roster-draft-time.js';
 
 const sgt=at=>new Date(at+28800000).toISOString().slice(0,16);
@@ -71,7 +72,7 @@ export function showSimulation(ui,ctx,date){
   ui.showContent(page);
 
   let previous,events=[],busy=false,selected='',captured,comparison;
-  async function load(next,reset=false,actor=previous?.peer.actor){
+  async function load(next,reset=false,actor=previous?.peer.actor,review){
     if (busy) return;
     if (!virtual.value) { message.textContent='Choose a simulated date.'; return; }
     if (reset && events.length && !confirm('Discard this rehearsal and load a new copy?')) return;
@@ -81,7 +82,7 @@ export function showSimulation(ui,ctx,date){
     for (const node of [source,virtual,start]) node.disabled=true;
     try {
       const request=reset ? {source:source.value,virtual:virtual.value} :
-        {source:previous.source,virtual:previous.virtual,snapshot:previous.snapshot,actor};
+        {source:previous.source,virtual:previous.virtual,snapshot:previous.snapshot,actor,review};
       const result=await ctx.simulate({...request,date,events:next});
       if (!page.isConnected) return;
       if (!result.simulation) throw Error('The simulation was unavailable.');
@@ -95,6 +96,7 @@ export function showSimulation(ui,ctx,date){
       start.textContent='Load new copy';
       message.textContent='';
       draw(result);
+      if (review) body.querySelector('.sim-manual')?.scrollIntoView({block:'nearest'});
     } catch(error) {
       if (error.status===401 || error.status===403) {
         previous=comparison=undefined;
@@ -202,10 +204,31 @@ export function showSimulation(ui,ctx,date){
       const labels=new Map(r.staff.map(p=>[p.key,p.name]));
       return r.demands.map(d=>[d.away.map(k=>labels.get(k)).join(', ') || 'Recess',
       'P'+d.period,[d.className,d.subject,d.venue].filter(Boolean).join(' · '),
-      labels.get(d.cover) || (d.hold?'Held':'Unfilled'),d.hold?'Held until '+format(d.hold)+' SGT':d.why || 'Waiting for a check']);
+      labels.get(d.cover) || (d.hold?'Held':d.origin || 'Unfilled'),d.hold?'Held until '+format(d.hold)+' SGT':d.why || 'Waiting for a check']);
     }
     const titles=['Away','Period','Lesson','Cover','Decision'];
-    if (result.demands.length) review.append(table('Simulation decisions',titles,rows(result)));
+    if (result.demands.length) {
+      review.append(table('Simulation decisions',titles,rows(result)));
+      const editable=result.demands.filter(d=>!d.locked);
+      if (editable.length && result.officers.length) {
+        const fields=el('div',null,'sim-fields');
+        const officer=el('select'),lesson=el('select');
+        for (const key of result.officers) officer.add(new Option(name(key),key));
+        if (result.officers.includes(result.peer.actor)) officer.value=result.peer.actor;
+        for (const d of editable) lesson.add(new Option(['P'+d.period,d.className,d.subject,
+          d.away.map(name).join(', ') || 'Recess',d.cover?name(d.cover):d.origin || 'Unfilled'].filter(Boolean).join(' · '),d.key));
+        if (result.manual) lesson.value=result.manual.key;
+        const open=button('Review simulated duty',()=>load(events,false,officer.value,lesson.value));
+        fields.append(field('Review as officer',officer),field('Simulated duty',lesson),open);
+        review.append(fields);
+        if (result.manual) {
+          const panel=manualReview(result,name,send);
+          review.append(panel);
+          officer.onchange=lesson.onchange=()=>panel.remove();
+        }
+      } else review.append(el('p',editable.length?'Add a simulated duty officer to rehearse a manual decision.':
+        'All periods are held, protected or already started.'));
+    }
     else review.append(el('p','No lessons need cover. Select a teacher and periods to rehearse an absence.'));
     if (result.rules) review.append(details('Allocation rules',el('p',result.rules)));
     const pin=button('Keep for comparison',()=>{comparison=result;draw(result);});
@@ -221,6 +244,14 @@ export function showSimulation(ui,ctx,date){
       if (row.teacher) line.append(' · '+name(row.teacher)+' · '+periodList(row.periods)+(row.removed?' · '+row.removed+' released':''));
       if (row.officers) line.append(' · '+(row.officers.map(name).join(', ') || 'No officers'));
       if (row.request) line.append(' · '+row.label+' · '+name(row.from)+' to '+name(row.to)+' · Acted by '+name(row.actor));
+      if (row.manual) {
+        const {actor,from,to,period,subject,className,retainedPeriods,balances}=row.manual;
+        line.append(' · '+name(actor)+' · P'+period+' · '+className+' · '+subject);
+        if (from || to) line.append(' · '+name(from)+' → '+name(to));
+        if (retainedPeriods?.length) line.append(' · '+name(from)+' keeps '+periodList(retainedPeriods));
+        for (const entry of balances)
+          line.append(el('small',[name(entry.key),balanceChange(entry),warningText(entry.load)].filter(Boolean).join(' · ')));
+      }
       if (row.slot) line.append(' · '+row.assigned+' new · '+row.total+' total');
       log.append(line);
     }
@@ -300,4 +331,57 @@ function simulationPeople(result,name,send,chooseActor) {
     lessons.append(area);
   }
   return [team,lessons];
+}
+function balanceChange(entry) {
+  return entry.before==null ? 'No verified R balance' : 'R '+entry.before+' → '+entry.after;
+}
+
+function manualReview(result,name,send) {
+  const {key,identity,candidates,request,from,retainedPeriods,origin}=result.manual;
+  const actor=result.peer.actor;
+  const row=result.demands.find(d=>d.key===key);
+  const panel=section('P'+row.period+' · '+row.className+' · '+row.subject);
+  panel.classList.add('sim-manual');
+  panel.append(el('p','Officer '+name(actor)+' · '+(from?name(from)+' · '+origin:origin || 'Unfilled')));
+  const commit=(action,to=null)=>send({type:'manual',actor,key,identity,action,to});
+  if (request) {
+    const kept=retainedPeriods.length ? name(from)+' keeps '+periodList(retainedPeriods)+'.' :
+      'No other periods remain in this agreement.';
+    panel.append(el('strong','Peer agreement '+request+' · '+kept));
+    panel.append(el('p',name(from)+' · '+balanceChange(result.manual.released)));
+  }
+  const eligible=candidates.filter(c=>!c.unavailable);
+  if (eligible.length) {
+    const select=el('select'),evidence=el('div',null,'sim-evidence');
+    for (const c of eligible) select.add(new Option(name(c.key)+(c.combine?' · Combine':''),c.key));
+    const apply=button('',()=>{
+      const c=eligible.find(c=>c.key===select.value);
+      commit(request?'replacePeer':c.combine?'combine':'assign',c.key);
+    },'primary');
+    function refresh(){
+      const c=eligible.find(c=>c.key===select.value);
+      const warning=warningText(c.after);
+      evidence.replaceChildren(el('strong',name(c.key)+' · '+(c.tier?'Tier '+c.tier:'No tier')),
+        el('span',c.why),el('span','Before · '+loadText(c.before,c.daily)),el('span','After · '+loadText(c.after,c.daily)));
+      if (warning) evidence.append(el('strong',warning,'ops-warning'));
+      apply.textContent=(request?'Simulate replacing '+name(from)+' with ':c.combine?'Simulate combining with ':
+        'Simulate assigning ')+name(c.key)+' for P'+row.period;
+      apply.disabled=from===c.key && (row.charge===0)===c.combine;
+    }
+    select.onchange=refresh;
+    panel.append(field('Simulated cover teacher',select),evidence,apply);
+    enhanceStaffSelect(select);
+    refresh();
+  } else panel.append(el('p','No available teacher for this period.'));
+  const unavailable=candidates.filter(c=>c.unavailable);
+  if (unavailable.length) panel.append(details('Unavailable teachers · '+unavailable.length,
+    table('Unavailable teachers',['Teacher','Reason'],unavailable.map(c=>[name(c.key),c.why]))));
+  if (!request) {
+    const actions=el('div',null,'sim-fields');
+    if (origin!=='Manual blank') actions.append(button('Simulate holding open',()=>commit('clear')));
+    if (origin!=='No relief') actions.append(button('Simulate no relief',()=>commit('skip')));
+    if (origin && origin!=='automatic') actions.append(button('Simulate return to Auto',()=>commit('resume')));
+    panel.append(actions);
+  }
+  return panel;
 }
