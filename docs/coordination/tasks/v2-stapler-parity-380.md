@@ -43,3 +43,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 11:30 Singapore. [Weekly and historical review](v2-roster-week-421.md) continues the baseline and Statistics checks. Keep the dated week visible below the applied STAPLER comparison where the weekly source is absent. Reconcile matched names, unavailable figures and incomplete teacher days on synthetic workbooks. Do not infer official historical totals.
 
 2 January 2027 at 11:49 Singapore. [Original STAPLER review](v2-stapler-navigation-422.md) continues SRC 275, 280 and 282 on PR 422. Keep both grids and Card Pit accessible on phones. Make slow previews cancellable and distinguish changed card links from operational lesson changes.
+
+2 January 2027 at 12:00 Singapore. [Scroll order](v2-stapler-scroll-424.md) follows PR 424. The original STAPLER divider and rapid pane scroll now resolve to the new position. Keep the failure from 53242507178 as regression evidence.

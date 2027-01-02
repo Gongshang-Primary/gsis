@@ -31,9 +31,11 @@ function workspace(source,bridge) {
   replace("s.ctx.api('operations',{operation:'stapler',date,absencesOnly:true,leaseSessionId})",
     's.ctx.absences(s.plan,s.currentAbsences)');
   replace("esc(periodLabel(p))+(s.data.canEdit?", "esc('P'+periodNumber(p))+'<br>'+esc(periodLabel(p).split(' · ').at(-1))+(s.data.canEdit?");
-  // Hidden scrollports cannot follow the visible grid until layout resumes.
+  // A hidden pane cannot follow until layout resumes. The divider updates
+  // both panes immediately. Ignore its queued echo if the other pane has
+  // already moved again before the next animation frame.
   replace("el.onscroll=()=>{s.scrollLeft=el.scrollLeft;",
-    "el.onscroll=()=>{if(!el.clientWidth)return;s.scrollLeft=el.scrollLeft;");
+    "el.onscroll=()=>{if(!el.clientWidth||el.scrollLeft===s.scrollLeft)return;s.scrollLeft=el.scrollLeft;");
   replace("classList.toggle('single-view',!s.views.teacher||!s.views.class);}",
     "classList.toggle('single-view',!s.views.teacher||!s.views.class);alignViews(s);}");
   replace("const min=Math.min(.45,40/Math.max(1,left.clientHeight));s.heightRatio=Math.max(min,Math.min(1-min,ratio));",
