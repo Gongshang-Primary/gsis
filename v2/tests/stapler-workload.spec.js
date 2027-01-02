@@ -26,7 +26,7 @@ async function open(page,canApply=true) {
     const ctx={user,status(){},stapler:async ({action,token})=>{
       window.calls.push({action,token});
       if (action==='renew' && window.holdRenewal) await new Promise((resolve,reject)=>{
-        window.resume=fail=>fail ? reject(Error('Old request failed')) : resolve();
+        window.resume=status=>status ? reject(Object.assign(Error('Old request failed'),{status})) : resolve();
       });
       const lock={owner:user.email,expiresAt:Date.now()+120000};
       if (action==='acquire') return {...state,token:'synthetic'+(++session),lock};
@@ -108,7 +108,7 @@ test('Original workspace updates the cap on Pit moves and removes unverified wee
   await expect(frame.locator('[data-pane=teacher]')).toContainText('Art');
 });
 
-for(const failed of [false,true]) test('Expiry keeps Pit edits and detaches a late renewal '+(failed?'error':'success'),async ({page})=>{
+for(const status of [0,503,403]) test('Expiry keeps Pit edits after reauthorisation and a late renewal '+(status || 'success'),async ({page})=>{
   await page.clock.install();
   await open(page);
   const click=name=>page.getByRole('button',{name,exact:true}).click();
@@ -125,10 +125,12 @@ for(const failed of [false,true]) test('Expiry keeps Pit edits and detaches a la
   await expect(frame.getByText(/holds the editing lock/)).not.toBeVisible();
   await expect(frame.locator('[data-export-recovery]')).not.toBeVisible();
   await frame.getByRole('button',{name:'Plan management'}).click();
+  await expect(page.locator('main')).not.toContainText('Art');
+  await click('Refresh plan');
   await expect(page.getByText('Card Pit (1)',{exact:true})).toBeVisible();
   await click('Start editing');
   await expect(page.getByRole('button',{name:'Finish editing'})).toBeVisible();
-  await page.evaluate(fail=>window.resume(fail),failed);
+  await page.evaluate(code=>window.resume(code),status);
   await click('Open STAPLER');
   await expect(frame.locator('[data-pit-cards]')).toContainText('Art');
   await frame.getByRole('button',{name:'Plan management'}).click();

@@ -89,6 +89,7 @@ async function open(page,model,user,day=date,fromHome=false) {
         }
         return route.fulfill({json});
       } catch (e) {
+        if (body.action==='renew' && model.delayRenewal) await model.delayRenewal();
         return route.fulfill({status:e.status || 500,json:{error:e.message}});
       }
     }
@@ -2987,6 +2988,7 @@ test('Expiry releases a renewed server lock before its reply and preserves the r
     await expect.poll(()=>!!lock()).toBe(false);
     // Bring the simulated tab back in sync with the real service clock.
     await page.clock.setSystemTime(new Date());
+    await click('Refresh plan');
     await click('Start editing');
     await expect(page.getByRole('button',{name:'Finish editing'})).toBeVisible();
     expect(!!lock() && lock()!==first).toBe(true);
@@ -3002,4 +3004,81 @@ test('Expiry releases a renewed server lock before its reply and preserves the r
     expect(model.read().days[date].lessons[0].periods).toBe('0');
     expect(model.errors).toEqual([]);
   } finally {resume?.();model.db.close();}
+});
+
+test('An expired renewal cannot expose a revoked sponsored draft while denial is in transit',async({page})=>{
+  const model=school();
+  let resume;
+  try {
+    model.delayRenewal=()=>new Promise(resolve=>{resume=resolve;});
+    const {id}=model.request(staff,'stapler',{date,action:'request',sponsor:duty.email}).requests[0];
+    const decide=decision=>model.request(duty,'stapler',{date,action:'decide',id,decision});
+    decide('approve');
+    await page.clock.install();
+    const {click}=await open(page,model,staff);
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await frame.locator('[data-pane=teacher] [data-tile]').click();
+    await frame.locator('[data-pit-selected]').click();
+    await expect(frame.locator('[data-pit-cards]')).toContainText('Math');
+    decide('revoke');
+    await page.clock.fastForward(45001);
+    await expect.poll(()=>!!resume).toBe(true);
+    await page.clock.fastForward(76000);
+    await frame.getByRole('button',{name:'Plan management'}).click();
+    const main=page.locator('main');
+    await expect(main).not.toContainText(/Start editing|Math|Unsaved edits/);
+    const reply=page.waitForResponse(r=>r.url().endsWith('/api/stapler') && r.request().postDataJSON().action==='renew');
+    resume();
+    expect((await reply).status()).toBe(403);
+    await expect(main).toContainText('Request a sponsor for this date.');
+    await expect(main).not.toContainText(/Start editing|Math|Unsaved edits/);
+    await click('Refresh plan');
+    await expect(main).toContainText('Request planning access');
+    await expect(main).not.toContainText(/Start editing|Math|Unsaved edits/);
+    expect(model.errors).toEqual([]);
+  } finally {resume?.();model.db.close();}
+});
+
+test('A displaced lesson stays beside its own class when the cohort moves',async({page})=>{
+  const model=school([],false,day=>{
+    day.formClasses=[...'ABCDEFGH'].map(ch=>({name:'1'+ch,level:1,traditional:true}));
+    day.staff=day.formClasses.map(({name})=>({...day.staff[0],name:'Teacher '+name,id:'staff_'+name}));
+    day.baselineRecess={1:[3]};
+    day.lessons=day.formClasses.map(({name})=>({id:'row'+name,subject:'Lesson '+name,periods:'4',
+      className:name,venue:'Room '+name,teachers:['staff_'+name]}));
+  });
+  try {
+    await page.setViewportSize({width:1366,height:768});
+    const {click}=await open(page,model,admin);
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const classes=frame.locator('[data-scroll=class]');
+    await classes.locator('[data-recess-group]').press('ArrowRight');
+    await classes.evaluate(node=>{node.scrollIntoView({block:'end'});node.scrollTop=345;});
+    for(const [i,suffix] of [...'ABCDEFGH'].entries()) {
+      const cell=classes.locator('tbody tr').nth(i).locator('[data-period="4"]');
+      await expect(cell.locator('.ghost')).toHaveCount(1);
+      await expect(cell.locator('.ghost')).toContainText('Lesson 1'+suffix);
+      await expect(cell.locator('[data-recess-group]')).toContainText('All 8 classes');
+    }
+    const controls=classes.locator('[data-recess-group]');
+    const hit=await controls.evaluateAll(list=>list.some(control=>{
+      const pane=control.closest('[data-scroll]');
+      const r=control.getBoundingClientRect();
+      const y1=Math.max(r.top,pane.querySelector('thead th').getBoundingClientRect().bottom);
+      const y2=Math.min(r.bottom,pane.querySelector('tfoot th').getBoundingClientRect().top);
+      return y2>y1 && control.contains(document.elementFromPoint(r.left+r.width/2,(y1+y2)/2));
+    }));
+    expect(hit).toBe(true);
+    await classes.locator('[data-filter]').first().fill('1D');
+    await expect(classes.locator('.ghost')).toContainText('Lesson 1D');
+    await classes.locator('[data-filter]').first().fill('');
+    await classes.locator('tbody tr').nth(3).locator('[data-recess-group]').press('ArrowLeft');
+    await expect(classes.locator('[data-recess-group]')).toHaveCount(1);
+    await expect(classes.locator('.ghost')).toHaveCount(0);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
 });

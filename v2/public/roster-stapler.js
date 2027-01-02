@@ -803,7 +803,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   const key = [tab.epoch,actor,role,date].join('|');
   if (!drafts.has(ctx)) drafts.set(ctx,new Map());
   const cache = drafts.get(ctx);
-  let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog;
+  let state, token, checked, restore, busy = false, active = true, timer, expires, currentDialog, expiredRenewal;
   let refreshWeeklyLoad, refreshPlacement, savingLocally;
   let undo = [], redo = [], recovery, recoveryIssue='', interrupted, outcome;
   const live = ()=>active && page.isConnected && tab.active() &&
@@ -1025,9 +1025,14 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     // A renewal may have succeeded on the server while its reply is
     // still in transit. Release only our token. Never detach a save.
     if (busy?.action==='renew') {
+      expiredRenewal=busy;
       busy=false;
       host.inert=false;
       release(token);
+      // The outstanding reply may be a sponsorship denial. Keep the
+      // recoverable copy private until a fresh read verifies access.
+      state=null;
+      absences.accept(null);
     }
     stopLock();
     if (state) {
@@ -1035,7 +1040,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       state.weeklyLoad=undefined;
     }
     currentDialog?.close();
-    classic?.block('Editing expired. Review your local draft in Plan management.');
+    classic?.block('Editing expired. Go to Plan management and refresh the plan to check access.');
     tell('Editing expired. Refresh the plan and start editing again.',true);
     draw();
   }
@@ -1078,6 +1083,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     }
     absences.accept(result);
     state = result;
+    expiredRenewal=undefined;
     lease();
   }
 
@@ -1186,8 +1192,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       draw();
       return true;
     } catch (error) {
-      if (!live() || request!==busy) return;
       const denied = error.status === 403 || error.status === 401;
+      if (!live() || (request!==busy && !(denied && request===expiredRenewal))) return;
       const conflict = error.status === 409;
       if (tracked && error.status>=400 && error.status<500 && !denied) {
         interrupted=undefined;

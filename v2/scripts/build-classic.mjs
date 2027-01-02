@@ -61,7 +61,14 @@ function workspace(source,bridge) {
   replace("const head='<tr><th class=\"planner-name\"",
     "const individual=addMarkers(s,type,matCells,put);const head='<tr><th class=\"planner-name\"");
   replace("+old.map(t=>tileHtml(s,t,true))", "+(individual.get(key)||'')+old.map(t=>tileHtml(s,t,true))");
-  replace("+'</div></div></td>';", "+'</div></div>'+recessComparison(s,group,oldCells)+'</td>';");
+  // Keep the original single drag target unless a comparison requires
+  // individual class rows. All fragments still move the whole level.
+  replace("if(group.visibleRows[0].id!==id||n!==group.period)return '';",
+    `if(n!==group.period)return '';
+    group.splitRows??=group.visibleRows.some(row=>group.periods.some(p=>oldCells.has(row.id+'|'+p)));
+    if(!group.splitRows&&group.visibleRows[0].id!==id)return '';`);
+  replace(`rowspan="'+group.visibleRows.length+'"`,`rowspan="'+(group.splitRows?1:group.visibleRows.length)+'"`);
+  replace("+'</div></div></td>';", "+'</div></div>'+recessComparison(s,group,id,oldCells)+'</td>';");
   replace("pit.map(t=>tileHtml(s,t)).join('')||", "pit.map(t=>tileHtml(s,t)).join('')+extraPit(s,q)||");
   replace("s.plan.tiles.filter(t=>t.location==='pit').length+' in Pit'",
     "(s.plan.tiles.filter(t=>t.location==='pit').length+s.ctx.controls.markers(s.plan).breaks.filter(b=>b.pit).length)+' in Pit'");
