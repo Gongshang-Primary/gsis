@@ -195,6 +195,19 @@ function finish(sql, id, { status, detail, receipt }) {
   if (receipt) settleReceipt(sql, receipt);
   return { status, detail };
 }
+// Only an officer summary key establishes its duty date. A delivery time
+// can be days earlier. Never send the key (which includes staff IDs) to UI.
+function summaryDate(prefix,name) {
+  const slot = name==='relief_evening' || name==='gsis_relief_evening_v2' ? 'evening' :
+    name==='relief_morning' || name==='gsis_relief_morning_v1' ? 'morning' : '';
+  if (!slot) return;
+  const match = /^duty-summary:(20\d\d-\d\d-\d\d):/.exec(prefix) ||
+    /^roster:(20\d\d-\d\d-\d\d):(evening|morning)%3A/.exec(prefix) ||
+    /^\["blocked","(20\d\d-\d\d-\d\d)","relief_(evening|morning)",/.exec(prefix);
+  if (!match || (match[2] && match[2]!==slot)) return;
+  const date=match[1], start=Date.parse(date+'T00:00:00+08:00');
+  if (Number.isFinite(start) && singapore(start)===date) return date;
+}
 function report(sql, env) {
   const { enabled, updatedAt } = config(sql);
   return {
@@ -208,12 +221,15 @@ function report(sql, env) {
     templates: catalogue(sql),
     history: [
       ...sql.exec(
-        `SELECT j.at,j.actor,j.name,j.recipient,j.status,j.detail,j.due,r.id
+        `SELECT j.at,j.actor,j.name,j.recipient,j.status,j.detail,j.due,r.id,substr(j.id,1,42) AS prefix
          FROM wa_jobs j LEFT JOIN wa_retry r ON r.original=j.id AND r.expires>?
          ORDER BY j.at DESC,j.rowid DESC LIMIT 100`,
         Date.now(),
       ),
-    ].map((row) => ({ ...row, retryable: !!(enabled && row.id && row.status === 'rejected') })),
+    ].map(({prefix,...row}) => {
+      const dutyDate=summaryDate(prefix,row.name);
+      return { ...row, ...(dutyDate && {dutyDate}), retryable: !!(enabled && row.id && row.status === 'rejected') };
+    }),
   };
 }
 function recover(sql, now) {

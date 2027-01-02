@@ -153,7 +153,8 @@ test('Only admin can confirm dispatch changes. Power views masked history and re
       ...state,
       enabled: payload?.enabled ?? false,
       history: [
-        { actor: 'Operator', status: 'accepted', recipient: '***4567', name: 'example', at: Date.now() },
+        { actor: 'Roster', status: 'accepted', recipient: '***4567', name: 'gsis_relief_evening_v2',
+          at: Date.parse('2027-01-01T16:30+08:00'), dutyDate:'2027-01-04' },
       ],
     };
   });
@@ -161,6 +162,8 @@ test('Only admin can confirm dispatch changes. Power views masked history and re
   await page.waitForTimeout(50);
   await open('power', 'dispatch');
   await page.getByText('***4567').waitFor();
+  await btn('Filter Duty date').waitFor();
+  await page.getByText('2027-01-04',{exact:true}).waitFor();
   finish(state);
   await btn('Refresh from Meta').click();
   await page.getByText('***4567').waitFor();

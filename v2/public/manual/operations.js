@@ -547,7 +547,7 @@ const roster = {
         'The duty summary goes to verified officers for the roster date. The first evening check is at 4 pm Singapore time. Later routine checks send an update when absences, cover, peer arrangements, availability warnings or publication status change. Check the 6.29 am allocation separately from the 6.30 am outcome. An uncertain send needs review before any repeat.',
         'For a failed draft, check the timetable and staff availability. Open Assign Relief and use Fill gaps to retain existing choices.',
         'For a missing absence response, look for the report before adding another. Use Retry same report on the original form when available.',
-        'Review Daily Notify and the published result. Check dispatch for actual message status.',
+        'Review Daily Notify and the published result. In WhatsApp dispatch, compare Duty date with When and Due. Older summaries could go out days early. A blank duty date gives no evidence of the target. Check recipient and status before assuming a summary is missing. A matching earlier submission can prevent a repeat.',
         'A colleague request includes lesson times and the recorded venue. For a partial cancellation, check both the cancelled periods and those still assigned. If a notice is sending or uncertain, check delivery before taking action. Provider acceptance does not prove the teacher has read it.'
       ], ['A successful draft still needs an officer to review and publish. If the problem persists, report the date, time and exact warning without copying private records.'])
   ]

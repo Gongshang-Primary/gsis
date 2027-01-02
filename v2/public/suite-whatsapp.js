@@ -12,6 +12,7 @@ const columns = [
 ];
 const historyColumns = [
   ['time', 'When (SGT)'],
+  ['dutyDate', 'Duty date'],
   ['scheduled', 'Due (SGT)'],
   ['status', 'Status'],
   ['name', 'Template'],
@@ -391,7 +392,7 @@ export function whatsappView({ ctx, ui, tab, date = today() }) {
       content.append(previewNotices({ ctx, date, state, previewMessage }));
       content.append(
         el('h3', 'Dispatch history · ' + history.length),
-        el('p', 'Up to 100 recent entries. Accepted messages may still be awaiting delivery.'),
+        el('p', 'Up to 100 recent entries. Duty date identifies the school day for a duty team summary. A blank date means no verified link. Acceptance does not confirm delivery.'),
       );
       if (!history.length) content.append(el('p', 'No messages recorded.'));
       table(
