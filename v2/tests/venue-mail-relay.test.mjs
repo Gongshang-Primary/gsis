@@ -74,3 +74,18 @@ test('Relay accepts only known timetable cancellation reasons and uses a cancell
     assert.deepEqual(fixture({text:text.replace(source,'unknown')}),{sent:[],acks:['blocked','blocked']});
   }
 });
+for(const [heading,label] of [['Your venue booking is confirmed.','confirmed'],
+  ['Alex has a confirmed venue booking.','confirmed'],['Your venue booking was cancelled.','cancelled']]){
+  test('Relay only accepts the reviewed booking message: '+heading,()=>{
+    const text=message.replace(/^.+/,heading);
+    const {sent,acks}=fixture({text});
+    assert.deepEqual(sent,[{to:owner,subject:'GSiS Venues booking '+label,body:text}]);
+    assert.deepEqual(acks,['accepted','accepted']);
+    assert.deepEqual(fixture({text},true).acks,['uncertain','uncertain']);
+    assert.deepEqual(fixture({text:'Extra\n'+text}).acks,['blocked','blocked']);
+  });
+}
+test('A withdrawn request is distinct from cancelling a confirmed booking',()=>{
+  const text=message.replace(/^.+/,'Your venue booking request was withdrawn.');
+  assert.deepEqual(fixture({text}).sent,[{to:owner,subject:'GSiS Venues request withdrawn',body:text}]);
+});

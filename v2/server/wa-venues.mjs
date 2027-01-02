@@ -16,13 +16,13 @@ export function cancellationReason(b) {
   if (b.timetableConflict === 'suspended') return 'the suspended timetable requires the room';
   return '';
 }
-// Only a server-recorded timetable cancellation may use the immutable
+// Only a cancelled reservation may use the immutable
 // historical label. Approvals always require a current room and assignment.
 export function noticeRoom(data, booking) {
   if (!booking) return;
   const room = data.rooms.find(r => r.id === booking.room);
   if (!booking.roomLabel) return room;
-  if (cancellationReason(booking)) return {unit:booking.roomLabel};
+  if (booking.kind==='Booking' && booking.status==='Cancelled') return {unit:booking.roomLabel};
 }
 function eventFor(current, old) {
   if (!old) return 'booked';
@@ -78,6 +78,7 @@ export function venueNotices({
   members = [],
   onApproval,
   onCancellation,
+  onReceipt,
 }) {
   if (!Number.isSafeInteger(revision) || revision < 0 || !Number.isFinite(now))
     throw Error('Use a valid venue revision and time.');
@@ -107,9 +108,12 @@ export function venueNotices({
       missing('Expired booking or unavailable venue.', b.owner);
       continue;
     }
-    const reason = old?.status === 'Confirmed' && old.kind === 'Booking' && old.owner === b.owner
-      ? cancellationReason(b) : '';
-    if (reason) onCancellation?.(b, email(b.owner), until);
+    const cancelled = old?.status === 'Confirmed' && old.kind === 'Booking' &&
+      old.owner === b.owner && b.status === 'Cancelled';
+    const withdrawn = old?.status==='Pending' && old.kind==='Booking' &&
+      old.owner===b.owner && b.status==='Cancelled' && !b.timetableConflict;
+    const reason = cancelled ? cancellationReason(b) : '';
+    if (reason && !onReceipt) onCancellation?.(b, email(b.owner), until);
     const recipients = new Set(event ? [email(b.owner)] : []);
     for (const address of reviewers) {
       recipients.add(address);
@@ -121,6 +125,10 @@ export function venueNotices({
     const notified = new Set(event === 'booked' || event === 'amended' || moved ? notifiedOwners(b, room, members) : []);
     for (const address of notified) recipients.add(address);
     for (const address of recipients) {
+      // Resolve mail independently. A missing phone or unavailable Meta
+      // template must not suppress the matching booking receipt.
+      if (cancelled || withdrawn || b.status === 'Confirmed')
+        onReceipt?.(b,address,until,withdrawn ? 'withdrawal' : notified.has(address) ? 'owner' : 'holder');
       const recipient = resolve(address, true);
       if (!recipient) {
         missing('Missing, inactive or ambiguous contact or mobile.', address);
@@ -133,7 +141,7 @@ export function venueNotices({
         recipient_name: recipient.name,
         event,
         venue: room.unit || room.name,
-        date: b.date,
+        date: b.date + ' · ' + b.from + ' to ' + b.to,
         status: b.status,
         manage_url: 'https://gsis.gsps.edu.sg/v2/venues/?booking=' + encodeURIComponent(b.id),
       };

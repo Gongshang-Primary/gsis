@@ -303,3 +303,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Period identity
 
 [Keep exact relief periods through complete STAPLER splits](v2-stapler-period-continuity-513.md)
+
+### 3 January 2027 · Venues receipts and STAPLER recovery
+
+[Verify Venues booking receipts independently of WhatsApp](v2-venues-confirmation-mail-514.md)

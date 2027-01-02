@@ -85,7 +85,7 @@ function venuePost_(token,body) {
 function validNotice_(job) {
   const now = Date.now();
   return schoolAddress_(job.to) && typeof job.text === 'string' && job.text.length <= 1200 &&
-    /^(?:[^\r\n]+ wishes to book a venue requiring your approval:|Your venue booking was cancelled because the (?:baseline|suspended) timetable requires the room\.)\nVenue: [^\r\n]+\nDate \(Day\): [^\r\n]+\nTime: From [^\r\n]+ to [^\r\n]+\n\nSign into GSiS Venue to review this booking\.\nhttps:\/\/gsis\.gsps\.edu\.sg\/v2\/venues\/\?booking=[\w.%~-]+$/.test(job.text) &&
+    /^(?:[^\r\n]+ wishes to book a venue requiring your approval:|Your venue booking request was withdrawn\.|Your venue booking is confirmed\.|[^\r\n]+ has a confirmed venue booking\.|Your venue booking was cancelled(?: because the (?:baseline|suspended) timetable requires the room)?\.)\nVenue: [^\r\n]+\nDate \(Day\): [^\r\n]+\nTime: From [^\r\n]+ to [^\r\n]+\n\nSign into GSiS Venue to review this booking\.\nhttps:\/\/gsis\.gsps\.edu\.sg\/v2\/venues\/\?booking=[\w.%~-]+$/.test(job.text) &&
     Number.isSafeInteger(job.expiresAt) && job.expiresAt > now && job.expiresAt <= now + 120000;
 }
 
@@ -105,8 +105,11 @@ function deliverNotice_(props,job) {
     if (!allowed) return status;
     if (validNotice_(job)) {
       status = 'uncertain';
-      const subject = job.text.startsWith('Your venue booking was cancelled because ')
-        ? 'GSiS Venues booking cancelled' : 'GSiS Venues approval needed';
+      const first = job.text.split('\n')[0];
+      const subject = first.endsWith(' requiring your approval:') ? 'GSiS Venues approval needed' :
+        first==='Your venue booking request was withdrawn.' ? 'GSiS Venues request withdrawn' :
+        first.endsWith('confirmed.') || first.endsWith('confirmed venue booking.') ?
+          'GSiS Venues booking confirmed' : 'GSiS Venues booking cancelled';
       MailApp.sendEmail({to:job.to,subject,body:job.text});
       status = 'accepted';
     }

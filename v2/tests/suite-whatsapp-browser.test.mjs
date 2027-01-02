@@ -197,3 +197,18 @@ test('Missing credentials prevent enabling dispatch and a partial response clear
   assert.equal(await btn('Enable dispatch').count(), 0);
   assert.equal(await btn('Reload WhatsApp').isEnabled(), true);
 });
+test('Venues email stays separate from WhatsApp and shows a missing check and uncertain delivery',async t=>{
+  const {page,open,calls}=await fixture(t,()=>({...state,
+    connection:{displayNumber:'school'},
+    categories:[{key:'venue_booking',name:'Venue bookings',enabled:false}],
+    venueMail:{enabled:true,receipts:true,counts:{accepted:12,uncertain:3}},
+  }));
+  await open('power','settings');
+  await page.getByText('Venues email',{exact:true}).waitFor();
+  assert.ok(await page.getByText('No verified check',{exact:true}).isVisible());
+  assert.ok(await page.getByText('Approvals, confirmations and cancellations on').isVisible());
+  assert.ok(await page.getByText('Automatic dispatch off · Venue bookings off').isVisible());
+  assert.ok(await page.getByText('Check uncertain messages',{exact:false}).isVisible());
+  assert.equal(await page.locator('dt').getByText('Uncertain',{exact:true}).evaluate(n=>n.nextElementSibling.textContent),'3');
+  assert.deepEqual(calls.map(c=>c.action),['state']);
+});
