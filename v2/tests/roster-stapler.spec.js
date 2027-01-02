@@ -3913,6 +3913,10 @@ test('Dated timetable rows preview, undo and save separate instructions without 
     await d.getByLabel('Class · Example Class').selectOption('4A');
     await review.click();
     await expect(d).toContainText('Alex · Gate duty');
+    const totals='Active lessons · Teacher POV 4 · Class POV 2';
+    await d.getByText('Active lessons · Teacher POV 3 · Class POV 1',{exact:true}).click();
+    await d.getByText('Other duties without a class (1)',{exact:true}).click();
+    await expect(d.locator('details[open] li').filter({hasText:'Gate duty'}).first()).toBeVisible();
     await d.getByRole('checkbox').check();
     await d.getByLabel('Teacher · Example A').selectOption('Beta');
     await expect(apply).toBeDisabled();
@@ -3923,6 +3927,7 @@ test('Dated timetable rows preview, undo and save separate instructions without 
     await expect(input).toHaveValue(JSON.stringify(data));
     await review.click();
     await expect(d).toContainText('2 new rows');
+    await expect(d.getByText(totals,{exact:true})).toBeVisible();
     await expect(d).toContainText('Collect passes');
     await expect(apply).toBeDisabled();
     await d.getByRole('checkbox').check();
@@ -3942,6 +3947,7 @@ test('Dated timetable rows preview, undo and save separate instructions without 
     await click('Preview draft');
     await click('Save draft');
     await expect(main).toContainText('Saved draft · Version 1');
+    await expect(main.getByText(totals,{exact:true})).toBeVisible();
     const saved=model.request(admin,'stapler',{date,action:'read'});
     expect(saved.version).toBe(1);
     expect(saved.confirmedVersion).toBeFalsy();

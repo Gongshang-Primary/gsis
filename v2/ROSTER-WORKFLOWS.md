@@ -245,3 +245,9 @@ Planning notes are private to people with plan access. They stay with the saved 
 Check every assigned name, including exact matches and listed blank days. Keep distinct people separate even if only a role or suffix differs. Stop if a verified match is missing. To clear only the active lessons of specified teachers, use `mode` set to `teachers`, a nonempty `represented` list and `rows` set to `[]`. Check the names in the clearing warning. Omitted people keep their lessons. A shared lesson requires all its teachers.
 
 If an instruction no longer matches a duty, choose **Review changed instructions** in Plan management. Check each source reference, teacher and period. Choose **Keep as notes in local draft** to retain the original text separately, or undo the change. A partial import shows these notes before you accept it. Linking a guest keeps affected instructions under the original names as previous notes, even if the displayed name stays the same. Use a fresh reviewed row to attach directions to a new duty.
+
+### Compare the two grids after importing timetable rows
+
+Expand **Active lessons** during review or in Plan management after reopening. Teacher POV counts one active card per teacher and period. Class POV repeats each card for every listed class. Both counts exclude breaks, grey originals and the Card Pit.
+
+Check **Teaching groups without a class**, **Other duties without a class** and **Lessons in several classes**. A classless duty can be correct. Keep the original group label and verify its classes against the source before assigning membership. Never create a class to make the totals agree.

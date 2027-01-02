@@ -143,3 +143,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Absences by Date
 
 [Selected dates](v2-roster-range-review-472.md) measures a two day review against the full timetable and checks access, live updates and confirmation recovery.
+
+### 2 January 2027 · Compare worksheet totals
+
+[Teacher and class appearances](v2-stapler-grid-reconciliation-473.md) separates classless instructions and group gaps from lessons appearing in several classes.

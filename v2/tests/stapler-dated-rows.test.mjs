@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareRows,checkWorksheet,instructionStatus} from '../public/stapler-dated-rows.js';
+import {prepareRows,checkWorksheet,gridTotals,instructionStatus} from '../public/stapler-dated-rows.js';
 const date='2027-01-04';
 const plan={
   date,count:17,knownClasses:['1A','1B','4Rp'],
@@ -20,6 +20,22 @@ const input=()=>({
     {ref:'F4',recess:true,classes:['1A'],periods:[6]},
   ]
 });
+test('Grid totals distinguish team cards, multiple classes, classless duties and unverified groups',()=>{
+  const file=input();
+  file.rows.push({ref:'B9',subject:'Read',classes:[],group:'Blue, Green',teachers:['Example Three'],periods:[1,2]});
+  const result=prepareRows(file,plan);
+  assert.deepEqual(result.issues,[]);
+  const {teachers,classes,groups,other,shared}=gridTotals(result.lessons,plan.knownClasses);
+  assert.deepEqual([teachers,classes],[7,8]);
+  assert.deepEqual(groups.map(r=>r.className),['Blue, Green']);
+  assert.deepEqual(other.map(r=>r.subject),['Gate duty']);
+  assert.deepEqual(shared.map(r=>r.subject),['Intro']);
+  const joined=[{...shared[0],className:'1A/1B'}];
+  assert.equal(gridTotals(joined,[]).classes,8);
+  assert.equal(gridTotals(joined,['1A/1B']).classes,4);
+  assert.equal(gridTotals([{...joined[0],suspended:true}]).teachers,0);
+});
+
 test('full dated rows preserve the snapshot, break origin, marker and Pit and keep instructions separate',()=>{
   const before=structuredClone(plan);
   const r=prepareRows(input(),plan);
