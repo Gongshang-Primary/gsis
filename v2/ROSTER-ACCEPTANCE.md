@@ -1,5 +1,14 @@
 # Roster release acceptance
 
+## Dated weeks and historical reports · 2 January 2027 SGT
+
+1. In a synthetic school, apply a Monday STAPLER plan that has no linked weekly import. Keep the two comparison rows. Check the five dated rows in Calendar week, including a published Thursday. A teacher must see Unavailable on withheld dates. An authorised administrator may inspect the working week. A missing source must never produce a guessed Odd or Even export.
+2. With a linked pattern, inspect Teacher, Class and TG, then export both weeks. Check P16, the parity override, all five weekdays, skipped dates and publication limits in the workbook. A dated export must still use the selected day.
+3. Give separate teachers matching names, rename one, and include a third matching name earlier that year. Compare By teacher, Teacher by date, Annual R, Activity details and Excel. The record number within a report must follow the same teacher. Check as a duty officer with fewer authorised dates. Record numbers cannot be used to match people across separate reports.
+4. Leave two teachers with missing period evidence on the same day. Include both known and unknown periods for one person. Count one incomplete day per teacher, two affected teachers that date and two teacher days in running totals. Keep known period counts, zero and unavailable distinct.
+
+The rehearsal compared synthetic data against the Classic renderer and workbooks. It provides no evidence for the actual 2026 school totals. Keep the official archive comparison open.
+
 ## Report Absence draft recovery · 2 January 2027 SGT
 
 Use synthetic records only. Select two teachers on two dates with shared periods P2 and P3. Give one teacher a dated note, grouped text and a free colleague for P2. Leave the second teacher blank. Temporarily narrow and restore the dates. Revisit each teacher. Check that only matching lessons and dated notes return. A common note must clear on a new selection.

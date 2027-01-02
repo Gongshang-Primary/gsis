@@ -197,7 +197,11 @@ export function summariseRange(data, from, to, user, mode = 'published') {
         totals.get(id)[key] += cell[key];
         daily[key] += cell[key];
       }
-      if (missing.has(id)) cell.absent = '';
+      if (missing.has(id)) {
+        const total=totals.get(id);
+        total.unknownDays=(total.unknownDays || 0)+1;
+        cell.absent = '';
+      }
     }
     for (const key of Object.keys(running)) running[key] += daily[key];
     const available = !onlyCompleted && !!published;
@@ -222,6 +226,7 @@ export function summariseRange(data, from, to, user, mode = 'published') {
     details.push(daily);
   }
   for (const p of totals.values()) {
+    p.unknownDays ??= 0;
     p.name = names.get(p.id) || 'Unknown';
     if (partialStaff.has(p.id)) markPartial(p);
     if (!publishedStaff.has(p.id)) p.relief = p.combined = p.charged = '';
@@ -230,6 +235,38 @@ export function summariseRange(data, from, to, user, mode = 'published') {
   const reports = user?.role === 'admin' && validRange ? reportDates(data.absenceCalendar,from,to,valid,details) : [];
   return {totals:[...totals.values()],details,unknown,disputedPeriods:disputed.size,entries,annual,reports,
     onlyCompleted,countedDates,coverage};
+}
+
+// Names belong to the source evidence. Label only the displayed copy,
+// before filtering, so the same person keeps a label in every export.
+function recordLabels({totals,entries,annual}) {
+  const key=name=>String(name || 'Unknown').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+  const groups=new Map(), duplicates=new Set(), reserved=new Set();
+  function add(id,name) {
+    if (!id) return;
+    const label=key(name);
+    const suffix=/ · record (\d+)$/.exec(label);
+    if (suffix) reserved.add(Number(suffix[1]));
+    if (!groups.has(label)) groups.set(label,id);
+    else if (groups.get(label)!==id) {
+      duplicates.add(groups.get(label));
+      duplicates.add(id);
+    }
+  }
+  for (const row of totals) add(row.id,row.name);
+  for (const row of entries) add(row.staff,row.name);
+  for (const row of annual) add(row.id,row.name);
+  const labels=new Map();
+  let index=0;
+  for (const id of [...duplicates].sort()) {
+    do { index++; } while (reserved.has(index));
+    labels.set(id,'Record '+index);
+  }
+  return labels;
+}
+
+function distinguishTeachers(rows,labels) {
+  return rows.map(p=>labels.has(p.id) ? {...p,name:p.name+' · '+labels.get(p.id)} : p);
 }
 
 function report(rows,fields,all = fields) {
@@ -242,7 +279,7 @@ export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
   const {totals,details,annual,entries,onlyCompleted} = summary;
   if (group === 'running') return report(details.map(({date,status,running})=>({id:date,date,status,...running})),[
     ['date','Through date'],['status','Publication'],['absentDays','Timetable absence days'],
-    measures[0],['unknownDays','Days with unknown periods'],...measures.slice(1).map(([key,label])=>
+    measures[0],['unknownDays','Teacher days with unknown periods'],...measures.slice(1).map(([key,label])=>
       [key,label,undefined,row=>figure(row,key)]),
   ]);
   if (group === 'reports') return report(summary.reports,[
@@ -250,7 +287,8 @@ export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
     ['selected','Selected periods'],['partial','Accounts with unknown periods'],
     ['missing','Reports without an account'],['timetable','Teachers absent on timetable'],
   ]);
-  if (group === 'annual') return report(annual,[
+  const labels=recordLabels(summary);
+  if (group === 'annual') return report(distinguishTeachers(annual,labels),[
     ['rank','Usage rank'],['name','Teacher'],['opening','Opening date'],['given','Opening R'],
     ['charges','Published R since opening'],['total','Total R'],['entitlement','Annual R quota'],
     ['percent','R used %'],['last','Last published R'],['evidence','Basis'],
@@ -260,11 +298,12 @@ export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
     ...(entries.some(e=>e.publishedName) ? [['publishedName','Published as (if different)']] : []),
     ['type','Activity'],['slots','Periods'],['className','Class / TG'],
     ['subject','Subject'],['venue','Venue'],['status','Publication'],['evidence','Duty status'],
+    ...(labels.size ? [['record','Teacher record',undefined,row=>labels.get(row.staff) || '']] : []),
   ]);
-  const daily = group === 'date', matrix = group === 'matrix', rows = daily ? details : totals;
+  const daily = group === 'date', matrix = group === 'matrix', rows = daily ? details : distinguishTeachers(totals,labels);
   const fields = daily ? [['date','Date'],['status','Publication']] : [['name','Teacher']];
   const metrics = matrix ? measures.filter(([key]) => key === metric)
-    : [absenceDays(daily), ...measures];
+    : [absenceDays(daily), measures[0], ['unknownDays',daily ? 'Teachers with unknown periods' : 'Days with unknown periods'], ...measures.slice(1)];
   for (const [key, label] of metrics) {
     const max = rows.reduce((n,r) => Math.max(n,r[key]),0);
     fields.push([key, matrix ? 'Range · ' + label : label, row => {
@@ -288,12 +327,13 @@ export function statisticsTable(summary, group, metric = 'relief', offset = 0) {
 function showDetails(summary, row, daily) {
   const items = summary.entries.filter(e=>daily ? e.date === row.date : e.staff === row.id);
   const dialog = modal('Activity · ' + (daily ? row.date : row.name), true);
+  const labels=recordLabels(summary);
   dialog.add(el('p', items.length + ' records. Use Activity details to filter and export the full list.'));
   if (row.partial) dialog.add(el('p','Some published duties could not be verified. Totals are incomplete.'));
   if (summary.onlyCompleted) dialog.add(el('p',unavailable));
   const list = el('ol');
   for (const e of items.slice(0,100)) {
-    list.append(el('li',[e.date,e.name,e.publishedName && 'Published as '+e.publishedName,
+    list.append(el('li',[e.date,e.name,labels.get(e.staff),e.publishedName && 'Published as '+e.publishedName,
       e.type,'Periods ' + e.slots,e.className,e.subject,e.venue,e.evidence]
       .filter(Boolean).join(' · ')));
   }
@@ -474,6 +514,8 @@ export function statistics(ui, ctx, date, state) {
       (matrix ? ' Export All includes every date in range.' : '') +
       (state.group==='running' ? ' Running totals start at From and keep earlier dates when filtering.' : '');
     const table = statisticsTable(summary,state.group,state.metric,state.offset);
+    if (table.columns.some(c=>c.key==='record') || table.rows.some(row=>/ · Record \d+$/.test(row.name)))
+      hint.textContent+=' Record numbers distinguish people with matching names in this report only. They may change with the date range or your access.';
     const title = daily ? 'Daily statistics' : state.group === 'teacher' ? 'Teacher statistics' : groups[state.group];
     const interactive = daily || state.group==='teacher' || matrix;
     const open = row=>showDetails(summary,row,daily);
@@ -509,6 +551,8 @@ export function statistics(ui, ctx, date, state) {
         }
         total('absentDays',sum('absentDays')===1 ? 'timetable absence day' : 'timetable absence days');
         total('absent',sum('absent')===1 ? 'known timetable period absent' : 'known timetable periods absent');
+        if (sum('unknownDays')) total('unknownDays',sum('unknownDays')===1 ?
+          'teacher day with unknown periods' : 'teacher days with unknown periods');
         const prefix=partial ? 'known ' : '';
         if (partial && !sum('relief')) block.append(el('span','Cover and R unavailable'));
         else if (partial || rows.some(r=>r.relief!=='')) {

@@ -362,10 +362,13 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
           }
           panels.push(...pages.map(page=>renderWeekly(page)));
         }
-        if (!week && !panels.length) {
+        // An applied day may still have its original comparison without a
+        // linked weekly pattern. Keep the authorised calendar dates too.
+        if (!week) {
           const available = await teacherWeek(ctx,day,readOnly);
           if (!loading.isConnected) return;
-          panels.push(weeklyGrid(name,null,available,ctx.periodStarts,{...opts,last:weekCutoff(available)}));
+          panels.push(weeklyGrid(name,null,available,ctx.periodStarts,{...opts,
+            patternSource:suspended ? 'Calendar week' : undefined,last:weekCutoff(available)}));
         }
         body.replaceChildren(...panels);
         // Keep comparable periods aligned on a narrow screen.

@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 271, 275 and 282 · Calendar week and Statistics · 2 January 2027 SGT
+
+Model: Codex. [Weekly and historical review](../docs/coordination/tasks/v2-roster-week-421.md) preserves an authorised Monday to Friday view under an applied STAPLER comparison without a linked import. Record numbers distinguish teachers in one report. Unknown periods count separately, including in Excel. Synthetic evidence covers the original Classic outputs. Official archive checks and signed in examples of a populated plan are still open.
+
 ## SRC 275 to 282 · Report Absence · 2 January 2027 SGT
 
 Model: Codex. The [draft recovery task](../docs/coordination/tasks/v2-report-review-420.md) checks the selected teacher, lesson sources and proposed colleague before a first save. A receipt still takes precedence on retry. A simulated restart exposed hidden draft text. Check the read only recovery option under the original teacher and date. The public guide also distinguishes Staff availability from Apply R. Dot 417B found no eligible providers. Synthetic checks do not identify the cause for a particular school day. Leave real availability and allowances unchanged.
