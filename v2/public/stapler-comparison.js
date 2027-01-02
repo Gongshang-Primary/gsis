@@ -45,6 +45,8 @@ export function originalSlots(before,after,names,clock,known=[]) {
       continue;
     }
     for (const staffId of row.teachers) add(slots.teacher,staffId,destination,text);
+    const group=membership(row)[1];
+    if (group) add(slots.groups ??= new Map(),group,destination,text);
     for (const name of resolvedClassNames(row,labels)) add(slots.class,name,destination,
       [row.subject,team,membership(row)[1],row.venue].filter(Boolean).join(' · '));
   }

@@ -1,4 +1,5 @@
 import {personalTimetable} from './roster-personal-timetable.js';
+import {classViewRows,teacherRows} from './stapler-order.js';
 import {revisionBrowser,revisionTeachers} from './stapler-revision.js';
 import {teacherImpact} from './stapler-impact.js';
 import {reviewMerge} from './stapler-merge.js';
@@ -315,7 +316,7 @@ export function editLesson(dialog,lessons,names,original,apply,customClasses=[],
 
 // The displayed row, its drop target and its edit scope use the same key.
 // Keep Pit-only classes available as empty rows and old rows read only.
-export function plannerGridRows(lessons,names,{teacher=false,known=[],previous}={}) {
+export function plannerGridRows(lessons,names,{teacher=false,known=[],previous,order}={}) {
   const groups = new Map(teacher ? [...names].map(([id,name])=>[id,{key:id,name,cells:new Map()}]) : []);
   const forms=plannerClassMap(lessons,known);
   if (!teacher) for (const name of forms.values())
@@ -334,14 +335,28 @@ export function plannerGridRows(lessons,names,{teacher=false,known=[],previous}=
   }
   if (!teacher && previous) for (const name of previous.keys())
     if (!groups.has(name)) groups.set(name,{key:name,name,cells:new Map(),previousOnly:true});
-  const rows = [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true}));
+  if (teacher) return {rows:teacherRows([...groups.values()],order),forms};
+  const rows=classViewRows([...groups.values()].sort((a,b)=>a.name.localeCompare(b.name,'en',{numeric:true})),order);
+  const byGroup=new Map();
+  for (const row of rows) if (row.tg) {
+    if (!byGroup.has(row.name)) byGroup.set(row.name,new Map());
+    row.cells=byGroup.get(row.name);
+  }
+  if (byGroup.size) for (const item of lessons) {
+    if (item.pit || item.mat || item.recess) continue;
+    const cells=byGroup.get(membership(item)[1]);
+    if (cells) for (const n of periods(item.periods)) {
+      if (!cells.has(n)) cells.set(n,[]);
+      cells.get(n).push(item);
+    }
+  }
   return {rows,forms};
 }
 
 function grid(host,lessons,names,view,edit,starts,board) {
   const teacher=view.tab==='Teachers';
   const previous=board.original?.[teacher?'teacher':'class'];
-  const {rows,forms}=plannerGridRows(lessons,names,{teacher,known:board.customClasses,previous});
+  const {rows,forms}=plannerGridRows(lessons,names,{teacher,known:board.customClasses,previous,order:board.order});
   const last=planCount(starts)-1;
   const tools = el('div',null,'toolbar'), output = el('div',null,'roster-timetable');
   const find = el('input'), label = el('span');
@@ -407,7 +422,8 @@ function grid(host,lessons,names,view,edit,starts,board) {
       cell.replaceChildren(open);
     }
     const pageRows=matches.slice(view.offset,limit);
-    const hiddenRows=rows.filter(row=>!row.previousOnly).length-pageRows.filter(row=>!row.previousOnly).length;
+    const editable=row=>!row.previousOnly && !row.tg;
+    const hiddenRows=rows.filter(editable).length-pageRows.filter(editable).length;
     for (let i=0;i<=last;i++) {
       shortcut(sheet.tHead.rows[0].cells[i+1],{period:i,hiddenRows});
       const stamp=el('small',planTime(i,starts,board.ends).join(' – '));
@@ -418,15 +434,15 @@ function grid(host,lessons,names,view,edit,starts,board) {
     for (const row of pageRows) {
       const line = body.insertRow();
       line.append(el('th',row.name));
-      if (!row.previousOnly) shortcut(line.cells[0],{key:row.key});
+      if (row.tg) line.cells[0].append(el('small',' · '+row.level+' TG'));
+      if (editable(row)) shortcut(line.cells[0],{key:row.key});
+      const original=row.tg ? board.original?.groups?.get(row.name) : previous?.get(row.key);
       for (let n=0; n<=last; n++) {
         const cell = line.insertCell();
-        if (!row.previousOnly) board.destination(cell,{axis:teacher?'teacher':'class',key:row.key,period:n});
+        if (editable(row)) board.destination(cell,{axis:teacher?'teacher':'class',key:row.key,period:n});
         cell.setAttribute('aria-label',row.name+' P'+n);
         if (teacher) board.absences?.cell(cell,row.key,n);
         if (!row.cells.has(n)) cell.classList.add('blank');
-        for (const text of previous?.get(row.key)?.get(n) || [])
-          cell.append(el('span','Was · '+text,'stapler-original'));
         for (const item of row.cells.get(n) || []) {
           const who = teacher ? (item.groupOnly ? 'TG '+item.className : classLabel(item,forms)) : item.teachers.map(id=>names.get(id)).join(', ');
           if (item.mat) {
@@ -455,6 +471,8 @@ function grid(host,lessons,names,view,edit,starts,board) {
           if (item.suspended) card.classList.add('ops-warning-text');
           cell.append(card);
         }
+        for (const text of original?.get(n) || [])
+          cell.append(el('span','Was · '+text,'stapler-original'));
       }
     }
     board.scroll(sheet.closest('.table-scroll'));
@@ -1928,7 +1946,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         refreshWeeklyLoad();
       }
       const bulk=target=>editRange(dialog,lessons,names,knownClasses,ordinaryEdit,count,target,state.canApply,state.lessonCatalogue);
-      workspace(host,{dialog,cohorts,recessEdit:ordinaryEdit,editTools,compare,bulk,statusOf:cardStatus(state.startLessons || [],intervals,lessons),absences:state.canApply && standard ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,ends,grid});
+      workspace(host,{dialog,cohorts,recessEdit:ordinaryEdit,editTools,compare,bulk,statusOf:cardStatus(state.startLessons || [],intervals,lessons),absences:state.canApply && standard ? absences : null,rows:lessons,customClasses:knownClasses,names,view,edit:editing?edit:null,editCard,starts,ends,grid,order:state.rowOrder});
     }
   }
   function canLeave() {

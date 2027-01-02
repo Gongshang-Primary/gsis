@@ -75,6 +75,21 @@ function clearSelection(s) {
   drawSelection(s);
 }
 
+function displayGroups(rows,groups,idOf) {
+  const indices=new Map(),tgRows=new Map();
+  for(const [i,row] of rows.entries()) {
+    indices.set(idOf(row),i);
+    if(!row.tg) continue;
+    if(!tgRows.has(row.name)) tgRows.set(row.name,[]);
+    tgRows.get(row.name).push(row.id);
+  }
+  for(const group of groups) {
+    group.visibleRows=rows.filter(row=>group.classIds.includes(idOf(row)));
+    group.separated=group.visibleRows.some((row,i)=>indices.get(row.id)!==indices.get(group.visibleRows[0].id)+i);
+  }
+  return tgRows;
+}
+
 function refreshTables(s,previous,moved) {
   const available=s.data.comparisonAvailable;
   drawComparison(s);
@@ -90,6 +105,8 @@ function refreshTables(s,previous,moved) {
   const originals=s.showComparison ? (s.data.comparisonTiles||[]).filter(affected) : [];
   const cells=new Set();
   for(const t of [...endpoints,...originals]) {
+    if(t.group) for(const cell of s.ctx.container.querySelectorAll('td[data-tg="'+CSS.escape(t.group)+'"][data-period="'+t.period+'"]'))
+      cells.add(cell);
     for(const [type,id] of [['teacher',t.teacherId],...t.classIds.map(id=>['class',id])]) {
       const selector='td[data-target="'+type+'"][data-row="'+CSS.escape(id)+'"][data-period="'+t.period+'"]';
       const cell=s.ctx.container.querySelector(selector);
@@ -102,11 +119,12 @@ function refreshTables(s,previous,moved) {
   const cards=s.plan.tiles.filter(t=>t.location==='grid' && t.kind==='lesson');
   for(const cell of cells) {
     const {target,row,period}=cell.dataset;
-    const here=t=>t.period===Number(period) && (target==='teacher'?t.teacherId===row:t.classIds.includes(row));
+    const here=t=>t.period===Number(period) && (cell.dataset.tg ? t.group===cell.dataset.tg :
+      target==='teacher'?t.teacherId===row:t.classIds.includes(row));
     // Keep mat, break and absence markers as well as keyboard focus on the cell.
     cell.querySelectorAll(':scope > .planner-tile:not(.recess)').forEach(el=>el.remove());
-    cell.insertAdjacentHTML('beforeend',ghosts.filter(here).map(t=>tileHtml(s,t,true)).join('')+
-      cards.filter(here).map(t=>tileHtml(s,t)).join(''));
+    cell.insertAdjacentHTML('beforeend',cards.filter(here).map(t=>tileHtml(s,t)).join('')+
+      ghosts.filter(here).map(t=>tileHtml(s,t,true)).join(''));
   }
   if(before.location==='pit' || after.location==='pit') drawPit(s);
 }
