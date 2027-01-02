@@ -358,7 +358,7 @@ function timingBasis(sql,mode) {
 }
 
 for (const [name,damage] of [
-  ['legacy'],['held'],['reviewed'],['unknown'],['acknowledged'],['repeated'],['mixed'],
+  ['legacy'],['without reasons'],['held'],['reviewed'],['unknown'],['acknowledged'],['repeated'],['mixed'],
   ['hold with no hours',o=>delete o.hours],
   ['invalid before',o=>o.hours[0].before='??'],
   ['wrong before',o=>o.hours[0].before='08:01 to 08:32'],
@@ -373,6 +373,10 @@ for (const [name,damage] of [
   ['changed published account',(o,sql)=>sql.exec("UPDATE roster_personal_links SET email='new@gsps.edu.sg' WHERE publication=?",o.id)],
   ['held and reviewed',o=>o.reviewedAt=new Date(now).toISOString()],
   ['unreviewed timing change',o=>delete o.held],
+  ['short allocation evidence',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.decisions[0]')")],
+  ['wrong allocation evidence type',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.decisions[0]',17)")],
+  ['damaged officer list',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.assignedBy',json_array(null))")],
+  ['unmatched officer',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.assignedBy',json_array(json_array('missing','Someone')))")],
   ['invalid log visibility',(_,sql)=>sql.exec("UPDATE roster_logs SET shared=2")],
   ['overlapping intervals',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.periodTimes[3]','08:26 to 09:00')")],
   ['invalid frozen intervals',(_,sql)=>sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.periodTimes[3]','08:45 to 08:10')")],
@@ -381,6 +385,7 @@ for (const [name,damage] of [
   const f=fixture(t,2,(db,sql)=>{
     if (name==='legacy') return db.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.periodTimes')");
     const all=timingBasis(sql,name);
+    if (name==='without reasons') return db.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.decisions','$.assignedBy')");
     if (!damage) return;
     damage(all[0][1],sql);
     sql.exec('UPDATE roster_duty_basis SET origins=? WHERE day=?',JSON.stringify(all),date);

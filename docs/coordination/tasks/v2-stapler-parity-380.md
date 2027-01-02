@@ -9,3 +9,11 @@ Worker deployment read showed PR 369 at 100 percent. Require verification and co
 ## Verification checkpoint
 
 TZ=Asia/Singapore. Local Playwright passed all 11 original STAPLER workflows with a 60 second local timeout. Two focused passes exercised the bulk selector, simultaneous panes, drag, keyboard, scroll and recess on synthetic data. Targeted service and browser checks also cover Report Absence, statistics and recovery. Full integrated checks pending. No hosted acceptance claimed. Never roll back to a reader incompatible with new planning records without verifying recovery first.
+
+## SRC 280 and 281 · Original editor and published comparisons
+
+Model: Codex. Continuing the same V2 Roster task on codex/v2-roster-logcheck-415 from c9e905be911299b806c627231f477bc1a396675d. Updated 2 January 2027 at 08:41 Singapore. Check the personal day, visible duty list and saved explanations in one publication. Keep earlier releases readable if positional reasons are incomplete. Reject damaged evidence in a recovery rehearsal. No changes to live records, authority, delivery or allocation rules.
+
+PR 415 passed all GitHub groups after a V1 browser retry. V2 version 178 serves all traffic. Of 824 local browser checks 821 passed on the first run and Calendar and Teachers passed on a fresh local Worker. Local browser policy blocked the offline manual file. GitHub passed all 824. All 1918 local service tests passed. Dot 381A remains open.
+
+On 2 January at 08:44 Singapore, the isolated service run passed all 200 checks using node --test --test-concurrency=1 with roster-personal-day, roster-exchange, roster-allocation-log and roster-recovery under v2/tests. Eleven local browser checks in roster-personal-day passed during development. GitHub and release evidence will follow on the PR. No authenticated school screenshots.

@@ -160,3 +160,15 @@ test('Personal suspension dates require a current link and a visible STAPLER rel
     assert.deepEqual(mySuspensions(sql,as('replacement'),saturday,applied),[]);
   }
 });
+
+for (const kind of ['conflicting','damaged','not a list']) test('Keep duty without assigning a name when the officer record is '+kind,t=>{
+  const {read,state,sql,publish}=school(t);
+  const {id,data}=publish({stapler:true});
+  const key=data.published[monday].find(row=>row.coverStaffId==='ReaderPrivate001').id;
+  const authors=kind==='conflicting' ? [[key,'First'],[key,'Second']] : kind==='damaged' ? [null] : 'Unknown';
+  sql.exec("UPDATE roster_logs SET detail=json_set(detail,'$.assignedBy',json(?)) WHERE id=?",JSON.stringify(authors),id);
+  const duty=state(user).waDuties[monday];
+  assert.equal(duty.publication,id);
+  assert.deepEqual(duty.periods.map(r=>[r.period,r.subject,r.assignedBy]),[[3,'Relief Art',undefined]]);
+  assert.equal(read().daily.modified.cells[3][0],'Relief Art');
+});

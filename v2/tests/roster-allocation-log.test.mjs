@@ -586,3 +586,40 @@ test('A retained first period fixes the teacher across a Form block even with a 
   assert.match(next.text,/2 outside the final comparison due to continuity/);
   assert.doesNotMatch(next.text,/unchecked|Teacher [AC]\b|Personal note/i);
 });
+
+for (const [name,decisions] of [
+  ['missing', undefined], ['short', ['Explanation for P4 only']],
+  ['extra', ['Explanation 1','Explanation 2','Explanation 3']],
+  ['non text', ['Explanation 1',{}]], ['scalar','Explanation 1'],
+]) test('Published lessons and releases stay readable when the decision list is '+name,t=>{
+  const {sql,save,state}=fixture(t);
+  save(smc,auto);
+  const id=save(admin,publish).data.archive[0].id;
+  const saved=JSON.parse(sql.exec('SELECT detail FROM roster_logs WHERE id=?',id)[0].detail);
+  const damaged=JSON.stringify({...saved,decisions});
+  sql.exec('UPDATE roster_logs SET detail=? WHERE id=?',damaged,id);
+  const report=state().allocationLogs[0].text;
+  assert.match(report,/Published by admin/);
+  assert.match(report,/P2.*Math/);
+  assert.match(report,/P4.*Math/);
+  assert.match(report,/Limited evidence/);
+  assert.doesNotMatch(report,/Explanation|object Object/);
+  save(admin,data=>{
+    for (const key of Object.keys(data)) delete data[key];
+    data.releaseAbsence={date,id:'absence',periods:[2],confirmed:true};
+  });
+  const released=state().allocationLogs[0].text;
+  assert.match(released,/P4.*Math/);
+  assert.match(released,/Limited evidence/);
+  assert.doesNotMatch(released,/P2|Explanation|object Object/);
+  assert.equal(sql.exec('SELECT detail FROM roster_logs WHERE id=?',id)[0].detail,damaged);
+});
+
+test('A missing publication header is explicit in the shared log and reviewer history',t=>{
+  const {sql,save,state,trail}=fixture(t);
+  save(smc,auto);
+  save(admin,publish);
+  sql.exec("UPDATE roster_logs SET detail=json_remove(detail,'$.header')");
+  assert.match(state().allocationLogs[0].text,/publication details were not recorded/);
+  assert.match(trail()[date].at(-1).heading,/publication details were not recorded/);
+});

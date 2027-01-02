@@ -13,10 +13,11 @@ const table=page=>page.locator('table.ops-daily-overlay');
 async function open(page,{today=saturday,who=user,changed=false,retry=false,applied=false,rollover=false,...options}={}) {
   const fixture=applied ? appliedFixture() : personalFixture();
   const calls=[];
-  let daily,issued;
+  let daily,issued,waDuties;
   try {
     fixture.publish(options);
     daily=fixture.read(today,who);
+    if (!applied) waDuties=fixture.state(who).waDuties;
     if (rollover) issued=fixture.read(monday,who);
   } finally { fixture.db.close(); }
   await page.setViewportSize({width:390,height:820});
@@ -36,11 +37,11 @@ async function open(page,{today=saturday,who=user,changed=false,retry=false,appl
     return changed ? {...daily,revision:42} : daily;
   });
   await page.goto('https://roster.test/?date='+monday+'#Duties');
-  await page.evaluate(async who=>{
+  await page.evaluate(async ({who,waDuties})=>{
     const {mount}=await import('./suite-roster.js');
-    mount(document.querySelector('main'),{data:{},user:who,exchange:{},revision:0,
+    mount(document.querySelector('main'),{data:{},user:who,exchange:{},revision:0,waDuties,
       teacherPattern:(...args)=>window.ownDay(...args),status(){}});
-  },who);
+  },{who,waDuties});
   return {daily,calls,issued};
 }
 
@@ -89,6 +90,9 @@ test('Saturday remains today with Monday selected and keeps both aligned rows ac
 test('A published STAPLER comparison is aligned to issued hours, with absence and relief changes in the upper row',async({page})=>{
   const {daily}=await open(page,{today:monday,stapler:true});
   await compare(page,daily);
+  const duties=page.locator('.ops-duty-section').filter({hasText:'Today ·'});
+  await expect(duties).toContainText(/P3.*Relief Art/);
+  await expect(duties).not.toContainText('No published relief duties');
   await expect(table(page).locator('[data-timetable-changed]')).toHaveCount(4);
   await expect(table(page).locator('tbody tr').first()).toContainText(/Absent.*Relief Art.*Switched Science/);
   await expect(table(page).locator('tbody tr').last()).toContainText('Math');

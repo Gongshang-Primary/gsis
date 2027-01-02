@@ -1,5 +1,13 @@
 # GSiS V2 task register
 
+## SRC 281 · Matching timetable, duties and allocation evidence · 2 January 2027 SGT
+
+Model: Codex. The daily comparison fixture previously omitted the duties list. It now reads both through the V2 service and checks the issued P3 duty against the upper timetable. A synthetic publication with no reasons stopped the full state read. A shortened list could assign the next reason to the wrong lesson. A damaged officer list also stopped the personal read.
+
+The [allocation log](server/roster-allocation-log.mjs) keeps released rows and labels incomplete evidence. A partial release never shifts a reason from another lesson. The [personal duty projection](server/wa.mjs) omits ambiguous officer names. [Recovery](scripts/roster-recovery-checks.mjs) accepts earlier records with no reason list and stops on partial or malformed lists. A list of the right length cannot by itself prove that the original order was correct.
+
+No change to the editor, allocator, delivery, records or authority. Revert the service and rehearsal together only after checking saved logs. Retain explicit archive review, shared class moves and venue protections. Legacy Roster remains official.
+
 ## Roster startup and SMC control availability · 2 January 2027 SGT
 
 Model: Codex. An SMC lineup check timed out during school sign in under concurrent local testing. The local Worker requested 82 scripts before Add duty period appeared. [Build Roster](scripts/build-roster.mjs) now prepares one client, served at the same address with existing access and cache checks. STAPLER still loads the original editor on demand. The other suite applications keep their existing client route.

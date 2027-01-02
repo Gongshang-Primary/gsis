@@ -1,6 +1,7 @@
 import { validReportHours } from '../public/roster-report-hours.js';
 import { validReportNote } from '../public/roster-report-size.js';
 import { schoolInterval } from '../public/roster-period-time.js';
+import { alignedDecisions, publicationAuthors } from '../server/roster-allocation-log.mjs';
 import { readInterval } from '../server/roster-duty-times.mjs';
 import { rowKey } from '../server/wa-roster.mjs';
 import { checkOpeningRecord } from '../server/roster-opening-ledger.mjs';
@@ -491,7 +492,14 @@ function publicationClocks(table,saved) {
   const clocks=new Map();
   for (const {id,shared,detail} of table('roster_logs')) {
     const log=JSON.parse(detail);
-    check(saved.has(id) && log && [0,1].includes(shared));
+    check(saved.has(id) && log && typeof log==='object' && !Array.isArray(log) && [0,1].includes(shared));
+    // Older records may have no reasons. Never attach a partial list by index.
+    if (Object.hasOwn(log,'decisions')) check(alignedDecisions(saved.get(id).rows,log.decisions));
+    if (Object.hasOwn(log,'assignedBy')) {
+      const authors=publicationAuthors(log.assignedBy);
+      const ids=new Set(saved.get(id).rows.map(row=>row.id));
+      check(authors && [...authors.keys()].every(key=>ids.has(key)));
+    }
     if (!Object.hasOwn(log,'periodTimes')) continue;
     const times=log.periodTimes;
     check(Array.isArray(times) && times.length===17 && times.every(readInterval));
