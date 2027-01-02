@@ -1,3 +1,4 @@
+import { createContact } from './contact-create.mjs';
 import { preferredValue } from './contact-preferred.mjs';
 import { setupContactsSource, contactsVersion } from './contacts-source.mjs';
 import { designation } from '../public/contacts-signature.js';
@@ -281,25 +282,9 @@ export class Contacts {
         (address && [...profiles.values()].some((p) => p.email === address))
       )
         throw new Problem('Name or email already exists. Check the existing record.', 409);
-      const staffId = crypto.randomUUID();
-      this.sql.exec(
-        'INSERT INTO contact_profiles VALUES(?,?)',
-        staffId,
-        JSON.stringify({
-          email: address,
-          directoryName: name,
-          directoryId: crypto.randomUUID(),
-          directoryStatus: status,
-        }),
-      );
-      this.sql.exec(
-        'INSERT INTO contact_receipts VALUES(?,?,?,?,?)',
-        body.requestId,
-        email,
-        action,
-        Date.now(),
-        JSON.stringify([staffId]),
-      );
+      createContact(this.sql,email,body.requestId,{
+        email:address,directoryName:name,directoryStatus:status,
+      });
       return { saved: true };
     }
     const teachers = current.filter((t) => t.staffId && (!diy || profiles.get(t.staffId)?.email === email));

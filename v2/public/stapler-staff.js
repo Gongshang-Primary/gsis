@@ -1,9 +1,10 @@
 import {el} from './ui.js';
+import {similar,staffName} from './staff-similarity.js';
 import {enhanceStaffSelect} from './staff-picker.js';
 
 const key=name=>name.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ');
 
-// Choices contain only published display names and their publication edition.
+// Choices contain display names and status. The server checks the source at save.
 // Existing cards always follow the selected plan alias, never a typed name.
 export function planStaff(dialog,state,configure,publishedName) {
   const d=dialog('Plan staff');
@@ -122,6 +123,64 @@ export function planStaff(dialog,state,configure,publishedName) {
     if (same && (!convert || same.id!==guest.value))
       throw Error('Use Link a planning teacher and select '+same.name+'.');
     return configure({teacher:target.value,link:true,edition,...(convert ? {guestAlias:guest.value} : {})});
+  });
+  d.show();
+}
+export function createInactive(dialog,state,configure) {
+  const {source:contact,edition}=state.contactChoices;
+  const d=dialog('Create inactive teacher');
+  d.add(el('p','This creates a permanent record in Contacts and adds the teacher to the draft for '+state.date+' only. An administrator completes the profile later.'));
+  const name=d.field('Basic name'), mobile=d.field('Mobile number','','tel');
+  const modifier=d.field('Employment modifier','SRE');
+  for (const [input,limit] of [[name,80],[mobile,40],[modifier,32]]) {
+    input.required=true;
+    input.maxLength=limit;
+    input.autocomplete='off';
+  }
+  mobile.placeholder='91234567 or +65 9123 4567';
+  const preview=el('p'), list=el('ul');
+  preview.setAttribute('role','status');
+  d.add(preview,list);
+  const confirm=el('label','I checked Contacts. This is a different person.');
+  const distinct=el('input');
+  distinct.type='checkbox';
+  confirm.prepend(distinct);
+  confirm.hidden=true;
+  d.add(el('p','Inactive staff can only be used for planning. No relief eligibility, R or notification is added.'),confirm);
+  let pending;
+  const controls=[name,mobile,modifier,distinct];
+  const labels=new Set([...state.staff.map(p=>p.name),...state.contactChoices.people.map(p=>p.name)]);
+  function reviewName() {
+    const display=staffName(name.value,modifier.value);
+    const matches=display ? [...labels].filter(value=>similar(name.value,value) || key(value)===key(display)) : [];
+    preview.textContent=display ? 'TTb name · '+display+(matches.length ? '. Review similar entries.' : '') : '';
+    list.replaceChildren(...matches.map(value=>el('li',value)));
+    list.hidden=!matches.length;
+  }
+  reviewName();
+  for(const field of [name,mobile,modifier]) field.oninput=()=>{
+    if (field!==mobile) reviewName();
+    distinct.checked=false;
+    confirm.hidden=true;
+    d.error.textContent='';
+  };
+  const send=d.submit('Create inactive teacher',async()=>{
+    pending??={name:name.value.trim(),mobile:mobile.value.trim(),modifier:modifier.value.trim(),
+      requestId:crypto.randomUUID(),confirmDistinct:distinct.checked};
+    for(const control of controls) control.disabled=true;
+    try {
+      await configure({contact,edition,provisional:pending});
+    } catch(error) {
+      if (error.status>=400 && error.status<500) {
+        pending=undefined;
+        for(const control of controls) control.disabled=false;
+        if (/similar name/i.test(error.message)) confirm.hidden=false;
+        send.textContent='Create inactive teacher';
+        throw error;
+      }
+      send.textContent='Retry same creation';
+      throw Error('The result is uncertain. Retry this same request or refresh the plan and check Contacts before starting again.');
+    }
   });
   d.show();
 }

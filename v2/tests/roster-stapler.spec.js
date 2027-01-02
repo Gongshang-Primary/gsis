@@ -4560,3 +4560,43 @@ for (const existing of [false,true]) test('Original STAPLER links classless Cont
     expect(model.read().days[date]).toEqual(day);
   } finally {model.db.close();}
 });
+test('Original STAPLER creates one inactive teacher after similar name review and lost reply',async({page})=>{
+  const model=school([],true);
+  const plan=(action,extra={})=>model.request(admin,'stapler',{action,date,...extra});
+  try {
+    setupContactsSource(model.sql);
+    model.sql.exec('CREATE TABLE IF NOT EXISTS contact_receipts(id TEXT PRIMARY KEY,actor TEXT,action TEXT,at INTEGER,affected TEXT)');
+    model.sql.exec('INSERT INTO contact_profiles VALUES(?,?)',crypto.randomUUID(),JSON.stringify({
+      directoryName:'Example support',directoryId:crypto.randomUUID(),directoryStatus:'Active',
+    }));
+    const {token}=plan('acquire',{version:0,revision:0,standalone:true,name:'Trial',blank:true});
+    plan('release',{token});
+    const {click}=await open(page,model,admin,date,true);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const press=name=>frame.getByRole('button',{name,exact:true}).click();
+    await press('Add teacher');
+    await press('Add new teacher…');
+    const d=page.getByRole('dialog',{name:'Create inactive teacher'});
+    const submit=()=>d.getByRole('button',{name:'Create inactive teacher'}).click();
+    await expect(d.getByLabel('Employment modifier')).toHaveValue('SRE');
+    await d.getByLabel('Basic name').fill('Example support');
+    await d.getByLabel('Mobile number').fill('+65 8111 1111');
+    await submit();
+    await expect(d.getByRole('alert')).toContainText('already in Contacts');
+    await d.getByLabel('Basic name').fill('Example support two');
+    await expect(d.getByRole('listitem')).toHaveText('Example support');
+    await expect(d.getByRole('status')).toContainText('Example support two (SRE)');
+    await submit();
+    await expect(d.getByRole('alert')).toContainText('similar name');
+    await d.getByRole('checkbox').check();
+    model.interruptAfter='configure';
+    await submit();
+    await expect(d.getByLabel('Mobile number')).toBeDisabled();
+    await d.getByRole('button',{name:'Retry same creation'}).click();
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Example support two (SRE)');
+    expect(plan('read').version).toBe(1);
+    expect(JSON.stringify(plan('read'))).not.toContain('8111 1111');
+    expect([...model.sql.exec('SELECT * FROM contact_receipts')]).toHaveLength(1);
+  } finally {model.db.close();}
+});

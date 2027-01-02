@@ -12,7 +12,7 @@ import {guardCoverEdit,reviewCover,reliefLinks} from './stapler-review.js';
 import {plannerClassNames as classNames,membership,sharesClass,legacyClassKey,classLabel,plannerClassMap,resolvedClassNames} from './roster-membership.js';
 import { interchange, recoveryDownload } from './roster-stapler-interchange.js';
 import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
-import {planStaff} from './stapler-staff.js';
+import {planStaff,createInactive} from './stapler-staff.js';
 import {originalSlots,cardStatus,alignIntervals,comparisonLabels,lessonKey,rosterChanges} from './stapler-comparison.js';
 import {workspace,recessDialog} from './stapler-workspace.js';
 import {lessonFields} from './stapler-lesson.js';
@@ -942,14 +942,15 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         },
         leave(where,target) {
           if (busy) throw Error('Wait for the current check to finish.');
-          if (where==='staff' && (!live() || panel!==classic || !mine() || !state.canApply ||
+          if (['staff','newContact'].includes(where) && (!live() || panel!==classic || !mine() || !state.canApply ||
               changed() || clockChanged(state) || (target && !state.staffChoices?.names?.includes(target) && !state.contactChoices?.people.some(p=>p.name===target))))
             throw Error('Save any changes and refresh the plan before checking staff.');
           closeClassic();
           draw();
-          if (where==='staff') {
+          if (where==='staff' || where==='newContact') {
             const guard=guarded();
-            planStaff(dialog,state,async fields=>{
+            const open=where==='newContact' ? createInactive : planStaff;
+            open(dialog,state,async fields=>{
               if (!live() || busy || !mine() || !state.canApply || changed() || clockChanged(state))
                 throw Error('Check the current plan and editing access before saving.');
               if (!await call('configure',{...guard,...fields})) throw Error(notice.textContent);
@@ -1307,6 +1308,12 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       const denied = error.status === 403 || error.status === 401;
       if (!live() || (request!==busy && !(denied && request===expiredRenewal))) return;
       const conflict = error.status === 409;
+      // A private profile request is retained only in the active dialog.
+      // The same receipt can resolve a lost reply without releasing the lease.
+      if (action==='configure' && extra.provisional && !conflict && !denied) {
+        tell('Check the inactive teacher request before leaving this date.',true);
+        throw error;
+      }
       if (tracked && error.status>=400 && error.status<500 && !denied) {
         interrupted=undefined;
         markPlanPending(date,changed());

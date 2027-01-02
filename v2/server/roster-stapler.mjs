@@ -1,3 +1,4 @@
+import { provisionalContact } from './stapler-provisional.mjs';
 import { contactChoices, contactDirectory, resolveContact, supportReview } from './stapler-contacts.mjs';
 import {validFormLevels} from '../public/stapler-cohorts.js';
 import {checkWorksheet,instructionStatus,separateInstructions} from '../public/stapler-dated-rows.js';
@@ -1067,6 +1068,16 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   if (!plan && standalone) plan={staff:[],members:[],lessons:[]};
   if (!plan && !(action==='acquire' && body.copy)) plan=source(sql,date,startDay,rights.canApply && published);
   let lock=held(sql,date,now);
+  let provisional;
+  if (body.provisional!==undefined) {
+    check(action==='configure' && rights.canEdit && rights.canApply && initial,
+      'Only a date manager can create an inactive teacher.',403);
+    requireLock(lock,user,body);
+    check(!hasTiming(body),'Save staff and timing separately.');
+    provisional=provisionalContact(sql,body,user.email,day,now);
+    if (provisional.recorded)
+      return stapler(sql,user,{date,action:'read'},revision,now);
+  }
   let name=first(sql,'SELECT name FROM stapler_names WHERE day=?',date)?.name || '';
   if (!['read','request','decide'].includes(action)) {
     check(rights.canEdit,'Editing unavailable for this date.',403);
@@ -1123,7 +1134,9 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       requireLock(lock,user,body);
       if (action==='configure') {
         check(rights.canApply && initial,'Only plan managers may change setup.',403);
-        if (body.classEdit!==undefined) {
+        if (provisional) {
+          plan=configure(plan,{teacher:provisional.name,edition:body.edition,link:true},{contact:provisional});
+        } else if (body.classEdit!==undefined) {
           check(body.classEdit && typeof body.classEdit==='object','Choose a class action.');
           const original=plan;
           try { plan=changeClass(plan,body.classEdit); }
@@ -1141,6 +1154,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         } else plan=configure(plan,body,{directory:body.link===true ? published() : null});
         plan=pinBreakClock(sql,plan,plan.lessons);
         plan.lessons=validated(date,plan.staff,plan.lessons,plan);
+        provisional?.save();
         save(sql,date,state.version+1,user.email,now,'configure',null,plan);
         state=current(sql,date);
       } else if (action==='rename') {
