@@ -4,6 +4,8 @@ Each plan owns its settings and assignments. Duplicating a plan copies the saved
 
 ## Plans and history
 
+Deploy checks current and future baseline and applied STAPLER room labels when publishing or restoring an edition. Rename a room on the same row to keep its identity. Replacing a room or moving an occupied label to another room requires resolving the timetable first. A room in a saved STAPLER draft has no effect until Apply.
+
 For editors, opening or reloading Deploy selects the plan currently in force. Its working copy can include newer edits. Check Status for the published revision. Use Load to choose another plan. Live updates keep that selection until reload. If the published plan is unavailable, Deploy restores the last plan you chose in this tab if it still exists.
 Publish makes a saved revision available immediately to connected modules. Dates are informational. Unsaved edits remain in the editor. Info › Checks lists blockers and warnings for the selected saved plan. Select a page in that list to review the source. Editors can use Publish on Checks or Plans. Both show the same confirmation before publishing the saved revision. Overlapping safety duties block publication. Warnings allow publication.
 

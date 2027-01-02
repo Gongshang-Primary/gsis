@@ -56,7 +56,7 @@ export function checkRegister(next, previous, deployedIds) {
   }
 }
 
-function aliases(rooms, source) {
+export function aliases(rooms, source) {
   const units = new Map(), labels = new Map();
   const put = (key,id) => {
     if (!key?.trim()) return;
@@ -79,13 +79,24 @@ function aliases(rooms, source) {
 
 // Roster stores room labels. Only consult earlier publications if today's
 // register has no match. A copied plan may reuse the same room IDs.
-function roomResolver(sql, rooms, source, snapshot) {
+export function roomResolver(sql, rooms, source, snapshot) {
   const current = aliases(source || rooms,source);
-  if (!source || !uuid(snapshot?.planId)) return current;
+  if (!source) return current;
+  // A reviewed edition keeps exact room IDs even when every visible
+  // label changes. There is no lookup by name in unrelated drafts.
+  let bindings = snapshot?.bindings;
+  if (!bindings && snapshot?.edition &&
+      [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='deploy_room_bindings'")].length) {
+    const [row] = sql.exec('SELECT data FROM deploy_room_bindings WHERE edition=?', snapshot.edition);
+    if (row) bindings = new Map(JSON.parse(row.data));
+  }
+  // A timetable imported after publication can use a previous label
+  // that was not yet present when the active bindings were reviewed.
+  if (!uuid(snapshot?.planId)) return label => bindings?.get(unitKey(label)) || current(label);
   const ids = new Set(source.map(r=>r.id).filter(uuid));
   let history;
   return label => {
-    const matches = current(label);
+    const matches = bindings?.get(unitKey(label)) || current(label);
     if (matches.length) return matches;
     if (!history) {
       history = [];
@@ -150,8 +161,13 @@ export function occupancy(sql, rooms, source, starts, snapshot, selectedDays) {
     selectedDays.forEach(dayRows);
     return {rooms:ids,times,days,sources};
   }
+  eachTimetableDay(sql,dayRows);
+  return {rooms:ids,times,days,sources};
+}
+
+export function eachTimetableDay(sql,dayRows,from = '') {
   let key, chunks = [];
-  for (const {part,seq,content} of sql.exec("SELECT part,seq,content FROM suite_roster_data WHERE part GLOB 'day/*' ORDER BY part,seq")) {
+  for (const {part,seq,content} of sql.exec("SELECT part,seq,content FROM suite_roster_data WHERE part GLOB 'day/*' AND part>=? ORDER BY part,seq", 'day/' + from)) {
     if (key !== part) {
       if (key) dayRows(JSON.parse(chunks.join('')));
       key = part;
@@ -161,7 +177,6 @@ export function occupancy(sql, rooms, source, starts, snapshot, selectedDays) {
     chunks.push(content);
   }
   if (key) dayRows(JSON.parse(chunks.join('')));
-  return {rooms:ids,times,days,sources};
 }
 
 export function checkOccupancy(data, previous, slots) {

@@ -1,7 +1,9 @@
 import { Problem, uuid } from './classes.mjs';
+import { publicationRooms } from './publication-rooms.mjs';
 
 export function setupPublications(sql) {
   sql.exec('CREATE TABLE IF NOT EXISTS publications(data TEXT NOT NULL)');
+  sql.exec('CREATE TABLE IF NOT EXISTS deploy_room_bindings(edition INTEGER PRIMARY KEY, data TEXT NOT NULL)');
   sql.exec(`CREATE TABLE IF NOT EXISTS deploy_publication_receipts(
     operation TEXT PRIMARY KEY, actor TEXT NOT NULL, command TEXT NOT NULL, receipt TEXT NOT NULL)`);
 }
@@ -36,7 +38,10 @@ export function publicationRequest(sql, actor, action, body) {
 
 // The caller owns one transaction for the plan, audit, edition and receipt.
 export function recordPublication(sql, request, snapshot) {
+  const bindings = publicationRooms(sql, snapshot.venues || [], Date.parse(snapshot.publishedAt));
   const [row] = sql.exec('INSERT INTO publications(data) VALUES(?) RETURNING rowid AS edition', JSON.stringify(snapshot));
+  sql.exec('DELETE FROM deploy_room_bindings');
+  sql.exec('INSERT INTO deploy_room_bindings VALUES(?,?)', row.edition, JSON.stringify([...bindings]));
   const { operationId, actor, command } = request;
   const receipt = {
     operationId, edition: row.edition, planId: snapshot.id,

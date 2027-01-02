@@ -343,3 +343,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Publication receipts
 
 [Keep one Deploy publication per confirmation after a lost reply](v2-deploy-publication-receipts-523.md)
+
+### 3 January 2027 · Room identity at publication
+
+[Keep dated Roster room use attached to its physical room through publication](v2-deploy-venue-bindings-524.md)
