@@ -3631,6 +3631,57 @@ test('Plan management undoes one original STAPLER visit and discards an older re
   } finally {model.db.close();}
 });
 
+for (const exit of ['Escape','Plan management']) test('Original STAPLER keeps a moved lesson on '+exit+' during renewal',async({page})=>{
+  const model=school();
+  let resume;
+  try {
+    model.writes=[];
+    model.delayRenewal=()=>new Promise(resolve=>{resume=resolve;});
+    await page.clock.install();
+    const {click}=await open(page,model,admin);
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    if(exit==='Escape') {
+      await cell(0).locator('[data-edit-tile]').click();
+      await expect(frame.getByRole('dialog')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(frame.getByRole('dialog')).toHaveCount(0);
+      await cell(0).locator('[data-tile]').click();
+      await expect(frame.locator('[data-selected-card]')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(frame.locator('[data-selected-card]')).toHaveCount(0);
+    }
+    await cell(0).locator('[data-tile]').click();
+    await cell(2).click();
+    await expect(cell(2)).toContainText('Math');
+    await page.clock.fastForward(45001);
+    await expect.poll(()=>!!resume).toBe(true);
+    const leave=()=>exit==='Escape' ? page.keyboard.press('Escape') :
+      frame.getByRole('button',{name:'Plan management'}).click();
+    if(exit==='Escape') {
+      await expect(frame.locator('[data-selected-card]')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(frame.locator('[data-selected-card]')).toHaveCount(0);
+    }
+    await leave();
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Wait for the current check to finish.',{timeout:2500});
+    expect(model.errors).toEqual([]);
+    const reply=page.waitForResponse(r=>r.url().endsWith('/api/stapler') && r.request().postDataJSON().action==='renew');
+    resume();
+    await reply;
+    await expect(frame.locator('[data-stapler-message]')).toContainText('You can return to Plan management.');
+    await leave();
+    await expect(page.locator('iframe')).toHaveCount(0);
+    await expect(page.locator('main')).toContainText('Unsaved changes.');
+    await click('Open STAPLER');
+    await expect(cell(2)).toContainText('Math');
+    expect(model.writes).toEqual([]);
+    expect(model.errors).toEqual([]);
+  } finally {resume?.();model.db.close();}
+});
+
 test('Original STAPLER can undo to the starting plan during a lock renewal',async({page})=>{
   const model=school();
   let resume;

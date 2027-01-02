@@ -105,3 +105,5 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 2 January 2027 at 15:59 Singapore. [Absence conflict review](v2-report-conflicts-458.md) follows PR 458. Review teachers with overlaps before continuing with the unaffected teachers. Preserve existing reports.
 
 2 January 2027 at 16:07 Singapore. [No relief instructions](v2-duty-instruction-choice-459.md) follows PR 459. Keep the choice available in the assigned teacher's table and acknowledgement. A shared duty needs evidence from every absent teacher.
+
+2 January 2027 at 16:13 Singapore. [Original planner keyboard exit](v2-stapler-exit-460.md) follows PR 460. Test Escape after moving a lesson when the tab is renewing its lock. Check the dialog, selection and retained draft separately.

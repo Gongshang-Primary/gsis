@@ -20,7 +20,10 @@ function updateConfirm(s) {
 function leavePlanner(s,where,date) {
   if (!live(s) || s.busy) return;
   try { s.ctx.leave(where,date); }
-  catch (error) { tell(s,error.message,true); }
+  catch (error) {
+    if(where==='manage') s.exitWarning=error.message;
+    tell(s,error.message,true);
+  }
 }
 function drawLease(s) {
   const holder=s.ctx.container.querySelector('[data-editing-lock]');
@@ -404,6 +407,17 @@ function keyboardDestination(s,id,cell) {
     (!cell.dataset.row || el.closest('[data-row]')?.dataset.row===cell.dataset.row));
   tile?.focus();
 }
+// Native Escape inside the editor frame cannot reliably cancel the parent
+// dialog. Give local controls and open dialogs the first chance to use it.
+document.addEventListener('keydown',event=>{
+  const s=current;
+  if(event.key!=='Escape' || event.defaultPrevented || event.isComposing || event.repeat ||
+     !s || s.dragged || document.querySelector('dialog[open]') ||
+     event.target.closest('input,select,textarea,[contenteditable]')) return;
+  event.preventDefault();
+  if(s.selected) clearSelection(s);
+  else leavePlanner(s,'manage');
+});
 window.RosterStaplerUI={
   render(ctx,data) {
     current={ctx,date:data.plan.date,mode:'planner',loadTicket:0,absenceTicket:0,busy:false,
@@ -411,8 +425,16 @@ window.RosterStaplerUI={
       views:{teacher:true,class:true,pit:true},heightRatio:.55,scrollLeft:0};
     install(current,data);
   },
+  backToManagement() {
+    if(current) leavePlanner(current,'manage');
+  },
   refreshWorkload() {
-    if(current && live(current)) drawPlanningNotes(current);
+    if(!current || !live(current)) return;
+    drawPlanningNotes(current);
+    // A lock renewal can delay either exit. Keep later feedback from edits.
+    if(current.exitWarning && current.ctx.container.querySelector('[data-stapler-message]')?.textContent===current.exitWarning)
+      tell(current,'Check complete. You can return to Plan management.');
+    current.exitWarning='';
   },
   recoveryWarning(message) {
     if(!current || !live(current)) return;
