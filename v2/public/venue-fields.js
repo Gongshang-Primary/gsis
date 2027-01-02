@@ -13,13 +13,6 @@ export const unitKey = (value) => value.toUpperCase().replace(/\s+/g, '');
 export const venueValues = (values) =>
   Object.fromEntries(venueFields.map((key, i) => [key, values[i] ?? '']));
 
-// A concurrent edit to another field is safe. Editing the same field
-// requires a review unless both planners arrived at the same value.
-export function venueConflict(row,field,value,original) {
-  return value!==row[field] && (!original || !Object.hasOwn(original,field) ||
-    original[field]!==row[field]);
-}
-
 export function venueErrors(rows) {
   const issues = [],
     units = new Map();

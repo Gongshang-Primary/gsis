@@ -4,6 +4,8 @@ Each plan owns its settings and assignments. Duplicating a plan copies the saved
 
 ## Plans and history
 
+When two planners change the same teacher field, compare **Saved** and **Mine**. Choose **Use saved** or **Keep mine** for that field. Another planner can still change unrelated fields independently. Recheck any restored draft before saving.
+
 Deploy checks current and future baseline and applied STAPLER room labels when publishing or restoring an edition. Rename a room on the same row to keep its identity. Replacing a room or moving an occupied label to another room requires resolving the timetable first. A room in a saved STAPLER draft has no effect until Apply.
 
 For editors, opening or reloading Deploy selects the plan currently in force. Its working copy can include newer edits. Check Status for the published revision. Use Load to choose another plan. Live updates keep that selection until reload. If the published plan is unavailable, Deploy restores the last plan you chose in this tab if it still exists.

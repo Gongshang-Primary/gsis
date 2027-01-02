@@ -1,7 +1,7 @@
 import { readerSheet } from './published-view.js';
 import { enhanceStaffSelect } from './staff-picker.js';
 import { rowName } from './ip-policy.js';
-import { teacherFields, teacherErrors, teacherOrder, emptyTeacher } from './teacher-policy.js';
+import { teacherCatalog, shortName, ids, teacherFields, teacherErrors, teacherOrder, emptyTeacher } from './teacher-policy.js';
 import { teacherColumns, teacherRows, importTeachers, refreshNames } from './teacher-ui.js';
 import { chooseContact, contactChanges, previewContacts } from './teacher-contacts.js';
 import {
@@ -32,7 +32,8 @@ import { splitRows, splitErrors, splitFields } from './split-policy.js';
 import { splitColumns, paintSplit, importSplits } from './split-ui.js';
 import { modes } from './type-policy.js';
 import { loadLabels, loadErrors, loadColour, normalLoad } from './load-policy.js';
-import { venueConflict, venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
+import { fieldConflict } from './edit-conflict.js';
+import { venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
 import { alias } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
@@ -292,7 +293,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   // Keep only private field changes so another planner's saved edits can pass through.
   function changes(base, rows) {
     const saved = new Map(base.map((row) => [row.id, row]));
-    const touched=isVenue && new Map(edits.map(edit=>[edit.id,edit]));
+    const touched=(isTeacher || isVenue) && new Map(edits.map(edit=>[edit.id,edit]));
     const kept = new Set(rows.map((r) => r.id));
     const result = base
       .filter((r) => !kept.has(r.id))
@@ -312,7 +313,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
           id: row.id,
           added: !prior,
           ...(isExclusion && prior ? { original: prior } : {}),
-          ...(isVenue && prior && {original:Object.fromEntries(keys.map(key=>{
+          ...(touched && prior && {original:Object.fromEntries(keys.map(key=>{
             const previous=touched.get(row.id);
             return [key,previous?.values && Object.hasOwn(previous.values,key)
               ? previous.original?.[key] ?? null : prior[key]];
@@ -390,7 +391,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         <button data-resume>Restore</button> <button data-forget>Discard</button>
       </div>
       <div data-note role="status"></div>
-      <div data-venue-review hidden role="region" aria-label="Review room changes"></div>
+      <div data-field-review hidden role="region" aria-label="Review ${isTeacher ? 'teacher' : 'room'} changes"></div>
       <div data-errors hidden></div>
       <div class="class-counts" aria-live="polite"><strong>Classes formed</strong></div>
       <div data-grid></div>
@@ -835,9 +836,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     paint(cell);
   }
 
-  function reviewVenueChanges() {
-    if (!isVenue) return false;
-    const host=get('venue-review');
+  function reviewFieldChanges() {
+    if (!isVenue && !isTeacher) return false;
+    const host=get('field-review');
     host.hidden=true;
     host.replaceChildren();
     if (!edits.length) return false;
@@ -847,7 +848,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       const row=saved.get(edit.id);
       if (!row) continue;
       for (const [key,value] of Object.entries(edit.values)) {
-        if (!venueConflict(row,key,value,edit.original)) continue;
+        if (!fieldConflict(row,key,value,edit.original)) continue;
         const choose=keep=>{
           if (paused() || !host.isConnected || !edits.includes(edit)) return;
           const current=savedRows().find(r=>r.id===edit.id);
@@ -872,8 +873,19 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         const use=button('Use saved',()=>choose(false));
         const keep=button('Keep mine',()=>choose(true));
         use.disabled=keep.disabled=paused();
-        group.append(el('strong',row.unit+' · '+venueLabels[key]),
-          el('span','Saved · '+(row[key] || 'Blank')),el('span','Mine · '+(value || 'Blank')),use,keep);
+        const name = isTeacher ? row.ttbName || row.basicName : row.unit;
+        const label = isTeacher ? teacherFields[key] : venueLabels[key];
+        const display = raw => {
+          if (typeof raw === 'boolean') return raw ? 'Yes' : 'No';
+          if (!raw) return 'Blank';
+          const list = { appointmentId:'appointments', actingIds:'appointments',
+            employmentIds:'employment', subjectIds:'subjects' }[key];
+          if (!isTeacher || !list) return raw;
+          const choices = new Map(teacherCatalog(ctx.plan)[list].map(item=>[item.id,shortName(item)]));
+          return ids(raw).map(id=>choices.get(id) || 'No longer listed').join(', ');
+        };
+        group.append(el('strong',name+' · '+label),
+          el('span','Saved · '+display(row[key])),el('span','Mine · '+display(value)),use,keep);
         host.append(group);
       }
     }
@@ -890,7 +902,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       if (el.textContent !== count) el.textContent = count;
     });
     get('recovery').hidden = !recovery;
-    const conflicts=reviewVenueChanges();
+    const conflicts=reviewFieldChanges();
     get('save').disabled = paused() || !dirty || !!issues.length || conflicts;
     get('discard').disabled = !dirty || busy;
     get('undo').disabled = paused() || !undo.length;
@@ -1358,7 +1370,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (!busy && confirm('Discard all your unsaved ' + singular + ' changes for this plan?')) reset();
   };
   get('save').onclick = async () => {
-    if (paused() || !edits.length || errors(rows, names).length || reviewVenueChanges()) return;
+    if (paused() || !edits.length || errors(rows, names).length || reviewFieldChanges()) return;
     if (kind === 'classes') {
       const affected = (ctx.plan.ip?.rows ?? []).filter(
         (r) =>
@@ -1429,7 +1441,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         clearUnavailable,
         imported,
         id: planId,
-        ...(isVenue && {revision:ctx.plan.revision}),
+        ...((isTeacher || isVenue) && {revision:ctx.plan.revision}),
         ...(!generated ? { removals: edits.filter((e) => e.deleted) } : {}),
         ...(isTeacher || isVenue || generated
           ? { edits: edits.filter((e) => !e.deleted) }

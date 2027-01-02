@@ -479,7 +479,7 @@
     overflow: auto;
   }
 }
-.classes [data-venue-review]:not([hidden]) {
+.classes [data-field-review]:not([hidden]) {
   margin-block: .65rem;
   padding: .75rem 1rem;
   background: #fff5dc;
@@ -488,7 +488,7 @@
   max-height: 42vh;
   overflow: auto;
 }
-.classes [data-venue-review] > div {
+.classes [data-field-review] > div {
   display: grid;
   grid-template-columns: 1fr 2fr 2fr auto auto;
   align-items: center;
@@ -500,10 +500,10 @@
   white-space: pre-wrap;
 }
 @media (max-width: 720px) {
-  .classes [data-venue-review] > div {
+  .classes [data-field-review] > div {
     grid-template-columns: repeat(2,minmax(0,1fr));
   }
-  .classes [data-venue-review] > div > strong {
+  .classes [data-field-review] > div > strong {
     grid-column: 1 / -1;
   }
 }
