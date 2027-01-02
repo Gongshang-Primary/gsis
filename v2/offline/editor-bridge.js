@@ -1,4 +1,10 @@
 // Appended inside the 0.9.9y editor closure. The parent owns the V2 session.
+function guestWarning(s) {
+  if (s.dirty || !s.data.guestLessons || !s.data.canApply) return '';
+  return s.data.staffChoices?.names?.length ?
+    'Link planning teachers in Plan staff or reassign their lessons before Apply. ' :
+    'No published teacher is available to link. Reassign guest lessons or check Deploy before Apply. ';
+}
 function updateConfirm(s) {
   const root=s.ctx.container;
   const reason=s.accessBlocked || (!s.data.canEdit ? 'View only.' :
@@ -7,7 +13,7 @@ function updateConfirm(s) {
     !s.data.canConfirm ? 'Confirmation is unavailable.' : '');
   root.querySelector('[data-confirm]').disabled=!!reason;
   root.querySelector('[data-confirm-hint]').textContent=
-    reason+' The duty team applies a confirmed plan separately. Confirmation does not publish it.';
+    guestWarning(s)+reason+' The duty team applies a confirmed plan separately. Confirmation does not publish it.';
   root.querySelector('[data-save]').disabled=!s.data.canEdit || !!s.accessBlocked ||
     (!s.dirty && !!s.data.staplerRevision);
 }
@@ -41,6 +47,14 @@ function drawLease(s) {
     manage.textContent='Close preview';
   }
   manage.onclick=()=>leavePlanner(s,'manage');
+  if (!s.data.preview && !s.accessBlocked && s.data.canEdit && s.data.canApply &&
+      s.data.hasGuests && s.data.staffChoices?.names?.length && !s.dirty) {
+    const staff=document.createElement('button');
+    staff.type='button';
+    staff.textContent='Plan staff';
+    staff.onclick=()=>leavePlanner(s,'staff');
+    holder.append(' ',staff);
+  }
   drawSelection(s);
 }
 function clearSelection(s) {
@@ -293,7 +307,7 @@ async function transact(s,action) {
   if(!live(s)||s.busy||s.accessBlocked) return;
   if(action!=='read' && !editable(s)) return;
   if(action==='confirm' && (s.dirty||!s.data.canConfirm||s.data.confirmed)) return;
-  if(action==='confirm' && !confirm('Confirm saved revision '+s.baseRevision+' for '+s.date+'? The duty team applies it separately.')) return;
+  if(action==='confirm' && !confirm(guestWarning(s)+'Confirm saved revision '+s.baseRevision+' for '+s.date+'? The duty team applies it separately.')) return;
   if(action==='read' && s.dirty) {
     tell(s,'Your local draft is open. Save it or review it in Plan management before reloading.',true);
     return;

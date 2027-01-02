@@ -58,6 +58,7 @@ test('The built original STAPLER editor saves through the local Worker and reope
     await expect(frame.locator('[data-pane=teacher] [data-period="4"]')).toContainText('Art tour');
     await press('Save to online');
     await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft · Revision 1',{timeout:15000});
+    await expect(frame.locator('[data-confirm-hint]')).toContainText('before Apply');
     await press('Suspension dates');
     await expect(page.locator('.stapler-dates')).toContainText('Synthetic gallery visit');
     expect(requests.filter(k=>k==='save')).toHaveLength(1);

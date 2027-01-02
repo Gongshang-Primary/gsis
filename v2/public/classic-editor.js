@@ -54,6 +54,7 @@ export function editor(options) {
   function present() {
     const state=ready(), draft=options.pending();
     const plan=draft ? importClassic(state,model,draft.lessons,draft.classImport) : toClassic(state,model);
+    const guests=new Set(state.staff.filter(p=>p.guest).map(p=>p.id));
     snapshot=state.currentAbsences;
     unconverted='';
     return {plan,preview:!!options.preview,previewUpload:!!state.previewUpload,retainedVersion:state.retainedVersion,dirty:!!draft,name:state.name,canEdit:state.canEdit,canApply:state.canApply,
@@ -62,6 +63,8 @@ export function editor(options) {
       canConfirm:state.canConfirm && state.canEdit,staplerRevision:state.version,
       savedVersion:state.savedVersion ?? state.version,confirmedVersion:state.confirmedVersion,
       staffChoices:state.staffChoices,confirmed:state.confirmedVersion===state.version,
+      hasGuests:guests.size>0,
+      guestLessons:state.lessons.some(row=>!row.pit && !row.mat && !row.recess && row.teachers.some(id=>guests.has(id))),
       published:state.appliedVersion ? {revision:state.appliedVersion} : null,
       ...classicAbsences(state,plan)};
   }

@@ -156,3 +156,9 @@ In the officer comparison, a uniquely matched replacement with identical lesson 
 2. A period edit includes rows hidden by filters. A teacher or class row edit also includes its lessons in Card Pit. Preview changes reports the scope without changing the draft. Use Apply to row or Apply to period, then Undo to reverse the whole local edit.
 3. Check the proposed date before leaving the planner. An incomplete year keeps the current grids. For Change date on a saved plan, compare the original and destination recess periods. Use a separate plan if recorded defaults for a carried break differ.
 4. In My Relief Duties read the note below the two rows. The usual baseline can come from an upload or the working day used to start a STAPLER plan. Earlier releases can show the original cells even if the source is unknown. A later upload must never change the original comparison.
+
+## Add or link a teacher in original STAPLER
+
+1. With editing access and permission to manage plan staff, select **Add teacher**. On a saved or untouched plan, choose a published timetable name and **Review published link**. Check the name in **Plan staff**. **Save staff revision** writes a new plan revision and returns to both grids.
+2. For a local change, use **Add selected teacher** or **Add new teacher**. The person stays a planning guest even if the displayed name matches a published teacher. Review any cards, then use **Save to online**. If there is an eligible published match, choose **Plan staff** in the planner. Select **Link a planning teacher**, check both names and the card counts, then save the staff revision.
+3. If no match is available, check Deploy or reassign the guest’s lessons before Apply. Card Pit, recess and suspension markers alone do not require a link. A new staff revision must be confirmed separately. No step here creates a Contacts entry or changes the working day.

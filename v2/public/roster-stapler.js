@@ -11,6 +11,7 @@ import {guardCoverEdit,reviewCover,reliefLinks} from './stapler-review.js';
 import {plannerClassNames as classNames,membership,sharesClass,legacyClassKey,classLabel,plannerClassMap,resolvedClassNames} from './roster-membership.js';
 import { interchange, recoveryDownload } from './roster-stapler-interchange.js';
 import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
+import {planStaff} from './stapler-staff.js';
 import {originalSlots,cardStatus,alignIntervals,comparisonLabels,lessonKey,rosterChanges} from './stapler-comparison.js';
 import {workspace,recessDialog} from './stapler-workspace.js';
 import {lessonFields} from './stapler-lesson.js';
@@ -886,12 +887,24 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           put(lessons,setup,false);
           return recoveryIssue;
         },
-        leave(where,day) {
+        leave(where,target) {
           if (busy) throw Error('Wait for the current check to finish.');
+          if (where==='staff' && (!live() || panel!==classic || !mine() || !state.canApply ||
+              changed() || clockChanged(state) || (target && !state.staffChoices?.names?.includes(target))))
+            throw Error('Save any changes and refresh the plan before checking staff.');
           closeClassic();
           draw();
+          if (where==='staff') {
+            const guard=guarded();
+            planStaff(dialog,state,async fields=>{
+              if (!live() || busy || !mine() || !state.canApply || changed() || clockChanged(state))
+                throw Error('Check the current plan and editing access before saving.');
+              if (!await call('configure',{...guard,...fields})) throw Error(notice.textContent);
+              await openClassic();
+            },target);
+          }
           if (where==='dates') returnButton?.click();
-          if (where==='date' && switchDate) switchDate(day);
+          if (where==='date' && switchDate) switchDate(target);
         },
         async transact(action,edits) {
           if (!live() || busy || interrupted || panel!==classic)

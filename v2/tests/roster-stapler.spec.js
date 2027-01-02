@@ -2108,6 +2108,69 @@ test('Original STAPLER moves the same card through both grids and the Pit and co
   } finally {model.db.close();}
 });
 
+for (const existing of [false,true]) test('Original STAPLER reviews a published teacher and keeps existing cards · '+existing,async({page})=>{
+  const model=school([],true);
+  const plan=(action,extra={})=>model.request(admin,'stapler',{action,date,...extra});
+  const day=model.read().days[date];
+  try {
+    model.sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({teachers:[
+      {id:'row',staffId:'private_artist',ttbName:'Art teacher',status:'Deploy'},
+    ]}));
+    let guest;
+    if (existing) {
+      const {token}=plan('acquire',{version:0,revision:0,standalone:true,name:'Trial',blank:true});
+      guest=plan('configure',{version:0,token,teacher:'Visitor'}).staff[0].id;
+      plan('save',{version:1,token,lessons:[
+        {id:'p',className:'4A',subject:'Workshop',periods:'2',teachers:[guest]},
+        {id:'pit',className:'4B',subject:'Sketch',periods:'',pit:true,teachers:[guest]},
+      ]});
+      plan('release',{token});
+    }
+    const {click}=await open(page,model,admin,date,true);
+    if (!existing) {
+      await click('Add new suspension date');
+      await startInManagement(page);
+      await click('Back to dates');
+    }
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const press=name=>frame.getByRole('button',{name,exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Plan staff',exact:true});
+    if (existing) {
+      await expect(frame.locator('[data-confirm-hint]')).toContainText('Link');
+      await press('Plan staff');
+      await dialog.getByLabel('Planning teacher',{exact:true}).selectOption({label:'Visitor'});
+      await dialog.getByLabel('Published Deploy teacher',{exact:true}).selectOption({label:'Art teacher'});
+      await expect(dialog).toContainText('2 related cards, including 1 in the Card Pit');
+    } else {
+      await press('Add teacher');
+      const input=frame.locator('[data-add-teacher-picker] [data-teacher-search]');
+      await input.fill('Art');
+      await input.press('ArrowDown');
+      await input.press('Enter');
+      await expect(input).toHaveValue('Art teacher');
+      await press('Review published link');
+      await expect(dialog.getByLabel('Published Deploy teacher',{exact:true})).toHaveValue('Art teacher');
+    }
+    expect(plan('read').version).toBe(existing ? 2 : 0);
+    await dialog.getByRole('button',{name:'Save staff revision'}).click();
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Art teacher');
+    const linked=plan('read');
+    const person=linked.staff.find(p=>p.name==='Art teacher');
+    expect(person.guest).toBeFalsy();
+    if (existing) {
+      expect(person.id).toBe(guest);
+      await expect(frame.locator('[data-pane=teacher]')).toContainText('Workshop');
+      await expect(frame.locator('[data-pit-cards]')).toContainText('Sketch');
+      await expect(frame.locator('[data-confirm-hint]')).not.toContainText('Link');
+    }
+    expect(linked.version).toBe(existing ? 3 : 1);
+    expect(linked.appliedVersion).toBeNull();
+    expect(model.read().days[date]).toEqual(day);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
 test('Original STAPLER opens from suspension dates, saves a guest and mat and releases the lock on return',async({page})=>{
   const model=school([],true);
   page.on('dialog',d=>d.accept());
@@ -2125,6 +2188,7 @@ test('Original STAPLER opens from suspension dates, saves a guest and mat and re
     await frame.getByLabel('Guest name').fill('Visitor');
     await action('Add guest teacher');
     await expect(frame.locator('[data-pane=teacher]')).toContainText('Visitor');
+    await expect(frame.getByRole('button',{name:'Plan staff',exact:true})).toHaveCount(0);
     await frame.locator('[data-add-class]').click();
     const dialog=frame.locator('dialog');
     await dialog.getByLabel('Class name').fill('Dance');

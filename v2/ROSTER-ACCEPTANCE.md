@@ -517,3 +517,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 2. [Ask for a whole lesson](tests/roster-exchange.test.mjs) when only one of two periods fits. Check that the recipient is unavailable. Restore enough capacity and replace automatic duties on those same two periods. Count the replacement once.
 3. Add a later duty, change the published limit or withhold another day. Refresh before accepting. Check that the pending reservation and any queued request for invalid cover no longer apply. Only use a simulated sender. No weekly totals may reach another teacher.
 4. Ask a different colleague for the same lesson while the original request is expired. Restore the old limit. Only the second request can reserve the lesson, deliver its notice or become accepted. Recheck with a historical copy whose earlier status is still pending.
+
+## Plan staff from the original editor · 2 January 2027 SGT
+
+1. In a synthetic school, [choose a published teacher](tests/roster-stapler.spec.js) before local edits. Opening the review must leave the version unchanged. Save a staff revision, then verify the planner reopens with the linked teacher.
+2. Open a saved guest lesson and a second card in the Pit. Check the reminder before Confirm. Select both teachers in Plan staff. Verify the alias, placed lesson and parked card survive linking. Recheck the original working day.
+3. [Use the built Worker](tests/roster-stapler-worker.spec.js) to add a local guest and place a lesson. Save without confirmation. Verify the reminder before Apply. Reopen in a new session. Repeat sponsorship, loss of access, changed published edition and the phone picker.

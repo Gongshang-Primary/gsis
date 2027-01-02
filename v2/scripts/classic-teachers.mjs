@@ -23,8 +23,8 @@ ${source.slice(start,end)}
 })();`;
 }
 
-// The approved labels are suggestions. Both entry routes make a local guest
-// through the normal Classic command, so undo and draft recovery still apply.
+// Local additions use the original command and can be undone. Only the
+// separate staff review can save a link to the current published edition.
 const dialogs = String.raw` function addTeacher(s){
   if(!editable(s)||s.data.canApply!==true)return;
   const taken=new Set(people(s).map(p=>planningName(p.name)));
@@ -36,7 +36,11 @@ const dialogs = String.raw` function addTeacher(s){
    taken.add(key);
    choices.push({id:String(choices.length+1),name});
   }
-  const el=dialog(s,'Add teacher','<form><div data-add-teacher-picker></div><p class="hint">Both options add a guest to this plan only. Link the guest in V2 Plan staff before applying their lessons to Roster.</p>'+(choices.length?'':'<p role="status">No more published names are available. You can enter a guest name.</p>')+'<button type="submit" class="primary"'+(choices.length?'':' disabled')+'>Add selected teacher</button></form><hr><button type="button" data-new-teacher>Add new teacher…</button>');
+  const canLink=!s.dirty && choices.length && s.data.staffChoices?.edition!=null;
+  const el=dialog(s,'Add teacher','<form><div data-add-teacher-picker></div>'+
+   (canLink?'<p class="hint">Check the published teacher in Plan staff before saving a linked revision.</p><button type="submit" class="primary" data-review-staff>Review published link</button>':'')+
+   (choices.length?'<p class="hint">Add selected teacher creates a local guest. Use Save to online, then Plan staff to link their lessons.</p>':'<p role="status">No more published names are available. You can enter a guest name.</p>')+
+   '<button type="submit"'+(choices.length?'':' disabled')+'>Add selected teacher</button></form><hr><button type="button" data-new-teacher>Add new teacher…</button>');
   const form=el.querySelector('form'),host=el.querySelector('[data-add-teacher-picker]');
   window.RosterOpsUI.teacherPicker(host,choices,'',()=>{},'Published timetable name');
   const input=host.querySelector('[data-teacher-search]');
@@ -49,6 +53,11 @@ const dialogs = String.raw` function addTeacher(s){
    if(!form.reportValidity())return;
    const p=choices.find(p=>p.id===host.querySelector('[data-teacher-select]').value);
    if(!p||input.value!==p.name){el.querySelector('[data-dialog-message]').textContent='Choose a name from the list.';return;}
+   if(canLink && e.submitter?.hasAttribute('data-review-staff')){
+    if(!el.isConnected || !editable(s) || s.data.canApply!==true || s.dirty)return;
+    closeDialog();
+    return leavePlanner(s,'staff',p.name);
+   }
    add(p.name);
   };
   el.querySelector('[data-new-teacher]').onclick=()=>newTeacher(s);
@@ -57,7 +66,7 @@ const dialogs = String.raw` function addTeacher(s){
 
  function newTeacher(s){
   if(!editable(s)||s.data.canApply!==true)return;
-  const el=dialog(s,'Add guest teacher','<form><label>Guest name<input name="basicName" required maxlength="100" autocomplete="off"></label><p class="hint">Use a display name only. This guest stays in this plan until you link them in V2 Plan staff.</p><button class="primary">Add guest teacher</button></form>');
+  const el=dialog(s,'Add guest teacher','<form><label>Guest name<input name="basicName" required maxlength="100" autocomplete="off"></label><p class="hint">Use a display name only. Choose Save to online, then Plan staff to link a published teacher. If no match is available, reassign their lessons before Apply.</p><button class="primary">Add guest teacher</button></form>');
   const form=el.querySelector('form'),add=guestCommand(s,el);
   form.onsubmit=e=>{e.preventDefault();if(form.reportValidity())add(form.elements.basicName.value.trim());};
   form.elements.basicName.focus();

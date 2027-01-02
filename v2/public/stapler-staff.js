@@ -5,7 +5,7 @@ const key=name=>name.normalize('NFKC').toLowerCase().trim().replace(/\s+/g,' ');
 
 // Choices contain only published display names and their publication edition.
 // Existing cards always follow the selected plan alias, never a typed name.
-export function planStaff(dialog,state,configure) {
+export function planStaff(dialog,state,configure,publishedName) {
   const d=dialog('Plan staff');
   const {edition,names=[]}=state.staffChoices || {};
   const guests=state.staff.filter(p=>p.guest);
@@ -29,6 +29,10 @@ export function planStaff(dialog,state,configure) {
   for (const person of guests) guest.add(new Option(person.name,person.id));
   const target=select('Published Deploy teacher','Choose a published teacher');
   for (const name of names) target.add(new Option(name,name));
+  if (publishedName && names.includes(publishedName)) {
+    action.value='link';
+    target.value=publishedName;
+  }
   enhanceStaffSelect(guest);
   enhanceStaffSelect(target);
   const name=d.field('Teacher name');
