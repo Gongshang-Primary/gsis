@@ -267,6 +267,53 @@ function reusedWeeks(sql,date,identity) {
   }};
 }
 
+// Resolve a full staff review by import, not by reading the same term for
+// each of its dates. Newer sources win even if damaged or later pruned.
+// Reuse has a separate date mapping and goes through the normal reader.
+export function reviewImports(sql,dates) {
+  const chosen=new Map();
+  const tables=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('roster_baselines','roster_baseline_versions','roster_baseline_reuse')")].map(r=>r.name));
+  if (!tables.has('roster_baselines') || !dates.size) return chosen;
+  const ordered=[...dates].sort();
+  const first=ordered[0],last=ordered.at(-1);
+  const reuse=tables.has('roster_baseline_reuse') ?
+    new Set([...sql.exec('SELECT date FROM roster_baseline_reuse WHERE date BETWEEN ? AND ?',first,last)].map(r=>r.date)) : new Set();
+  const versions=tables.has('roster_baseline_versions');
+  const query=`SELECT b.id,b.start,b.finish,b.sources${versions ? ',v.start AS validFrom,v.finish AS validUntil,v.pruned' : ''}
+    FROM roster_baselines b ${versions ? `LEFT JOIN roster_baseline_versions v ON v.id=b.id AND
+      v.revision=(SELECT MAX(revision) FROM roster_baseline_versions WHERE id=b.id)` : ''}
+    WHERE b.finish>=? AND b.start<=? ORDER BY b.saved DESC,b.rowid DESC`;
+  for (const row of sql.exec(query,first,last)) {
+    let sources;
+    try { sources=JSON.parse(row.sources); } catch { sources=null; }
+    if (!Array.isArray(sources) || sources.some(entry=>typeof entry?.date!=='string')) {
+      for (const date of dates) if (date>=row.start && date<=row.finish && !chosen.has(date) && !reuse.has(date))
+        chosen.set(date,null);
+      continue;
+    }
+    const wanted=[];
+    for (const {date} of sources) {
+      if (!dates.has(date) || chosen.has(date) || reuse.has(date) || date<row.start || date>row.finish) continue;
+      chosen.set(date,null);
+      if (!row.pruned && !(date<row.validFrom || date>row.validUntil)) wanted.push(date);
+    }
+    if (!wanted.length) continue;
+    let saved;
+    try { saved=pattern(sql,row.id); } catch(error) {
+      if (error instanceof Problem) continue;
+      throw error;
+    }
+    // A caller validates each dated slice against the same source rules
+    // used when resolving one date. Do not retain unrelated term data.
+    const byDate=new Map();
+    if (!Array.isArray(saved?.days)) continue;
+    for (const day of saved.days) if (day?.date) byDate.set(day.date,byDate.has(day.date) ? null : day);
+    for (const date of wanted) if (byDate.get(date)) chosen.set(date,{sources,
+      saved:{staffIds:saved.staffIds,names:saved.names,maxPeriod:saved.maxPeriod,days:[byDate.get(date)]}});
+  }
+  return chosen;
+}
+
 // Identity stays inside the planning transaction. A normal weekly reader
 // receives exactly the same limited index and loader as before.
 export function sourceWeeks(sql,date,identity=false) {

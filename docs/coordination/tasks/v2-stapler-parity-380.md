@@ -231,3 +231,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Combined cancellation review
 
 [Exercise stale and confirmed absence cancellation dialogs](v2-cancellation-review-495.md)
+
+### 2 January 2027 · Regular relief policy
+
+[Restore Classic relief eligibility for verified regular staff](v2-regular-default-495.md)

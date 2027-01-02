@@ -68,7 +68,7 @@ export function runScheduledDraft(sql, now = Date.now()) {
   const warning = caps.withheld ? 'Unverified weekly limits. Review Deploy and apply R before assigning more cover.\n' : '';
   const report = { ...result.report, text: date + ' | ' + label + ' SGT | Scheduled draft\n' + warning + result.report.text };
   // Future commitments affect eligibility only. Never store them as opening R.
-  const { reportedAway, reliefExclusions, ...draft } = result.day;
+  const { reportedAway, reliefExclusions, reliefDefaults, ...draft } = result.day;
   appendDraft(sql, { ...draft, staff:day.staff }, report);
   recordScheduledAllocation(sql, draft, report, doc.revision + 1, now, day);
   sql.exec("UPDATE suite_documents SET revision=revision+1 WHERE module='roster'");

@@ -57,12 +57,13 @@ function nearestWeekdays(dates,date) {
 // Select the exact dated source. Neither an edited lesson nor a nearby
 // weekday is evidence that a school timetable exists for the requested date.
 // A reuse batch owns its own dates, independent of the source catalogue.
-export function staffBaseline(sql,date,weekly=false) {
+export function staffBaseline(sql,date,weekly=false,review) {
   try {
-    const source=sourceWeeks(sql,date,true);
+    if (review===null) return;
+    const source=review ?? sourceWeeks(sql,date,true);
     if (!source) return;
     let dates=source.sources.filter(row=>!row.fallbackOriginal);
-    if (!source.reuseBatch && [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_baseline_versions'")].length) {
+    if (!review && !source.reuseBatch && [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_baseline_versions'")].length) {
       const [item]=sql.exec('SELECT start,finish,pruned FROM roster_baseline_versions WHERE id=? ORDER BY revision DESC LIMIT 1',
         source.importId);
       if (item?.pruned) return;
@@ -70,7 +71,7 @@ export function staffBaseline(sql,date,weekly=false) {
     }
     if (!dates.some(row=>row.date===date)) return;
     dates=weekly ? nearestWeekdays(dates,date) : dates.filter(row=>row.date===date);
-    const saved=datedSlice(sql,source,dates) || source.load();
+    const saved=review?.saved || datedSlice(sql,source,dates) || source.load();
     let names=saved.names;
     // Reused and older imports have IDs only. Match a unique active name
     // from the directory. Do not display an account or raw ID as a name.

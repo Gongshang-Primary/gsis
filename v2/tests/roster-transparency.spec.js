@@ -328,3 +328,46 @@ test('Staff workbook binds to the date and staff edition, rejects formulas and n
   await expect(first).toHaveValue('0,3,4');
   expect(errors).toEqual([]);
 });
+test('Staff distinguishes the policy default, confirmed day off, unknown source and a period override',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const {rememberBaseline}=await import('../server/roster-baselines.mjs');
+  const saves=[];
+  const {errors}=await open(page,admin,'Staff',{history:false,configure(f){
+    blankStaff(f);
+    const day=f.data.days[monday];
+    rememberBaseline(f.sql,admin,{date:monday,week:'single',maxPeriod:16,staffIds:day.staff.map(p=>p.id)},f.data.days);
+    day.staff.push({name:'Local only',id:'local',baseline:true,group:'EO',quota:'5',available:''});
+  },onSave:body=>saves.push(body)});
+  const staff=page.getByRole('row').filter({hasText:'Private marker0'});
+  await expect(staff).toContainText('Policy default');
+  await expect(page.getByRole('row').filter({hasText:'Local only'})).toContainText('Check eligibility');
+  await page.getByRole('button',{name:'Review working periods'}).click();
+  const review=page.getByRole('dialog',{name:/Working periods/});
+  await expect(review).toContainText('2 use the relief policy default');
+  await expect(review.getByText('Policy default',{exact:true})).toHaveCount(2);
+  await page.screenshot({path:test.info().outputPath('regular-review.png')});
+  await page.keyboard.press('Escape');
+  const edit=page.getByRole('dialog',{name:'Edit teacher'});
+  const change=async value=>{
+    await staff.getByRole('button',{name:'Edit'}).click();
+    await edit.getByLabel('Available periods',{exact:true}).fill(value);
+    await edit.getByRole('button',{name:'Save changes'}).click();
+  };
+  await change('none');
+  await expect(staff).toContainText('None confirmed');
+  expect(saves[0].data.days[monday].staff[0]).toMatchObject({approvedFor:monday,available:''});
+  await change('');
+  await expect(edit.getByRole('alert')).toContainText('Enter NONE');
+  await edit.getByRole('button',{name:'Cancel'}).click();
+  expect(saves).toHaveLength(1);
+  await change('DEFAULT');
+  await expect(staff).toContainText('Policy default');
+  expect(saves[1].data.days[monday].staff[0]).not.toHaveProperty('approvedFor');
+  await change('1,4');
+  await expect(staff).toContainText('1,4');
+  await page.reload();
+  await expect(staff).toContainText('1,4');
+  expect(saves).toHaveLength(3);
+  for(const body of saves) expect(JSON.stringify(body.data)).not.toContain('reliefDefaults');
+  expect(errors).toEqual([]);
+});

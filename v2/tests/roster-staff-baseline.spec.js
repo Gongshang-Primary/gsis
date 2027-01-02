@@ -6,8 +6,8 @@ import { suiteRequest } from '../server/suite.mjs';
 import { readFile } from 'node:fs/promises';
 import { readRoster,writeRoster } from '../server/suite-roster-storage.mjs';
 
-async function open(page,screen,{actor=user,meeting=false,width=390}={}) {
-  const f=school({after:finish=>page.once('close',finish)},{meeting});
+async function open(page,screen,{actor=user,meeting=false,width=390,threeGaps=false}={}) {
+  const f=school({after:finish=>page.once('close',finish)},{meeting,threeGaps});
   if (meeting) {
     const data=readRoster(f.sql);
     data.onDuty={[monday]:['otherstaff@gsps.edu.sg']};
@@ -140,3 +140,16 @@ for (const [role,actor,width] of [
   await expect(rows.nth(1)).not.toHaveClass('common-free');
   expect(issues).toEqual([]);
 });
+for(const [role,actor] of [['teacher',user],['admin',{role:'admin',email:'admin@gsps.edu.sg'}]])
+  test('three shared gaps at P0 P13 P16 without R or explicit hours for '+role,async({page})=>{
+    const issues=await open(page,'checkAvailability',{actor,meeting:true,threeGaps:true});
+    const picker=page.getByLabel('Check teachers together');
+    for (const label of ['Sam Lee','Another teacher','Third teacher']) await picker.selectOption({label});
+    await expect(page.locator('.meeting-summary')).toHaveText('Common lesson gaps · P0, P13, P16');
+    const rows=page.locator('.availability-table tbody tr');
+    expect(await rows.evaluateAll(list=>list.flatMap((row,i)=>row.classList.contains('baseline-common-free')?[i]:[]))).toEqual([0,13,16]);
+    await expect(page.locator('.common-free')).toHaveCount(0);
+    await rows.first().scrollIntoViewIfNeeded();
+    await page.screenshot({path:test.info().outputPath('three-gaps-'+role+'.png')});
+    expect(issues).toEqual([]);
+  });

@@ -1,5 +1,6 @@
 import { reportedAway, timetableName } from '../public/roster-confirm.js';
 import {reliefExclusions} from './roster-eligibility.mjs';
+import {regularDefaults} from './roster-regular.mjs';
 import {withReliefExclusions} from '../public/suite-roster-policy.js';
 import { contacts } from './wa.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -63,6 +64,7 @@ export function absenceDirectory(sql, profiles, days, publishedTeachers = []) {
 // A full save already owns the canonical calendar in the same transaction.
 export function providerAvailability(sql, reports, profiles) {
   const projected = new WeakMap();
+  const defaults=regularDefaults(sql,{profiles});
   let lookup, starts, excluded;
   function rowsFor(date) {
     if (!lookup && reports) {
@@ -92,7 +94,10 @@ export function providerAvailability(sql, reports, profiles) {
   function project(day,released,issuedStarts) {
     if (!released && projected.has(day)) return projected.get(day);
     let result=absences(day,released,issuedStarts);
-    if (day.staff?.length) result=withReliefExclusions(result,excluded ??= reliefExclusions(sql));
+    if (day.staff?.length) {
+      excluded ??= reliefExclusions(sql);
+      result=withReliefExclusions(result,{...excluded,defaults:defaults(day,excluded.blocked)});
+    }
     if (!released) projected.set(day,result);
     return result;
   }

@@ -87,6 +87,24 @@ function savedSnapshot(sql,date,version) {
   check(chunks.length,'STAPLER plan unavailable.',409);
   return JSON.parse(chunks.join(''));
 }
+// Only an applied version proves inclusion. A later edit, a copied label
+// or a teacher added to the working list must not expand the relief pool.
+export function appliedMembers(sql,date) {
+  const tables=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('stapler_applied','stapler_chunks','stapler_aliases')")].map(r=>r.name));
+  if (!tables.has('stapler_applied') || !first(sql,'SELECT 1 FROM stapler_applied WHERE day=?',date)) return;
+  if (!tables.has('stapler_chunks')) return new Set();
+  const state=first(sql,'SELECT MAX(version) AS version, MIN(version) AS initialVersion FROM stapler_applied WHERE day=?',date);
+  try {
+    const plan=read(sql,date,state.version);
+    const members=plan.members ? reviewedMembers(plan.members,initialPlan(sql,date,state)) :
+      tables.has('stapler_aliases') ? [...sql.exec('SELECT teacher AS id,alias FROM stapler_aliases WHERE day=?',date)] : [];
+    const regular=new Set(plan.staff.filter(p=>!p.guest).map(p=>p.id));
+    return new Set(members.filter(m=>!m.guest && regular.has(m.alias)).map(m=>m.id));
+  } catch(error) {
+    if (error instanceof Problem || error instanceof SyntaxError || error instanceof TypeError) return new Set();
+    throw error;
+  }
+}
 function read(sql,date,version) {
   // A receipt belongs only to the operation that wrote this revision.
   // Never restore or copy it into another plan, or return it with cards.

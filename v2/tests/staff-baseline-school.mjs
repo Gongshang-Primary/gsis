@@ -5,7 +5,7 @@ import {writeRoster} from '../server/suite-roster-storage.mjs';
 
 const admin={role:'admin',email:'admin@gsps.edu.sg'};
 const teacher='ReaderPrivate001', other='OtherPrivate002';
-export function school(t,{meeting=false}={}) {
+export function school(t,{meeting=false,threeGaps=false}={}) {
   const f=personalFixture(),days={},source=[];
   t.after(()=>f.db.close());
   for (let i=0;i<12;i++) {
@@ -18,6 +18,9 @@ export function school(t,{meeting=false}={}) {
     for (const person of day.staff) Object.assign(person,{group:'EO',available:'',quota:'6'});
     day.lessons=[{id:'private_lesson',subject:i<5?'SS':'Art',periods:'1-2',className:'3P · SS group',
       teachers:[teacher],venue:'Hall'},{id:'second',subject:'Math',className:'4A',periods:'3',teachers:[other]}];
+    if (threeGaps) day.lessons=['1-4','5-8','9-12','14-15'].map((periods,n)=>({
+      id:'lesson'+n,periods,subject:'Music',className:'3P',teachers:[day.staff[n%3].id],
+    }));
   }
   rememberBaseline(f.sql,admin,{date:monday,through:source.at(-1).date,week:'odd',days:source,
     staffIds:days[monday].staff.map(row=>row.id),maxPeriod:16},days);

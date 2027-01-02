@@ -33,12 +33,17 @@ function openWorkingPeriods(day,ctx,render) {
   const date=day.date, revision=ctx.revision, edition=ctx.quotaInputs.revision;
   const starts=structuredClone(ctx.periodStarts);
   const rows=scheduleRows(day,ctx.quotaInputs,ctx.reliefExclusions);
+  const defaults=new Set(ctx.reliefDefaults?.[date]?.map(row=>row.id));
   const eligible=rows.filter(row=>!row.reason);
+  const regular=eligible.filter(row=>defaults.has(row.id)).length;
   const preserved=rows.filter(row=>row.reason);
   const source=edition.replace('edition:','Deploy edition ')+' · Roster revision '+revision;
-  const dialog=modal('Working periods · '+date,true);
-  dialog.add(el('p',source,'hint'),
-    el('strong',eligible.length+' blank schedules · '+preserved.length+' unchanged'));
+  const dialog=modal('Working periods',true);
+  dialog.actions.closest('dialog').classList.add('working-periods');
+  dialog.add(el('strong',new Intl.DateTimeFormat('en-GB',{dateStyle:'full',timeZone:'Asia/Singapore'}).format(new Date(date))),
+    el('p',source,'hint'),
+    el('strong',eligible.length+' blank schedules · '+preserved.length+' unchanged'),
+    el('p',regular+' use the relief policy default. Enter only approved overrides.','hint'));
   if(preserved.length) {
     const details=el('details');
     details.append(el('summary','Review unchanged staff ('+preserved.length+')'));
@@ -52,8 +57,11 @@ function openWorkingPeriods(day,ctx,render) {
     dialog.add(details);
   }
   if(!eligible.length) return dialog.show();
-  dialog.add(el('p','Use the approved schedule for this date. Enter 1-3,6 for P1 to P3 and P6. 0 means P0. Enter NONE for a confirmed day off. Leave unknown hours blank.'),
-    el('p','A free lesson does not establish working hours. Lessons, absences, weekly R and workload rules still apply.','hint'));
+  const help=el('details');
+  help.append(el('summary','How to enter periods'),
+    el('p','Use 1-3,6 for P1 to P3 and P6. 0 means P0. Enter NONE for a confirmed day off. Blank leaves the current rule unchanged.'),
+    el('p','Check eligibility means the default could not be verified. A lesson gap does not establish working hours. Lessons, absences, R and workload rules still apply.'));
+  dialog.add(help);
   const search=el('input');
   search.type='search';
   search.placeholder='Find a teacher';
@@ -77,6 +85,7 @@ function openWorkingPeriods(day,ctx,render) {
   };
   for(const row of eligible) {
     const item=line(row), input=el('input');
+    item.firstElementChild.append(el('small',defaults.has(row.id) ? 'Policy default' : 'Check eligibility'));
     input.setAttribute('aria-label','Approved periods for '+row.name);
     input.autocomplete='off';
     input.maxLength=100;

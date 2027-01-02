@@ -280,7 +280,7 @@ Check affected bookings in Venues. Confirm records agreement only. In Apply to R
 
 The V2 allocation engine version 8 takes open lessons in period and demand order, including during backfill. Changing the order of lessons in a file must not decide which class loses cover. An exchange can move a sequence of new automatic choices when each displaced period can be covered. Check the movement in Allocation log. A manual, peer, published, started or otherwise protected duty stays in place. If the check cannot complete, the exchange does not take effect.
 
-The calculation requires actual working periods and verified or estimated remaining R for regular teachers. Blank periods do not mean available. A completed search does not prove every possible combination was tried. Review remaining gaps and capacity before any release.
+The regular relief pool uses the dated baseline or applied STAPLER staff links, the current Deploy and Contacts records and school bells. The policy default checks timetable gaps. Explicit restrictions and confirmed days off take precedence. New automatic cover needs positive remaining R. It must fit the employment rules, workload limits and earlier commitments. Review remaining gaps and capacity before any release.
 
 ### Duty summaries and publication
 
@@ -309,7 +309,11 @@ Configure the verified staff group as reader. The daily log uses a separate fold
 A later release can extend only the exact earlier text. An independent edit, unexpected access or missing file version stops the update. After a lost response, use Retry pending with an administrator tab connected. If the bytes already match, the tab records the pending receipts. If replacement is unresolved, verify the remote version and contents with the administrator. Do not delete the reservation, force a second upload or replace an earlier file manually. Closing the tab stops retries. Hiding a date does not revoke downloaded or shared copies.
 ### Dated working periods
 
-In Staff, the administrator or officer for a verified school day can choose Review working periods. Enter only the approved periods for that date. A free timetable slot, a full time group and a positive R balance are insufficient evidence. Enter 0 for P0, NONE for a confirmed day off or leave an unknown schedule empty. Check period exclusions against the dated policy. Preserve existing entries. Use the individual editor for authorised corrections.
+Under SRC 314 regular teachers with verified membership use **Policy default**. It does not set contractual hours or prove availability for a meeting. Check the timetable, Deploy and Contacts if Staff shows **Check eligibility**. An ad hoc teacher still needs dated activation.
+
+For a verified school day the administrator or duty officer may choose **Review working periods**. Enter approved exceptions only. Use 0 for P0 or NONE for a confirmed day off. Blank leaves the existing rule unchanged. Use Edit and enter DEFAULT to remove a restriction. The Staff workbook uses the same choices. A blank cell cannot cancel an earlier restriction.
+
+**Review R** means automatic relief needs a fresh workload check. A missing workload or a new calculated allowance below a recorded calculated opening withholds automatic cover. The saved balance stays intact. The server records the calculation source on changed Apply R values. Existing unmarked balances and intentional Staff edits retain their earlier treatment. Roster still checks the current employment cap.
 
 For several entries download a fresh template. Fill only Approved periods and keep the file inside approved school storage. Load it in the same review. Check all staff in Preview periods including any hidden by search, verify exceptions, confirm once and reload Staff. If Roster, Deploy or school bells changed, review against the current records. The server matches stable staff IDs and rejects the entire change if any row fails. A confirmed schedule applies only to that date. It does not copy forward, set R, grant relief eligibility by itself, publish or notify.
 
