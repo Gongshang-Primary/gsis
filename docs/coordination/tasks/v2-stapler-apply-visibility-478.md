@@ -15,3 +15,7 @@ SRC 296 and 298 after #480. Apply creates an immutable, dated lesson grid and ve
 ## Handoff
 
 Review this exact commit. The additive snapshot tables must stay in recovery. Revert the code to return to publication only views, preserving all dated records. Check venue impact before any school Apply. A release and any operational use are separate decisions.
+
+### CI follow up
+
+Reproduced all five browser failures on 2ca7ca82. The phone now offers plan stages on tap with the applied status in view. Retained the Classic row caption when the relief release is also visible and display the applied version immediately below the grid. Exercise clock differences before Apply and frozen times after Apply in separate browser tests. All six targeted Chromium checks pass with the original phone height limit and exact Classic cell comparisons.

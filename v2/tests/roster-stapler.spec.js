@@ -987,6 +987,10 @@ test('phone planner keeps the grid within reach and secondary controls accessibl
     const teachers=page.getByRole('table',{name:'Teachers timetable'});
     await expect(teachers).toBeVisible();
     expect(await teachers.evaluate(t=>t.getBoundingClientRect().top+window.scrollY)).toBeLessThan(700);
+    const stages=page.getByText('Plan stages · Not applied',{exact:true});
+    await stages.click();
+    await expect(page.getByRole('list',{name:'Plan stages for '+date})).toBeVisible();
+    await stages.click();
     for (const [menu,control] of [['Edit cards','Edit multiple cards'],['Grid and absences','Refresh absences'],
         ['Plan tools','Refresh plan']]) {
       const link=page.getByText(menu,{exact:true});
