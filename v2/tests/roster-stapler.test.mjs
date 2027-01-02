@@ -2492,3 +2492,14 @@ test('Earlier snapshots without recorded forms still use their existing Apply ru
   assert.deepEqual(applied.appliedRecess.forms.map(row=>row.name),['4A','4B']);
   assert.equal(originalGrid(f.sql,date).formClasses,undefined);
 });
+test('A planning teacher still needs review when a verified teacher covers the lesson',t=>{
+  const f=fixture(t), start=f.acquire(), auth=command(start);
+  const guest={id:'guest_'+crypto.randomUUID(),name:'Unresolved visitor'};
+  const lessons=[{...start.lessons[0],coverFor:[guest.id],teachers:[start.staff[1].id]}];
+  const classImport={customClasses:[],emptyClasses:[],guests:[guest]};
+  const saved=f.call(officer,'save',{...auth,lessons,classImport});
+  assert.match(saved.blocked || '',/Link custom teachers/);
+  const confirmed=f.call(officer,'confirm',command(saved,start.token));
+  assert.throws(()=>f.activate(officer,command(confirmed,start.token)),/Link custom teachers/);
+  assert.deepEqual(readRoster(f.sql).days,f.data.days);
+});

@@ -119,7 +119,7 @@ export function reviewedMembers(members,initial) {
 // Deploy links must still qualify even when that ID is already on the date.
 export function staffIssue(plan,day,lookup,operational) {
   const present=new Map(day.staff.map(p=>[p.id,p]));
-  const needed=new Set(plan.lessons.filter(operational).flatMap(row=>row.teachers));
+  const needed=new Set(plan.lessons.filter(operational).flatMap(row=>row.teachers.concat(row.coverFor || [])));
   const labels=new Map(plan.staff.map(p=>[p.id,p.name]));
   for (const member of plan.members || []) {
     if (member.guest || member.contactSupport || !needed.has(member.alias)) continue;

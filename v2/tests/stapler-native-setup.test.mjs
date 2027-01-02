@@ -5,7 +5,7 @@ import {inspectNativeSetup,nativeScope} from '../public/stapler-native-setup.js'
 import {nativePlan,recoveryPlan,restorePlan} from '../public/roster-stapler-native.js';
 
 const date='2027-01-04', starts=Array.from({length:17},(_,i)=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
-const options={date,starts,staff:[{id:'known',name:'One'},{id:'kept',name:'Retained'}],canConfigure:true};
+const options={date,starts,staff:[{id:'known',name:'One',guest:true},{id:'kept',name:'Retained'}],canConfigure:true};
 const lesson={id:'one',className:'4A',subject:'Math',venue:'Hall',teachers:['known'],periods:'3',suspended:false};
 
 function fixture(offset=5) {

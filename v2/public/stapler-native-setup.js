@@ -1,6 +1,6 @@
 // A native plan can supply display names and a period grid. Never carry
 // across a teacher ID, a school link or any part of a recovery envelope.
-import {nativeName,checkedMapping,compactFormat} from './roster-stapler-native.js';
+import {nativeName,checkedMapping,compactFormat,compactGuests,checkPlanningMatch} from './roster-stapler-native.js';
 import {privateText} from './roster-stapler-relief.js';
 import {clock,planTiming} from './stapler-times.js';
 import {el} from './ui.js';
@@ -9,7 +9,7 @@ const check=(ok,message)=>{if (!ok) throw Error(message);};
 const label=name=>typeof name==='string' && name.trim() && name.length<=160 &&
   !/[\x00-\x1f]/.test(name) && !privateText.test(name);
 
-function inspectStaff(teachers,staff,compact,mapping) {
+function inspectStaff(teachers,staff,compact,mapping,guests) {
   const matched=[], additions=[], used=new Set(), seen=new Set();
   let issue='';
   const key=compact ? name=>name.trim().toLowerCase() : nativeName;
@@ -19,6 +19,7 @@ function inspectStaff(teachers,staff,compact,mapping) {
     const keys=new Set([key(name),key(timetable)]);
     const id=compact ? i : teacher.staffId;
     const matches=staff.filter(p=>mapping.has(id) ? p.id===mapping.get(id) : keys.has(key(p.name)));
+    checkPlanningMatch(compact ? guests.has(i) : teacher.adhoc,matches,mapping.has(id));
     if (!compact && mapping.has(id)) keys.clear();
     if (matches.length>1 || matches.length && used.has(matches[0].id) ||
         [...keys].some(value=>seen.has(value))) issue='Some names have more than one match. Check the staff list before restoring setup.';
@@ -45,7 +46,7 @@ export function inspectNativeSetup(file,options) {
   const teachers=compact ? plan.names : plan.teachers;
   check(Array.isArray(teachers) && teachers.length<=(compact?512:500),'Check the staff list in the recovery file.');
   const mapping=checkedMapping(options,compact ? teachers.keys() : teachers.map(t=>t?.staffId));
-  const setup=inspectStaff(teachers,staff,compact,mapping);
+  const setup=inspectStaff(teachers,staff,compact,mapping,compact && compactGuests(plan));
   const periods=plan.periods, current=planTiming(options);
   check(Array.isArray(periods) && periods.length && periods.length<=40 &&
     periods.every((p,i)=>p?.period===i && Number.isInteger(p.startMinutes) && Number.isInteger(p.endMinutes) &&

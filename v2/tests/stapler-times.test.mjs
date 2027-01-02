@@ -10,6 +10,7 @@ import {staplerSheets} from '../public/roster-day-excel.js';
 const date='2027-01-04';
 const staff=[{id:'one',name:'One'},{id:'two',name:'Two'}];
 const options={date,starts:Array.from({length:17},(_,i)=>clock(420+i*30)),staff,canConfigure:true};
+const planningOptions={...options,staff:[{...staff[0],guest:true},staff[1]]};
 const lesson={id:'math',className:'4A',subject:'Math',venue:'Room A',teachers:['one'],periods:'0',suspended:false};
 function standalone(count) {
   const periods=Array.from({length:count},(_,period)=>({period,startMinutes:480+period*20,endMinutes:495+period*20}));
@@ -27,6 +28,7 @@ function populated(count) {
 }
 
 for (const count of [1,18,40]) test('Classic standalone plan keeps '+count+' periods through review, download, Excel and restore',()=>{
+  const options=planningOptions;
   const plan=populated(count);
   legacy.validate(plan);
   const setup=inspectNativeSetup(plan,options), last=count-1;
@@ -104,6 +106,7 @@ test('A manager can recover an explicit grid from compact JSON. Older 17 period 
 });
 
 test('Classic and extended suspension markers retain up to 240 characters. Classroom subjects remain limited',()=>{
+  const options=planningOptions;
   const source=nativeScope(inspectNativeSetup(standalone(40),options),options,'setup');
   for (const length of [121,240]) {
     const reason='R'.repeat(length);
@@ -126,6 +129,7 @@ test('Classic and extended suspension markers retain up to 240 characters. Class
 });
 
 test('Explicit schedules reject missing fields, overlaps and an end before the final period',()=>{
+  const options=planningOptions;
   const good={starts:['07:00'],ends:['07:25'],endOfDayMinutes:451};
   assert.equal(planTiming(good).periods[0].endMinutes,445);
   for (const bad of [

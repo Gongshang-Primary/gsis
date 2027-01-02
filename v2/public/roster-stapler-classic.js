@@ -83,8 +83,17 @@ export function restoreClassic(file,options) {
     names.add(name);
   }
   check(names.size<=500,'Use up to 500 distinct teacher names.');
-  const teachers=[...names].map((name,i)=>({staffId:'classic:'+i,name,timetableName:name}));
+  const added=new Set([...(file.addedTeachers || []),...(file.adHocTeachers || [])]);
+  const reliefNames=file.adHocTeachers ?? [];
+  check(reliefNames.length<=500 && reliefNames.every(n=>text(n) && n.length<=160),'Check the ad hoc relief teacher names.');
+  const extraRelief=new Set(reliefNames.filter(n=>!names.has(n)));
+  check(names.size+extraRelief.size<=500,'Use up to 500 distinct teacher names.');
+  const teachers=[...names].map((name,i)=>({staffId:'classic:'+i,name,timetableName:name,...(added.has(name)?{adhoc:true}:{})}));
   const teacherIds=new Map(teachers.map(t=>[t.name,t.staffId]));
+  // Relief-only names can be matched for review but they never become
+  // timetable rows or cause the workbook to park a current lesson.
+  for (const name of extraRelief)
+    teachers.push({staffId:'classic:'+teachers.length,name,timetableName:name,adhoc:true});
   const reviewed=new Map();
   if (options.teacherMapping?.size) {
     check(options.canMapTeachers===true && options.canConfigure===true,'Only a Roster administrator managing this date can match teachers.');
@@ -246,6 +255,6 @@ export function classicPlan(options) {
     selectedSheet:'Week',selectedDay:day,selectedDate:options.date,teachers:[...names.values()],
     startTime:options.starts[0],periodMinutes:duration,periodsPerDay:periods.length,planMode:'classes',tiles,
     suspensions,teacherSuspensions,customClasses:classes.filter(c=>c.adhoc).map(c=>c.name),selectedSuspClasses:[],selectedSuspTeachers:[],
-    reliefAbsences:[],selectedAbsenceId:'',selectedReliefPeriod:null,reliefNeededSelection:true,adHocTeachers:[],addedTeachers:[],
+    reliefAbsences:[],selectedAbsenceId:'',selectedReliefPeriod:null,reliefNeededSelection:true,adHocTeachers:[],addedTeachers:teachers.filter(t=>t.adhoc).map(t=>t.name),
     v2Groups:plan.v2Groups.map(g=>({...g,cards:g.cards.map(id=>ids.get(id))}))};
 }

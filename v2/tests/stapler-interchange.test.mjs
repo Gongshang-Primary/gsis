@@ -305,7 +305,11 @@ test('Real legacy recovery keeps all class memberships, groups, ad hoc flags and
     {type:'addTile',tile:{teacherId:'a',classIds:['4A','Band'],group:'Blue',subject:'Music',venue:'Hall'}}])
     plan=legacy.apply(plan,cmd);
   plan=legacy.apply(plan,{type:'move',tileId:plan.tiles[0].id,period:2});
-  const result=restorePlan({schema:2,date,plan:copy(plan)},context);
+  const original={schema:2,date,plan:copy(plan)};
+  assert.throws(()=>restorePlan(original,context),/planning teacher/);
+  const reviewed={...context,canMapTeachers:true,canConfigure:true,
+    teacherMapping:new Map([['a',context.staff.find(p=>p.name==='One').id]])};
+  const result=restorePlan(original,reviewed);
   assert.deepEqual(result.customClasses,['4A','Band','Empty']);
   const card=result.lessons[0];
   assert.equal(card.className,'4A, Band · Blue');
@@ -324,13 +328,13 @@ test('Real legacy recovery keeps all class memberships, groups, ad hoc flags and
   assert.deepEqual(restorePlan(copy(file),context).lessons,result.lessons);
   const ordinary=copy(plan);
   ordinary.classes[2].adhoc=false;
-  const restored=restorePlan(ordinary,context);
+  const restored=restorePlan(ordinary,reviewed);
   assert.deepEqual(restored.emptyClasses,['Empty']);
   assert.equal(nativePlan({...context,...restored}).baseline.classes[0].name,'Empty');
   for (const name of ['4A, 4B','4A · Band','P4A']) {
     const invalid=copy(plan);
     invalid.classes[1].name=name;
-    assert.throws(()=>restorePlan(invalid,context),/class/i);
+    assert.throws(()=>restorePlan(invalid,reviewed),/class/i);
   }
 });
 

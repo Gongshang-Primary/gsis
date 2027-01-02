@@ -155,3 +155,21 @@ test('Two file rows sharing an alias require separate reviews and cannot merge o
   expect((await actions())[0].lessons[0].teachers).toEqual(['local0','local1']);
   expect(errors).toEqual([]);
 });
+for (const [kind,exporter] of [['Native',nativePlan],['Classic',classicPlan]]) test(kind+' added teacher needs review even for an exact school name',async({page})=>{
+  await page.setViewportSize({width:360,height:800});
+  const file=exporter({...source,staff:[{...source.staff[0],guest:true,name:'Alpha'},source.staff[1]]});
+  const {plan,errors,consent,click,upload,actions}=await open(page,file);
+  await expect(page.getByText(/The file marks this as an added teacher/)).toBeVisible();
+  await expect(consent).toBeDisabled();
+  await plan.selectOption('0');
+  await expect(consent).toBeEnabled();
+  await consent.check();
+  await upload(file);
+  await expect(consent).toBeDisabled();
+  await expect(plan).toHaveValue('');
+  await plan.selectOption('0');
+  await consent.check();
+  await click('Replace draft');
+  expect((await actions())[0].lessons[0].teachers).toEqual(['local0']);
+  expect(errors).toEqual([]);
+});
