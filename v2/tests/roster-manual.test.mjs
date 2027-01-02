@@ -208,7 +208,7 @@ test('full duty log orders every completed session but never passes private evid
   const last=f.save(f.select('resume',null),f.state(admin));
   const events=f.state(duty).allocationTrail[date];
   const log=dutyAudit(events.toReversed(),date);
-  assert.equal(log.name,'2027 01Jan 04 - log.txt');
+  assert.equal(log.name,'2027 01Jan 04 - Private duty history.txt');
   assert.ok(log.text.includes('P2 · 1A · EL'));
   assert.equal(log.text.split(first.manualReceipt.id).length,2);
   assert.ok(log.text.indexOf(first.manualReceipt.id)<log.text.indexOf(last.manualReceipt.id));

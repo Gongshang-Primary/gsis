@@ -483,6 +483,8 @@ const roster = {
         'In Compare Classic, check the teacher identities even when totals match. With a Classic Statistics JSON file, open Reported periods by teacher ID. None recorded means the file supplied an empty list. Unknown means the original periods could not be verified. Check missing dates separately.',
         'In My Relief Duties, choose Why this duty? beside a lesson to read its recorded decision. This does not acknowledge the duty. Older entries can lack evidence.',
         'In Allocation log, choose the roster date and Download daily log for one plain text file. It lists visible publications in order. For example, 2 January 2027 gives 2027 01Jan 02 - log.txt. Download text saves an individual record.',
+        'Not required means no relief is needed. Held means the officer left a manual blank. Download full duty history saves a separate private file. Do not share that file with staff.',
+        'An Admin can check the upload in Allocation log. A reservation has not started writing. Hiding the roster prevents a new write. A write already in progress can finish. Check an unverified file in Drive before trying again.',
         'Open How relief works. Choose My calculations for your weekly relief quota and published charges. Open Formula and terms to check the values. The calculation uses full precision. A previous date can have a different opening balance.',
         'Choose Business rules. Check the source, date and revision. Review the group order and limits. Expand How preferences work and Period and subject rules. The current rules can differ from the rules for a past run.',
         'Choose Read a log. Select Open allocation log, select the date and choose View log for the publication. Find your class and period.',

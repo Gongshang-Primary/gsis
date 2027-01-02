@@ -9,6 +9,7 @@ import {
   PREFERENCES,
   ENGINE_VERSION,
 } from './suite-roster-engine.js';
+import { recordedCover } from './roster-daily-log.js';
 import { decisionReview } from './roster-allocation-review.js';
 import { classNames, validMembership, lessonTextLimit, combinedLabelLimit, classListLimit } from './roster-membership.js';
 import { lessonOrigins } from './roster-lesson-origin.js';
@@ -601,7 +602,7 @@ export function run(day, id, mode, at, countsForDate) {
   ];
   for (const r of display(next))
     lines.push(
-      [r.period, r.className, r.subject, r.venue, r.absent, r.cover || 'OPEN', r.origin].join(' | '),
+      [r.period, r.className, r.subject, r.venue, r.absent, recordedCover(r), r.origin].join(' | '),
     );
   lines.push(
     '',

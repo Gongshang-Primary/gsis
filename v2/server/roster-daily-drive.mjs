@@ -10,7 +10,7 @@ export function dailyDriveChange(sql,previous,user,command,group) {
   const {action,date,file,through,ticket}=command || {};
   if (!previous.allocationFolderId || !/^20\d\d-\d\d-\d\d$/.test(date) ||
       !/^[a-zA-Z0-9_-]{5,200}$/.test(file || '') || typeof file!=='string' ||
-      !['reserve','verify','refused','resume'].includes(action)) throw new Problem('Check the daily log and its Shared Drive folder.');
+      !['reserve','begin','verify','refused','resume'].includes(action)) throw new Problem('Check the daily log and its Shared Drive folder.');
   const visible=allocationView(sql,previous).allocationLogs.filter(log=>log.date===date);
   if (!visible.length) throw new Problem('Only visible releases can be shared.',409);
   const records=previous.allocationDaily || {};
@@ -22,7 +22,9 @@ export function dailyDriveChange(sql,previous,user,command,group) {
     if (prior ? prior.file!==file : Object.values(records).some(entry=>entry.file===file) ||
         Object.values(previous.allocationDrive || {}).some(entry=>entry.file===file))
       throw new Problem('Use the same file for one date only.',409);
-    const pending={ticket:crypto.randomUUID(),through,by:user.email,at:new Date().toISOString()};
+    // Old tabs write immediately after reservation. Only a staged tab can
+    // prove that a replacement has not left the browser yet.
+    const pending={phase:command.staged===true ? 'reserved' : 'writing',ticket:crypto.randomUUID(),through,by:user.email,at:new Date().toISOString()};
     return {...previous,allocationDaily:{...records,[date]:{...prior,file,pending}}};
   }
   const pending=prior?.pending;
@@ -32,9 +34,16 @@ export function dailyDriveChange(sql,previous,user,command,group) {
   if (index<0) throw new Problem('Check the visible release for this date.',409);
   if (action==='resume') {
     if (prior.through) throw new Problem('Only a reserved first upload can be resumed.',409);
-    const resumed={...pending,by:user.email,at:new Date().toISOString()};
+    const resumed={...pending,phase:command.staged===true ? 'reserved' : 'writing',by:user.email,at:new Date().toISOString()};
     return {...previous,allocationDaily:{...records,[date]:{...prior,pending:resumed}}};
   }
+  if (action==='begin') {
+    if (pending.phase!=='reserved') throw new Problem('Verify the previous upload before writing.',409);
+    const writing={...pending,phase:'writing',by:user.email,at:new Date().toISOString()};
+    return {...previous,allocationDaily:{...records,[date]:{...prior,pending:writing}}};
+  }
+  if (pending.phase==='reserved')
+    throw new Problem('Start the reserved daily upload before recording its outcome.',409);
   if (action==='refused') {
     if (!prior.through || pending.by!==user.email)
       throw new Problem('Check the administrator who started this update.',403);

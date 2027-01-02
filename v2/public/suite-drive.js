@@ -1,4 +1,4 @@
-import { dailyAllocationLog } from './roster-daily-log.js';
+import { dailyAllocationLog, recordedCover } from './roster-daily-log.js';
 // Browser-only Google Drive client. Credentials live in this tab's memory.
 // Private evidence and school-visible publications use separate exports.
 const scope = 'https://www.googleapis.com/auth/drive.file';
@@ -318,12 +318,12 @@ export async function uploadRosterReport({ record, folderId }) {
   await checkFolder(folderId);
   const lines = [
     'GSiS Roster · Published relief · ' + record.date,
-    record.rows.filter((r) => r.cover).length + ' covered of ' + record.rows.length,
+    record.rows.filter((r) => r.cover).length + ' covered of ' + record.rows.filter(r=>r.origin!=='No relief').length+' requiring cover',
     '',
     'Period | Class or TG | Subject | Venue | Cover',
   ];
   for (const r of record.rows)
-    lines.push([r.period, r.className, r.subject, r.venue, r.cover || 'OPEN'].join(' | '));
+    lines.push([r.period, r.className, r.subject, r.venue, recordedCover(r)].join(' | '));
   return uploadFile(
     {
       id: 'published.' + record.id,
@@ -543,7 +543,7 @@ export async function uploadAllocationLog(ctx,date,active=()=>true) {
   }
   const exact=existing?.file.sha256Checksum===checksum && Number(existing.file.size)===bytes.length;
   if (existing && !exact) {
-    if (recovering) throw Error('The earlier upload is unresolved. Verify the file before making any further changes.');
+    if (recovering && recovering.phase!=='reserved') throw Error('The earlier upload is unresolved. Verify the file before making any further changes.');
     const earlier=snapshot(prior.through);
     const original=new TextEncoder().encode(earlier.text);
     if (!target.text.startsWith(earlier.text+'\n')) throw Error('The previous log is not an exact prefix. Review Drive.');
@@ -553,15 +553,24 @@ export async function uploadAllocationLog(ctx,date,active=()=>true) {
   }
   check();
   const change={date,through,file:remote};
-  if (!recovering && !exact) await ctx.save({dailyLogExport:{...change,action:'reserve'}});
-  if (recovering && !existing)
-    await ctx.save({dailyLogExport:{...change,action:'resume',ticket:recovering.ticket}});
+  if (!recovering && !exact) await ctx.save({dailyLogExport:{...change,action:'reserve',staged:true}});
+  if (recovering && !existing && recovering.phase!=='reserved')
+    await ctx.save({dailyLogExport:{...change,action:'resume',staged:true,ticket:recovering.ticket}});
   const current=ctx.data.allocationDaily?.[date];
   if (!current?.pending && exact && current?.through===through)
     return receipt(existing.file,checksum,bytes.length,folder,drive);
   if (!current?.pending || current.file!==remote || current.pending.through!==through)
     throw Error('Refresh and review the daily log reservation.');
   check();
+  if (!exact) {
+    // Obtain authority to write against the current visibility and revision.
+    // A reserved append can be resumed. An uncertain PATCH cannot.
+    await ctx.save({dailyLogExport:{...change,action:'begin',ticket:current.pending.ticket}});
+    check();
+    const started=ctx.data.allocationDaily?.[date];
+    if (started?.file!==remote || started.pending?.ticket!==current.pending.ticket ||
+        started.pending?.phase!=='writing') throw Error('Refresh and verify the daily log upload.');
+  }
   if (!existing) {
     await createTextFile(token,remote,key,target.name,'text/plain',folder,bytes,support);
   } else if (!exact) {

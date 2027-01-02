@@ -1,13 +1,20 @@
 // The server returns visible publications in reverse archive order. Ignore
 // client timestamps and Drive receipt order. Private runs never enter here.
-function datedName(date) {
+export function recordedCover(row,gap='OPEN') {
+  if (row.cover) return row.cover;
+  if (row.origin==='No relief') return 'Not required';
+  if (row.origin==='Manual blank') return 'Held';
+  return gap;
+}
+
+function datedName(date,kind='log') {
   const parts=/^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   const stamp=Date.parse(date+'T00:00:00Z');
   if (!parts || !Number.isFinite(stamp) || new Date(stamp).toISOString().slice(0,10)!==date)
     throw Error('Select a valid roster date.');
   const [,year,month,day]=parts;
   const label=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(month)-1];
-  return year+' '+month+label+' '+day+' - log.txt';
+  return year+' '+month+label+' '+day+' - '+kind+'.txt';
 }
 
 export function dailyAllocationLog(logs,date) {
@@ -27,7 +34,7 @@ export function dailyAllocationLog(logs,date) {
 // Only the authorised duty view receives this trail. Keep it separate from
 // staff publications and shared Drive exports, including before first publish.
 export function dutyAudit(events,date) {
-  const name=datedName(date);
+  const name=datedName(date,'Private duty history');
   const lines=['GSiS Roster | '+date+' | Duty history | Singapore time','For authorised duty officers only'];
   // Preserve verified dates and IDs even if a historical free text field
   // contains a phone number immediately before one of them.

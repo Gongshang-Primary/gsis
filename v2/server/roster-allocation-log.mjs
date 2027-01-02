@@ -4,6 +4,7 @@ import { Problem } from './classes.mjs';
 import { contacts } from './wa-directory.mjs';
 import { publicationTimes, readInterval } from './roster-duty-times.mjs';
 import { dutyIdentities } from './roster-duty-identity.mjs';
+import { recordedCover } from '../public/roster-daily-log.js';
 import { display, schedule } from '../public/suite-roster-policy.js';
 export function setupAllocationLogs(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS roster_edits(
@@ -22,8 +23,8 @@ function byDemand(day) {
 const cover = (day, a) => clean(day?.staff.find((p) => p.id === a?.staffId)?.name) || 'Unfilled';
 const visible = (data, date) => data.visibility?.[date] === true && !!data.published?.[date];
 const latest = (data) => new Map((data.archive || []).map((r) => [r.date, r]));
-const line = (r) =>
-  ['P' + r.period, r.className, r.subject, r.venue, r.cover || 'Unfilled', r.origin]
+const line = (r,showDisposition) =>
+  ['P' + r.period, r.className, r.subject, r.venue, showDisposition ? recordedCover(r,'Unfilled') : r.cover || 'Unfilled', r.origin]
     .filter(Boolean).map(clean).join(' | ');
 
 const lesson = r => ['P' + r.period, r.className, r.subject, r.venue].filter(Boolean).map(clean).join(' · ');
@@ -278,7 +279,7 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
     const header = (release ? 'Cover released by ' : 'Published by ') + actor;
     sql.exec('INSERT INTO roster_logs VALUES(?,0,?)', record.id, JSON.stringify({
       header, decisions, assignedBy, revision, release, accountLinks, publishedAt, periodTimes,
-      staffVisible:visible(data,record.date), showIntervals:true,
+      staffVisible:visible(data,record.date), showIntervals:true, showDisposition:true,
     }));
     markVisible(sql, data, record);
   }
@@ -384,7 +385,7 @@ export function allocationView(sql, data, user, currentDecisions) {
     const { id, date, at, rows } = record;
     if (!visible(data, date)) continue;
     if (!shared.has(id) && current.get(date) !== record) continue;
-    const { header, decisions, publishedAt, periodTimes, showIntervals } = shared.has(id) ? (JSON.parse(shared.get(id)) ?? {}) : legacy(record);
+    const { header, decisions, publishedAt, periodTimes, showIntervals, showDisposition } = shared.has(id) ? (JSON.parse(shared.get(id)) ?? {}) : legacy(record);
     const lines = ['GSiS Roster | ' + date + ' | Publication ' + id, publicationHeading(header)];
     const aligned = alignedDecisions(rows,decisions);
     // Reuse the already authorised snapshot on the full Duties screen.
@@ -395,7 +396,7 @@ export function allocationView(sql, data, user, currentDecisions) {
     for (const [i, row] of rows.entries()) {
       // Leave the bytes of historical exports alone. Never substitute today's bell.
       const interval=showIntervals && readInterval(periodTimes?.[row.period]);
-      lines.push('', line(row)+(showIntervals ? ' | '+(interval || 'Time unverified') : ''), aligned ? decisions[i] : '');
+      lines.push('', line(row,showDisposition)+(showIntervals ? ' | '+(interval || 'Time unverified') : ''), aligned ? decisions[i] : '');
     }
     allocationLogs.push({ id, date, at, ...(publishedAt && {publishedAt}), text: lines.join('\n') + '\n', file: data.allocationDrive?.[id]?.file || '' });
   }
