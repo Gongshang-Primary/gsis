@@ -2,6 +2,8 @@ import { Problem } from './classes.mjs';
 import { draftReference } from './roster-arrangements.mjs';
 import { confirmationDay } from './suite-roster-storage.mjs';
 import { reportAccounts } from './roster-report-identity.mjs';
+import { absenceDirectory } from './roster-availability.mjs';
+import { contacts } from './wa-directory.mjs';
 import { preferences } from './wa-settings.mjs';
 import { absenceOverlap, periodEnd } from '../public/absence-periods.js';
 import { periods } from '../public/suite-roster-policy.js';
@@ -90,7 +92,7 @@ export function reconcileReports(sql,user,input,previous,data,before,preview,rev
   for (const row of old) keys.get(key(row))?.rows.push(row);
   const retired=new Set(prior.map(r=>r.id));
   const skip=new Set(), changes=[], evidence=[];
-  let currentDate, source;
+  let currentDate, source, profiles, directory;
   for (const target of [...keys.values()].sort((a,b)=>a.date.localeCompare(b.date))) {
     const {rows,date,email,request,staffId}=target;
     const kept=rows.filter(r=>!retired.has(r.id));
@@ -104,18 +106,31 @@ export function reconcileReports(sql,user,input,previous,data,before,preview,rev
     if (currentDate!==date) {
       currentDate=date;
       source=confirmationDay(sql,date)?.data;
+      directory=undefined;
+    }
+    const day=source?.days?.[date];
+    let timetableId=staffId;
+    if (staffId && day?.staplerDate===date && !day.staff.some(p=>p.id===staffId)) {
+      profiles ??= contacts(sql);
+      directory ??= absenceDirectory(sql,profiles,[day]);
+      const account=profiles.find(p=>p.id===staffId)?.email?.trim().toLowerCase();
+      timetableId=account && accounts.get(account)===staffId ?
+        directory.find(p=>p.email===account)?.staplerByDate?.[date] : undefined;
     }
     const affected=slots([...rows,...next],starts);
-    const operation=impact(source,staffId,date,affected);
-    const different=overlap.some(r=>!sameDetails(r,request));
+    const operation=impact(source,timetableId,date,affected);
+    const different=overlap.some(r=>!sameDetails(r,request) ||
+      (request.generalNote && request.generalNote!==r.generalNote) ||
+      (request.instructionsNA && !r.instructionsNA) ||
+      request.plan?.some(item=>!r.plan?.some(old=>JSON.stringify(item)===JSON.stringify(old))));
     const accessible=rows.filter(r=>r.email===email || user.role!=='user' || previous.onDuty?.[date]?.includes(user.email));
     changes.push({date,email,existing,effective,added:extra,removed,unchanged,different,
       overlap:!!overlap.length,reports:accessible.map(reportDetails),
       ...(request && {proposed:reportDetails(request)}),...operation});
     // The reference stays private to this school instance. Expiry causes
     // another review. A committed receipt is checked before rebuilding it.
-    evidence.push([date,email,staffId,rows,operation,source?.days?.[date]?.lessons
-      .filter(l=>l.teachers.includes(staffId)),source?.published?.[date]?.map(r=>r.id)]);
+    evidence.push([date,email,staffId,timetableId,rows,operation,day?.lessons
+      .filter(l=>l.teachers.includes(timetableId)),source?.published?.[date]?.map(r=>r.id)]);
   }
   const token=draftReference(sql,['absence review',user.email,user.role,input,starts,evidence]);
   const unchanged=added.length>0 && skip.size===added.length;

@@ -7,6 +7,54 @@ import { releaseSnapshot } from './roster-duty-times.mjs';
 import { startFor } from './wa-roster.mjs';
 import { preferences } from './wa-settings.mjs';
 import { periods, schedule } from '../public/suite-roster-policy.js';
+import { reportedAway } from '../public/roster-confirm.js';
+import { absenceDirectory } from './roster-availability.mjs';
+
+// An officer confirms one contribution. Later reports may still need
+// exactly the same period. Their private IDs never enter a public day.
+export function recordConfirmedReport(sql,date,absence,report) {
+  sql.exec('CREATE TABLE IF NOT EXISTS roster_confirmed_reports(date TEXT,absence TEXT,staff TEXT,report TEXT,PRIMARY KEY(date,absence))');
+  sql.exec('INSERT INTO roster_confirmed_reports VALUES(?,?,?,?)',date,absence.id,absence.staff,report.id);
+}
+
+// Index active contributions once per request. A period with two different
+// owners stays protected whichever one the officer originally confirmed.
+function releaseGuard(sql,data,starts,profiles) {
+  const dates=new Map();
+  for (const report of data.absenceCalendar || []) {
+    if (report.reliefRequired===false) continue;
+    if (!dates.has(report.date)) dates.set(report.date,[]);
+    dates.get(report.date).push(report);
+  }
+  let hasLinks;
+  const byDay=new Map();
+  function review(day,reports) {
+    hasLinks ??= !![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_confirmed_reports'")].length;
+    const owners=new Map();
+    for (const prior of data.exchange?.confirmations || [])
+      if (prior.date===day.date) owners.set(prior.absenceId,prior.reportId);
+    if (hasLinks) for (const link of sql.exec('SELECT absence,report FROM roster_confirmed_reports WHERE date=?',day.date))
+      owners.set(link.absence,link.report);
+    const directory=absenceDirectory(sql,profiles ??= contacts(sql),[day]);
+    const claims=new Map();
+    reportedAway(day,reports,directory,starts,[],(report,id,slots)=>{
+      if (!claims.has(id)) claims.set(id,new Map());
+      const held=claims.get(id);
+      for (const p of slots) held.set(p,held.has(p) ? null : report.id);
+    });
+    return {owners,claims};
+  }
+  return (day,row)=>{
+    const reports=dates.get(day.date);
+    if (!reports?.length) return [];
+    if (!byDay.has(day.date)) byDay.set(day.date,review(day,reports));
+    const {owners,claims}=byDay.get(day.date);
+    const held=claims.get(row.staff);
+    if (!held) return [];
+    const source=owners.get(row.id) || row.lseReportId || row.id;
+    return periods(row.periods).filter(p=>held.has(p) && held.get(p)!==source);
+  };
+}
 
 const mayManage = (data, user, date) =>
   ['admin', 'power'].includes(user.role) || !!data.onDuty?.[date]?.includes(user.email);
@@ -51,6 +99,7 @@ export function timetableAbsences(sql, data, user, now = Date.now(), profiles) {
   const staff = staffLink(sql, user, profiles);
   const starts = preferences(sql).timing.periodStarts;
   const result = [];
+  const protectedByReport=releaseGuard(sql,data,starts,profiles);
   const owns=absenceOwner(sql,data,staff,user.email);
   const confirmed=confirmationOwner(sql,data,user.email);
   for (const day of days) {
@@ -60,14 +109,16 @@ export function timetableAbsences(sql, data, user, now = Date.now(), profiles) {
     for (const row of day.absences) {
       const mine = row.staff === staff && !!linked && confirmed(row,day.date);
       if (!mine && !manage) continue;
-      const available = editable(day, row, starts, now, issued);
-      if (!available.length) continue;
+      const open=editable(day,row,starts,now,issued);
+      if (!open.length) continue;
+      const retained=protectedByReport(day,row).filter(p=>open.includes(p));
+      const available=open.filter(p=>!retained.includes(p));
       result.push({
         id: row.id,
         date: day.date,
         name: day.staff.find((p) => p.id === row.staff)?.name || '',
         mine,
-        periods: available,
+        periods: available,...(retained.length && {retained}),
       });
     }
   }
@@ -140,6 +191,9 @@ export function releaseAbsence(sql, command, previous, user, now = Date.now()) {
     throw new Problem('Choose only unstarted periods still recorded on this absence.', 409);
 
   const remove = new Set(input.periods);
+  const retained=releaseGuard(sql,previous,preferences(sql).timing.periodStarts)(day,row);
+  if (retained.some(p=>remove.has(p)))
+    throw new Problem('Another absence report still needs these periods. Review the reports before releasing cover.',409);
   const keep = periods(row.periods).filter((p) => !remove.has(p));
   const absences = day.absences.flatMap((a) =>
     a !== row ? [a] : keep.length ? [{ ...row, periods: keep.join(',') }] : [],

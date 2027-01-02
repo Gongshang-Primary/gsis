@@ -195,7 +195,8 @@ test('Shared cover releases only after the last overlapping absence for the retu
   assert.deepEqual(first.published, data.published);
   assert.deepEqual(first.days[date].assignments, day.assignments);
   assert.equal(first.archive.length, 1);
-  const last = releaseAbsence(sql, action([2], 'a2'), first, teacher);
+  assert.throws(()=>releaseAbsence(sql,action([2],'a2'),first,teacher),/Another absence report/);
+  const last = releaseAbsence(sql, action([2], 'a2'), {...first,absenceCalendar:[]}, teacher);
   assert.deepEqual(last.published[date], []);
   assert.deepEqual(last.days[date].assignments, []);
   assert.equal(last.days[date].absences.length, 2);

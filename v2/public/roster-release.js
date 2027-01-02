@@ -4,6 +4,15 @@ import { actions, pick } from './suite-calendar-ui.js';
 
 function choose(ctx, row, render) {
   const dialog = modal('Shorten or cancel timetable absence');
+  if (row.retained?.length) {
+    dialog.add(el('p',row.retained.map(p=>'P'+p).join(', ')+
+      ' still covered by another absence report. Review that report before releasing cover.','ops-warning'));
+    if (!row.periods.length) {
+      dialog.add(el('p',row.name+' · '+row.date));
+      dialog.show();
+      return;
+    }
+  }
   const group = el('fieldset');
   group.append(el('legend', 'Periods to release'));
   const summary = el('p');
@@ -71,7 +80,8 @@ export function myReleases(ctx, ui, render) {
     const list = items.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
     const selector = pick(
       'Timetable absence',
-      list.map((row, i) => [String(i), row.date + ' · ' + row.name + ' · P' + row.periods.join(', ')]),
+      list.map((row, i) => [String(i), row.date + ' · ' + row.name + ' · ' +
+        (row.periods.length ? 'P'+row.periods.join(', ') : 'Cover still needed')]),
       '0',
     );
     wrapper.append(

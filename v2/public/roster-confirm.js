@@ -40,7 +40,7 @@ function clockConflict(row, period, starts) {
 // A reported free period is not a lesson to cover. It still makes the
 // reporter unavailable to cover someone else's lesson. Derive only IDs and
 // periods. Never turn this projection into confirmed timetable absences.
-export function reportedAway(day, reports = [], directory = [], starts, released = []) {
+export function reportedAway(day, reports = [], directory = [], starts, released = [], onContribution) {
   if (!day?.staff?.length || !reports?.length || !directory?.length) return [];
   const byEmail = new Map(), byId=new Map(), periodsByStaff = new Map();
   let all;
@@ -68,6 +68,7 @@ export function reportedAway(day, reports = [], directory = [], starts, released
       unavailable = row.start ? all.filter(p=>clockConflict(row,p,starts)) : all;
     }
     if (!unavailable.length) continue;
+    onContribution?.(row,teacher.id,unavailable);
     if (!periodsByStaff.has(teacher.id)) periodsByStaff.set(teacher.id, new Set());
     for (const n of unavailable) periodsByStaff.get(teacher.id).add(n);
   }

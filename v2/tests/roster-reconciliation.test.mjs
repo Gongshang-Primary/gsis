@@ -155,3 +155,38 @@ test('an intervening timetable change invalidates a reduction and leaves confirm
   assert.deepEqual(f.read().days[date].absences,day.absences);
   assert.deepEqual(f.rows()[0].periods,[1,3]);
 });
+for (const local of [false,true]) test('a second contribution protects confirmed cover after cancellation, local ID '+local,t=>{
+  const f=fixture(t),staffId=local ? 'plan_only' : 'ida';
+  if (local) {
+    const data=f.read(),day=data.days[date];
+    day.staplerDate=date;
+    day.staff[0].id=staffId;
+    day.lessons[0].teachers=[staffId];
+    writeRoster(f.sql,data);
+  }
+  const save=(revision,data)=>f.run('admin','save',{revision,data});
+  const before=f.submit(absent([3])).rows[0];
+  const input={id:before.id,cancel:true};
+  const pending=f.review(input,'a',before);
+  save(1,{confirmRelief:{date,id:before.id,staffId,periods:[3],confirmed:true}});
+  assert.throws(()=>f.submit(pending,'a',{before}),/review/i);
+  const extra=absent([3,4],{generalNote:'Another contributor'});
+  const addition=f.preview(extra,'admin');
+  assert.equal(addition.changes[0].different,true);
+  const second=f.submit({...extra,reconcile:addition.review},'admin').rows.at(-1);
+  save(3,{confirmRelief:{date,id:second.id,staffId,periods:[4],confirmed:true}});
+  const preview=f.preview(input,'a',before);
+  assert.deepEqual(preview.changes[0].confirmed,[3,4]);
+  assert.deepEqual(preview.changes[0].removed,[]);
+  f.submit({...input,reconcile:preview.review},'a',{before});
+  const data=f.read(),id=data.days[date].absences[0].id;
+  const held=f.run('admin','state').timetableAbsences.find(row=>row.id===id);
+  assert.deepEqual(held.retained,[3]);
+  assert.deepEqual(held.periods,[]);
+  const release={releaseAbsence:{id,date,periods:[3],confirmed:true}};
+  assert.throws(()=>save(5,release),/Another absence report/);
+  assert.deepEqual(f.read(),data);
+  f.submit({id:second.id,cancel:true},'a',{before:second});
+  save(6,release);
+  assert.deepEqual(f.read().days[date].absences.map(a=>a.periods),['4']);
+});

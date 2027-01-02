@@ -129,8 +129,9 @@ test('Releasing the middle of an adjacent block keeps only the untouched lessons
 });
 
 test('An overlapping absence keeps coverage without inheriting the removed report instruction',t=>{
-  const {report,confirm,release,read,update,active}=school(t);
-  confirm(report([3],[lesson(3,'Only my report')]));
+  const {report,confirm,release,read,update,active,cancel}=school(t);
+  const owner=report([3],[lesson(3,'Only my report')]);
+  confirm(owner);
   update(day=>{
     day.absences.push({id:'unrelated',staff:'source',periods:'3'});
     day.assignments=[{demandId:'math_3:source',staffId:'peer',origin:'manual'}];
@@ -139,6 +140,9 @@ test('An overlapping absence keeps coverage without inheriting the removed repor
   release();
   assert.deepEqual(active(3),[]);
   assert.equal(read().days[date].assignments[0].staffId,'peer');
+  assert.throws(()=>release([3],'unrelated'),/Another absence report/);
+  assert.equal(read().days[date].assignments[0].staffId,'peer');
+  cancel(owner);
   release([3],'unrelated');
   assert.deepEqual(read().days[date].assignments,[]);
 });
