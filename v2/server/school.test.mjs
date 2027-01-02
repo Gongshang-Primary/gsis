@@ -615,7 +615,8 @@ test('Teachers generate unique names on the server, retain identity and restrict
     base: [],
     exclusions: [{ ...emptyExclusion, id: crypto.randomUUID(), teacherId: a.id, P1: true }],
   });
-  const result = await save([{ id: a.id, values: { basicName: 'Robin' } }]);
+  await api('teachers', {id, edits:[{ id:a.id, values:{ basicName:'No review' } }]},409,true);
+  const result = await save([{ id: a.id, original:{ basicName:a.basicName }, values: { basicName: 'Robin' } }]);
   const original = result.plans.at(-2);
   assert.equal((await api('state')).plans.at(-2).teachers[0].staffId, staffId);
   assert.ok(!JSON.stringify(result).includes(staffId));
@@ -713,7 +714,7 @@ test('Span validates active links, revisions, team moves and Plan independence',
     -1,
   );
   assert.deepEqual(copy.span, moved.span);
-  const state = await api('teachers', { id: copy.id, edits: [{ id: c, values: { status: 'Inactive' } }] });
+  const state = await api('teachers', { id: copy.id, revision:copy.revision, edits: [{ id: c, values: { status: 'Inactive' } }] });
   assert.deepEqual(state.plans.at(-1).span, { [e]: d });
   assert.deepEqual(state.plans.at(-2).span, moved.span);
 });
@@ -799,7 +800,7 @@ test('deployment grids validate Plan links and replace only the selected saved g
   );
   await api('teachers', { id, edits: [], removals: [{ id: a, revision }] }, 409);
   for (const status of ['Active', 'Inactive'])
-    await api('teachers', { id, edits: [{ id: a, values: { status } }] }, 409);
+    await api('teachers', { id, revision, edits: [{ id: a, values: { status } }] }, 409);
   const copy = (await api('duplicate', { id, revision, name: 'Deployment copy' })).plans.at(-1);
   assert.deepEqual(copy.plts, plan.plts);
   assert.equal(copy.plts[1].imp, true);
@@ -809,7 +810,7 @@ test('deployment grids validate Plan links and replace only the selected saved g
   await save('departments', { [blue]: { members: [a] } });
   assert.deepEqual(plan.placements.departments, { [blue]: { members: [a] } });
   for (const kind of listKeys) await save(kind, {});
-  const result = await api('teachers', { id, edits: [{ id: a, values: { status: 'Inactive' } }] });
+  const result = await api('teachers', { id, revision:plan.revision, edits: [{ id: a, values: { status: 'Inactive' } }] });
   assert.equal(result.plans.at(-2).teachers[0].status, 'Inactive');
   assert.deepEqual(result.plans.at(-1).placements, copy.placements);
   assert.deepEqual(result.published.placements, copy.placements);

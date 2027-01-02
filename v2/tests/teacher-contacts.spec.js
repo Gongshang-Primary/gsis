@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
-test('Teachers refresh stages selected changes with undo, no save and no publication', async ({ page }) => {
+async function loadTeachers(page) {
   await page.route('https://deploy.test/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<main></main>' });
@@ -32,6 +32,10 @@ test('Teachers refresh stages selected changes with undo, no save and no publica
     };
     window.sheetView = teachers(document.querySelector('main'), window.ctx);
   });
+}
+
+test('Teachers refresh stages selected changes with undo, no save and no publication', async ({ page }) => {
+  await loadTeachers(page);
   const field = (id, key) => page.locator('td[data-row="' + id + '"][data-field="' + key + '"] :is(textarea,select)').first();
   const click = (name) => page.getByRole('button', { name, exact: true }).click();
   await field('Alpha', 'basicName').fill('Draft name');
@@ -63,4 +67,39 @@ test('Teachers refresh stages selected changes with undo, no save and no publica
     window.sheetView.update();
   });
   await expect(page.getByRole('button', { name: 'Refresh from Contacts' })).toHaveCount(0);
+});
+for (const keep of [false,true]) test('Teachers review a simultaneous name change and '+
+  (keep ? 'keep the draft' : 'use the saved name'),async ({page})=>{
+  await loadTeachers(page);
+  const field=key=>page.locator('td[data-row="Alpha"][data-field="'+key+'"] textarea').first();
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  await field('basicName').fill('My name');
+  await field('notes').fill('My notes');
+  await field('notes').blur();
+  const save=page.getByRole('button',{name:'Save changes',exact:true});
+  await expect(save).toBeEnabled();
+  await page.evaluate(()=>{
+    window.ctx.mutate=(op,body)=>window.calls.push({op,body});
+    const p=window.ctx.plan;
+    p.revision++;
+    Object.assign(p.teachers[0],{basicName:'Saved name',ttbName:'Saved name'});
+    window.sheetView.update();
+  });
+  const review=page.getByRole('region',{name:'Review teacher changes'});
+  await expect(review).toContainText('Saved · Saved name');
+  await expect(review).toContainText('Mine · My name');
+  await expect(save).toBeDisabled();
+  await click(keep?'Keep mine':'Use saved');
+  await expect(review).toHaveCount(0);
+  await expect(field('basicName')).toHaveValue(keep?'My name':'Saved name');
+  await expect(field('notes')).toHaveValue('My notes');
+  await save.click();
+  const [{op,body}]=await page.evaluate(()=>window.calls);
+  expect(op).toBe('teachers');
+  expect(body.revision).toBe(2);
+  expect(body.edits).toEqual([{
+    id:'Alpha',added:false,
+    original:{notes:'',...(keep?{basicName:'Saved name'}:{})},
+    values:{notes:'My notes',...(keep?{basicName:'My name'}:{})},
+  }]);
 });

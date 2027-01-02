@@ -1,6 +1,7 @@
 import seed from './venue-seed.json' with { type: 'json' };
 import { Problem, uuid, string } from './classes.mjs';
-import { venueConflict, venueFields, venueValues, venueErrors, unitKey } from '../public/venue-fields.js';
+import { fieldConflict } from '../public/edit-conflict.js';
+import { venueFields, venueValues, venueErrors, unitKey } from '../public/venue-fields.js';
 
 // Seed snapshot from spreadsheet 1rea9YQxeEHqCORQz-lzaS8puIr6Dt24fsu6CkyyeHwc, Venues!A2:H144.
 // Existing uninitialised Plans need the same row identifiers across reads and sessions.
@@ -78,7 +79,7 @@ export function mergeVenues(current, edits, checkLock, sameRevision=false) {
       const value = string(raw, field === 'notes' ? 2000 : 200);
       if (value === row[field]) continue;
       if (!added && (!sameRevision || edit.original!==undefined) &&
-          venueConflict(row,field,value,edit.original))
+          fieldConflict(row,field,value,edit.original))
         throw new Problem('This room changed. Refresh and review the saved venue fields before saving.',409);
       checkLock(id, field);
       changes.push(previous + ' ' + field + ' ' + JSON.stringify(row[field]) + ' → ' + JSON.stringify(value));

@@ -95,6 +95,7 @@ const deploy = {
       'Check the staff list before assigning lessons. A teacher can be employed and still be unavailable for deployment.', [
         'Check Appointments, Groups and Group Membership. Review Offload Factors for each affected role.',
         'Open Teachers. Check for an existing record before choosing Add row. Enter the Basic Name, review the timetable name and set the status.',
+        'If another planner changes the same field, compare Saved and Mine. Choose Use saved or Keep mine before saving. Edits to other fields stay in your draft.',
         'Choose Deploy for staff available for assignment, Active for current staff outside deployment or Inactive for former staff.',
         'As an Admin, use Add from Contacts to select an existing contact. Add to saved draft writes the record directly. For Refresh from Contacts, review the proposed names and statuses before Apply to draft.',
         'Open Exclusions. Use one row per teacher and mark the excluded levels from P1 to P6 with an ×. Add any necessary notes.',

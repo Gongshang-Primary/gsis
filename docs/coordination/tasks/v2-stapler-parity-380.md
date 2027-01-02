@@ -351,3 +351,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Publication impact on Venues
 
 [Review and apply each affected venue booking once on Deploy publication](v2-deploy-publication-impact-525.md)
+
+### 3 January 2027 · Concurrent teacher edits
+
+[Compare concurrent teacher edits field by field before saving](v2-deploy-teacher-edits-526.md)

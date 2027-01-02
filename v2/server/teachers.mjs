@@ -1,3 +1,4 @@
+import { fieldConflict } from '../public/edit-conflict.js';
 import { safetyField } from '../public/safety-policy.js';
 import { saveIP } from './ip.mjs';
 import { Problem, uuid, string } from './classes.mjs';
@@ -62,7 +63,7 @@ function clearAssignments(plan, leaving, checkLock, user) {
   return changes;
 }
 
-export function mergeTeachers(plan, edits, checkLock, clearAssignmentsRevision, user) {
+export function mergeTeachers(plan, edits, checkLock, clearAssignmentsRevision, user, sameRevision = true) {
   const leaving = new Map();
   if (!Array.isArray(edits) || edits.length > 500) throw new Problem('Invalid teacher edits.');
   const current = new Map(plan.teachers.map((r) => [r.id, r])),
@@ -99,6 +100,9 @@ export function mergeTeachers(plan, edits, checkLock, clearAssignmentsRevision, 
               key.endsWith('Ids') || key === 'appointmentId' ? 20000 : key === 'notes' ? 4000 : 160,
             );
       if (row[key] === value) continue;
+      if (edit.added !== true && (!sameRevision || edit.original !== undefined) &&
+          fieldConflict(row, key, value, edit.original))
+        throw new Problem('This teacher changed. Review the saved value before saving.', 409);
       checkLock(row.id, key.startsWith('acting') ? 'appointmentId' : key);
       fields.push(teacherFields[key] + ' ' + JSON.stringify(row[key] ?? '') + ' → ' + JSON.stringify(value));
       if (['appointmentId', 'actingIds', 'acting', 'employmentIds'].includes(key)) assignmentChanged = true;

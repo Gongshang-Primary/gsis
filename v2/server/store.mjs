@@ -512,7 +512,7 @@ export class Store {
         refreshTeachers(plan, true);
         break;
       case 'teachers': {
-        const changes = mergeTeachers(plan, body.edits, checkLock, body.clearAssignmentsRevision, user);
+        const changes = mergeTeachers(plan, body.edits, checkLock, body.clearAssignmentsRevision, user, body.revision === plan.revision);
         checkPlacedTeachers(plan);
         if (!removed.length && !changes.length) return this.read(user);
         detail = [...removed, ...changes].join('\n');
