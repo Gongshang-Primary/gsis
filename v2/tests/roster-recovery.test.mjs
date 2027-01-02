@@ -586,7 +586,7 @@ function reportWithInstructions(sql,text=marker) {
   const lesson=suite.run('roster','arrangements',admin,{
     expectedActor:admin.email,date,email,periods:[2]}).lessons[0];
   suite.run('roster','report',admin,{expectedActor:admin.email,revision:1,requestId:crypto.randomUUID(),
-    absenceEntry:{date,alias:email,periods:[2],plan:[{date,email,period:2,lessonId:lesson.id,text}]}});
+    absenceEntry:{date,alias:email,periods:[2],plan:[{date,email,period:2,lessonId:lesson.id,review:lesson.review,text}]}});
 }
 
 test('recovery retains the separate instruction author audit without printing accounts or lesson text',async t=>{
