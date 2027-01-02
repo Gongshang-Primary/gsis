@@ -67,3 +67,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 13:29 Singapore. [Shared availability](v2-availability-source-435.md) follows PR 435. Distinguish the timetable, applied plan, relief eligibility and meeting gaps after Dot 430A.
 
 2 January 2027 at 13:33 Singapore. [Open date in the original planner](v2-stapler-context-436.md) follows PR 436. Verify the weekday and written month regardless of browser settings.
+
+2 January 2027 at 13:48 Singapore. [Find a suspension date](v2-stapler-date-review-438.md) follows PR 438. Separate viewing, planning access, editing and earlier revisions.
