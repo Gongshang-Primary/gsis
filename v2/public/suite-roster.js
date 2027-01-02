@@ -1,3 +1,4 @@
+import { peerHolds,releaseDueHolds } from './roster-peer-clock.js';
 import {retainedReview} from './report-review.js';
 import { lessonLabel } from './roster-arrangements.js';
 import { publicationLabel } from './roster-publication-label.js';
@@ -142,11 +143,15 @@ export function mount(root, ctx) {
   let ui = panel(root, ctx.user.email);
   const data = () => {
     const { absenceCalendar: ignored, ...roster } = ctx.data;
-    return structuredClone({ days: {}, published: {}, runs: [], ...roster });
+    const copy=structuredClone({ days: {}, published: {}, runs: [], ...roster });
+    const now=Date.now();
+    for (const [key,day] of Object.entries(copy.days))
+      if (day.peerReservations?.length) copy.days[key]=releaseDueHolds(day,now);
+    return copy;
   };
   const dayAt = () =>
     structuredClone(
-      ctx.data.days?.[date] || {
+      (ctx.data.days?.[date] && releaseDueHolds(ctx.data.days[date],Date.now())) || {
         ...emptyDay(date),
         ...(ctx.data.recess ? { recess: ctx.data.recess } : {}),
         ...(ctx.data.policy ? { policy: ctx.data.policy } : {}),
@@ -350,7 +355,7 @@ export function mount(root, ctx) {
         'This teacher reported an absence in P' + a.period + '. Choose another teacher before publishing.');
     }
     const next = data();
-    next.days[day.date] = day;
+    next.days[day.date] = releaseDueHolds(day,Date.now());
     if (clear && !offline) next.overrideClear = clear;
     if (defaults) next.policy = structuredClone(day.policy);
     if (report) next.runs.push(report);
@@ -1888,12 +1893,25 @@ export function mount(root, ctx) {
         }));
       }
     }
+    function showHeld() {
+      const pending=peerHolds(s);
+      for (const row of assignable) row.pendingUntil=pending.get(row.id);
+    }
+    if (tab==='Relief' || tab==='Class view') showHeld();
     const live=!offline && canPublish() && ctx.dutyCells && {
       cells:ctx.dutyCells,root,
       started:new Set(periods(freezeStarted(day,lockStarts(date,ctx.periodStarts,ctx.issuedClock)).started)),
       counts:d=>ctx.quotaInputs?.weeklyGivenByDate?.[d],
       update(change) {
-        Object.assign(day,applyCell(day,change));
+        if (change) Object.assign(day,applyCell(day,change));
+        else {
+          const next=releaseDueHolds(day,Date.now());
+          if (next!==day) {
+            delete day.peerReservations;
+            delete planning.peerReservations;
+            Object.assign(day,next);
+          }
+        }
         Object.assign(planning,day);
         Object.assign(s,{manualBlank:[]},schedule(planning));
         const current=new Map(display(day,s).map(r=>[r.id,r]));
@@ -1901,8 +1919,18 @@ export function mount(root, ctx) {
           delete row.charge;
           Object.assign(row,current.get(row.id));
         }
+        showHeld();
       },
     };
+    function watchReservations(refresh) {
+      if (!live || !day.peerReservations?.length) return;
+      watchRequests(()=>{
+        const next=Math.min(...peerHolds(day).values());
+        if (next>Date.now()) return next;
+        refresh();
+        return Math.min(...peerHolds(day).values());
+      });
+    }
     function owner(row) {
       const demand=s.demands.find(d=>d.id===row.id);
       return demand.absentStaffIds[0] ?? 'recess:'+demand.classId;
@@ -1913,10 +1941,14 @@ export function mount(root, ctx) {
         go('Relief');
       };
       classView(dayUi,assignable,open);
-      if (live) stopPlanning=observeDuties(live.cells,date,root,change=>{
-        live.update(change);
-        classView(dayUi,assignable,open,true);
-      }).close;
+      if (live) {
+        const refresh=change=>{
+          live.update(change);
+          classView(dayUi,assignable,open,true);
+        };
+        stopPlanning=observeDuties(live.cells,date,root,refresh).close;
+        watchReservations(refresh);
+      }
       return;
     }
     reportColumns.splice(4, 0, ['absent', 'Absent teacher']);
@@ -1925,6 +1957,7 @@ export function mount(root, ctx) {
         'origin',
         'Source',
         (r) => {
+          if (r.pendingUntil) return 'Awaiting colleague · '+r.origin;
           if (r.origin === 'No relief') return r.origin;
           if (r.charge === 0) return el('span', 'Combined · 0 R', 'roster-protected');
           if (['automatic', 'Unfilled'].includes(r.origin) &&
@@ -2031,6 +2064,7 @@ export function mount(root, ctx) {
             await save(next, null, false, false, clear, {date,id:row.id});
           },
         });
+      if (live) watchReservations(live.refresh);
       for (const [title, mode] of [
         ['Auto relief', 'auto'],
         ['Fill gaps', 'fill-only'],
@@ -2047,7 +2081,7 @@ export function mount(root, ctx) {
                 title,
                 async () => {
                   const locks = lockStarts(planning.date,ctx.periodStarts,ctx.issuedClock);
-                  const result = run(freezeStarted(planning,locks), id(), mode, new Date().toISOString(),
+                  const result = run(freezeStarted(releaseDueHolds(planning,Date.now()),locks), id(), mode, new Date().toISOString(),
                     date=>ctx.quotaInputs?.weeklyGivenByDate?.[date]);
                   await save(result.day, result.report);
                 },

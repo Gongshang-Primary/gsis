@@ -260,7 +260,7 @@ test('Zero-charge combination counts once as a duty and never against published 
 
 test('Peer request reserves only its periods. Withdrawal, decline, acceptance and stale block release it.', async ()=>{
   const { exchangeAction, exchangeView, withPeerReservations }=await import('../server/roster-exchange.mjs');
-  const now=Date.parse(date+'T06:00:00+08:00');
+  const now=Date.parse(date+'T05:59:00+08:00');
   const starts={1:'07:30'};
   const day=dayPlan();
   const data={days:{[date]:day}};
@@ -269,7 +269,13 @@ test('Peer request reserves only its periods. Withdrawal, decline, acceptance an
   const id=exchangeView(data,contacts,asker,starts,now)[date].blocks[0].id;
   const asked=exchangeAction(data,contacts,asker,{date,id,action:'ask',recipientId:'C'},starts,now);
   const request=asked.exchange.requests[0];
-  assert.deepEqual(asked.days[date].peerReservations,[{staffId:'C',periods:[1,2,3],status:'pending'}]);
+  assert.deepEqual(asked.days[date].peerReservations,[{staffId:'C',periods:[1,2,3],status:'pending',
+    holds:[1,2,3].map(period=>({demandId:'lesson_'+period+':A',period,until:now+60000}))}]);
+  for (const mode of ['auto','fill-only']) {
+    const draft=run(asked.days[date],'waiting',mode,'05:59');
+    assert.deepEqual(draft.day.assignments,[]);
+    assert.match(draft.report.text,/3 unfilled/);
+  }
   assert.ok(!run(asked.days[date],'peer','auto','06:00').day.assignments.some(a=>a.staffId==='C'));
   for (const action of ['withdraw','decline','accept']) {
     const reply={date,id:request.id,action,...(action==='decline'?{reason:'Unavailable'}:{})};
@@ -641,4 +647,77 @@ test('dates without an active absence still reject malformed effective lessons',
       assert.throws(()=>deriveDemands([row,{...row,...invalid}],absences),/Invalid effective lesson/);
   }
   assert.equal(deriveDemands([row],[{staffId:'staff',periods:[2]}]).length,1);
+});
+for (const clock of ['06:00','05:45','00:15']) test('two peer clocks and an unfilled late reply · '+clock,async()=>{
+  const {exchangeAction,exchangeView,withPeerReservations}=await import('../server/roster-exchange.mjs');
+  const {releaseDueHolds}=await import('../public/roster-peer-clock.js');
+  const day=dayPlan();
+  if (clock!=='06:00') day.policy.peerCutoff=clock;
+  day.staff[2].quota=0;
+  const data={days:{[date]:day}};
+  const starts={1:'07:30'},boundary=Date.parse(date+'T'+clock+':00+08:00');
+  const contacts=day.staff.map(({id})=>({id,email:id.toLowerCase()+'@gsps.edu.sg'}));
+  const [asker,,recipient]=contacts;
+  const view=(data,actor,now)=>exchangeView(data,contacts,actor,starts,now)[date];
+  const block=view(data,asker,boundary-1).blocks[0];
+  assert.equal(block.reserveUntil,boundary);
+  const ask=(data,now)=>exchangeAction(data,contacts,asker,{date,id:block.id,action:'ask',recipientId:'C'},starts,now);
+  const early=ask(data,boundary-1);
+  const request=early.exchange.requests[0];
+  assert.equal(request.reserveUntil,boundary);
+  assert.equal(view(early,recipient,boundary-1).requests[0].reserveUntil,boundary);
+  for (const status of [{schoolDay:false},{verified:false}]) {
+    const closed={...early,days:{[date]:{...early.days[date],...status}}};
+    assert.equal(withPeerReservations(closed,starts,boundary-1).days[date].peerReservations,undefined);
+    assert.throws(()=>ask(closed,boundary),/unavailable|Refresh/);
+  }
+  const first=early.days[date];
+  assert.equal(first.peerReservations[0].holds.length,3);
+  const before=run(first,'before','auto','early');
+  assert.deepEqual(before.day.assignments,[]);
+  assert.match(before.report.text,/pending-peer/);
+  const accepted=(data,now)=>exchangeAction(data,contacts,recipient,
+    {date,id:data.exchange.requests[0].id,action:'accept'},starts,now);
+  const released=withPeerReservations(early,starts,boundary);
+  assert.deepEqual(releaseDueHolds(first,boundary),released.days[date]);
+  assert.equal(released.days[date].peerReservations,undefined);
+  assert.equal(view(released,recipient,boundary).requests[0].status,'pending');
+  const late=ask(data,boundary);
+  assert.equal(late.days[date].peerReservations,undefined);
+  const assigned=run(released.days[date],'after','auto','now').day;
+  assert.ok(assigned.assignments.length);
+  const changed={...released,days:{[date]:assigned}};
+  assert.throws(()=>accepted(changed,boundary+1),/expired/);
+  assert.throws(()=>ask({...data,days:{[date]:assigned}},boundary),/unavailable/);
+  for (const [offer,at] of [[early,boundary-1],[released,boundary],[late,boundary+1]]) {
+    const agreed=accepted(offer,at);
+    assert.equal(agreed.days[date].peerReservations,undefined);
+    for (const mode of ['auto','fill-only']) {
+      const result=run(agreed.days[date],'accepted',mode,'after cutoff');
+      assert.deepEqual(result.day.assignments.map(a=>[a.staffId,a.origin]),Array(3).fill(['C','peer']));
+      const state=schedule(result.day);
+      const {manualLoad}=await import('../public/suite-roster-engine.js');
+      assert.equal(manualLoad(state.staff[2],state.assignments,day.policy).remaining,-3);
+    }
+  }
+  assert.throws(()=>accepted(late,late.exchange.requests[0].expiresAt),/expired/);
+  const revised=structuredClone(late);
+  revised.days[date].policy.peerCutoff='07:10';
+  assert.equal(withPeerReservations(revised,starts,boundary+2).days[date].peerReservations,undefined);
+});
+
+test('peer cutoff validates wall time and holds a prior automatic fallback only once',async()=>{
+  for (const peerCutoff of ['25:00','24:00','6:00','06:60',600,'06:00Z',null])
+    assert.throws(()=>validatePolicy({...defaultPolicy(),peerCutoff}),/cutoff/);
+  const day=dayPlan();
+  const id=schedule(day).demands[1].id;
+  day.assignments=[{demandId:id,staffId:'B',origin:'automatic'}];
+  day.peerReservations=[{staffId:'C',periods:[2],status:'pending',
+    holds:[{demandId:id,period:2,until:Date.parse(date+'T06:00:00+08:00')}]}];
+  for (const mode of ['auto','fill-only']) {
+    const result=runEngine(schedule(day,'held'),day.policy,{mode});
+    assert.equal(result.retained.filter(a=>a.demandId===id).length,1);
+    assert.equal(result.unresolved.some(a=>a.demandId===id),false);
+    assert.equal(result.assignments.some(a=>a.demandId===id),false);
+  }
 });

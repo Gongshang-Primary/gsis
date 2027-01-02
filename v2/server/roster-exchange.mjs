@@ -1,3 +1,4 @@
+import { reserveUntil } from '../public/roster-peer-clock.js';
 import { reportNoteLimit, validReportNote } from '../public/roster-report-size.js';
 // Only school accounts uniquely linked to a roster staff ID can act for it.
 // Keep personal instructions out of public rows, run reports and Drive exports.
@@ -78,13 +79,16 @@ export function releaseLessonCover(exchange, prior, revised, row, selected, affe
   return retireLessons(exchange,prior,revised,row,selected,affected,now,blocks);
 }
 
-function open(data, date, block, now) {
+function open(data, date, block, now, request) {
   if (!block || !Number.isFinite(block.at) || now >= block.at || data.visibility?.[date]) return false;
+  const day=data.days?.[date];
+  if (!day || day.schoolDay===false || day.verified===false) return false;
+  const released=now>=reserveUntil(day,block.at,request);
   return block.rows.every(
     (d) =>
       !block.state.startedPeriods.includes(d.period) &&
       !block.state.manualNoCover.includes(d.id) && !block.state.manualBlank?.includes(d.id) &&
-      !block.state.assignments.some((a) => a.demandId === d.id && (a.origin !== 'automatic' || a.protected)),
+      !block.state.assignments.some((a) => a.demandId === d.id && (released || a.origin !== 'automatic' || a.protected)),
   );
 }
 function eligible(block, id) {
@@ -201,16 +205,17 @@ function status(data, r, now, starts, available, project, people, view) {
   if (r.expiresAt != null && (!Number.isFinite(r.expiresAt) || now >= r.expiresAt)) return 'expired';
   const b = (available || blocks(day, r.from, starts, null, project)).find((x) => sameBlock(r,x));
   if (r.time !== undefined && r.time !== b?.time) return 'expired';
-  if (!open(data, r.date, b, now) || !eligible(b, r.to)) return 'expired';
+  if (!open(data, r.date, b, now, r) || !eligible(b, r.to)) return 'expired';
   if (view) {
     // Older requests can lack a saved cutoff. The first live bell still applies.
     view.expiresAt = Math.min(r.expiresAt ?? b.at, b.at);
+    view.reserveUntil=reserveUntil(day,b.at,r);
     view.reliefCharge = b.rows.length;
   }
   return 'pending';
 }
 
-// A dated request reserves the recipient's time while a response is possible.
+// Reserve the lesson and colleague together only until the duty cutoff.
 // Rebuild from live rows and the server clock. Never trust a prior projection.
 export function withPeerReservations(data, starts, now = Date.now(), project = unchanged, pendingDemands) {
   const days = { ...data.days };
@@ -225,7 +230,7 @@ export function withPeerReservations(data, starts, now = Date.now(), project = u
   for (const r of data.exchange?.requests || []) {
     const day = days[r.date];
     if (!day || r.status !== 'pending' || r.date < today || data.visibility?.[r.date] ||
-        (r.expiresAt != null && now >= r.expiresAt)) continue;
+        now>=reserveUntil(day,r.expiresAt ?? Number.MAX_SAFE_INTEGER,r)) continue;
     if (!cache.has(r.date)) cache.set(r.date, { state: peerSchedule(day,project), blocks: new Map(), claims: new Map() });
     const entry = cache.get(r.date);
     if (!entry.blocks.has(r.from)) entry.blocks.set(r.from, blocks(day, r.from, starts, entry.state));
@@ -233,16 +238,18 @@ export function withPeerReservations(data, starts, now = Date.now(), project = u
     if ((r.proposalId || r.fromEmail) && project.profiles) people ??= directory(project.profiles()).people;
     if (status(data, r, now, starts, available, project, people) !== 'pending') continue;
     const block = available.find((b) => b.id === r.block);
-    if (!entry.claims.has(r.to)) entry.claims.set(r.to, new Set());
+    const until=reserveUntil(day,block.at,r);
+    if (now>=until) continue;
+    if (!entry.claims.has(r.to)) entry.claims.set(r.to, []);
     for (const row of block.rows) {
       pendingDemands?.add(row.id);
-      entry.claims.get(r.to).add(row.period);
+      entry.claims.get(r.to).push({demandId:row.id,period:row.period,until});
     }
   }
   for (const [date, { claims }] of cache) {
     if (!claims.size) continue;
-    const peerReservations = [...claims].map(([staffId, periods]) => ({
-      staffId, periods: [...periods].sort((a,b) => a-b), status: 'pending',
+    const peerReservations = [...claims].map(([staffId, holds]) => ({
+      staffId, periods: [...new Set(holds.map(h=>h.period))].sort((a,b) => a-b), status: 'pending',holds,
     }));
     days[date] = { ...days[date], peerReservations };
     changed = true;
@@ -250,9 +257,10 @@ export function withPeerReservations(data, starts, now = Date.now(), project = u
   return changed ? { ...data, days } : data;
 }
 
-function reserved(day, block, recipient) {
-  return day.peerReservations?.some((r) =>
-    r.staffId === recipient && block.rows.some((row) => r.periods.includes(row.period)));
+function reserved(day, block, recipient,now) {
+  return day.peerReservations?.some(r=>r.staffId===recipient &&
+    block.rows.some(row=>r.holds ? r.holds.some(h=>h.period===row.period && now<h.until) :
+      r.periods.includes(row.period)));
 }
 function sameAbsence(day, proposal) {
   return !proposal.retiredAt && day?.absences.some(a => a.id === proposal.absenceId && a.staff === proposal.from &&
@@ -311,7 +319,7 @@ function proposalState(data, proposal, block, people, now, starts, project) {
   if (!report)
     return result('changed','The original absence changed or was cancelled.');
   if (!open(data,date,block,now)) return result('closed','The period has started or the roster is published.');
-  if (reserved(day,block,to) || pendingFor(data,date,block,now,starts,project,people))
+  if (reserved(day,block,to,now) || pendingFor(data,date,block,now,starts,project,people))
     return result('reserved','Another cover request is pending.');
   const person = block.state.staff.find(p=>p.staffId===to);
   if (!person?.eo || !person.available.includes(period) ||
@@ -403,11 +411,12 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
           const choices =
             open(data, date, b, now) && !pending
               ? day.staff
-                  .filter((p) => p.id !== me && people.has(p.id) && eligible(b, p.id) && !reserved(day, b, p.id))
+                  .filter((p) => p.id !== me && people.has(p.id) && eligible(b, p.id) && !reserved(day, b, p.id,now))
                   .map(({ id, name }) => ({ id, name }))
               : [];
           return {
             id: b.id,
+            reserveUntil:reserveUntil(day,b.at),
             label: b.label,
             venue: b.rows[0].venueId || '', time:b.time,
             instruction: notes.find((n) => n.date === date && sameBlock(n,b))?.text || '',
@@ -428,6 +437,7 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
         block.rows[0].id===item.demandId && matchesReviewedLesson(item,block.rows[0]);
       proposals.push({
         id:item.id, reportId:item.reportId, period:item.period, combine:item.combine,
+        ...(block && !item.combine && {reserveUntil:reserveUntil(day,block.at)}),
         fromName:item.fromName, toName:item.toName, label:item.label, at:item.at, atConfirmation:item.atConfirmation,
         venue:requestedVenue(item), time:block && sameBlock(item,block) ? block.time : '',
         ...(item.combineDetails ? {colleagueLesson:combinationLabel(item.combineDetails)} : {}),
@@ -455,7 +465,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       'This proposal is unavailable. Refresh and review the period.');
     const request = {
       id:crypto.randomUUID(),proposalId:id,date,at:new Date(now).toISOString(),block:block.id,
-      label:block.label,time:block.time,bindings:block.bindings,rows:block.rows.map(d=>d.id),status:'pending',expiresAt:block.at,
+      label:block.label,time:block.time,bindings:block.bindings,rows:block.rows.map(d=>d.id),status:'pending',expiresAt:block.at,reserveUntil:reserveUntil(day,block.at),
       from:proposal.from,fromName:proposal.fromName,to:proposal.staffId,toName:proposal.toName,
     };
     return withPeerReservations({...data,exchange:{...data.exchange,
@@ -501,7 +511,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       open(data, date, b, now) &&
         recipientId !== me &&
         people.has(recipientId) &&
-        eligible(b, recipientId) && !reserved(day, b, recipientId),
+        eligible(b, recipientId) && !reserved(day, b, recipientId,now),
       'This colleague or lesson is unavailable.',
     );
     requireThat(
@@ -526,7 +536,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
           ...(!record.proposalId ? {fromEmail:user.email, toEmail:people.get(recipientId).email} : {}),
           to: recipientId,
           toName: day.staff.find((p) => p.id === recipientId).name,
-          expiresAt: b.at,
+          expiresAt: b.at,reserveUntil:reserveUntil(day,b.at),
         }),
       },
     }, starts, now, project);

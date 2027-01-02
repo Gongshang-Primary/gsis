@@ -314,6 +314,8 @@ export function snapshot(day, runId = 'preview') {
   requireThat(Array.isArray(peerReservations) && peerReservations.length <= 2000 &&
     peerReservations.every((r) => staffIds.has(r.staffId) && r.status === 'pending' &&
       Array.isArray(r.periods) && r.periods.length > 0 && r.periods.length <= 40 &&
+      (r.holds===undefined || (Array.isArray(r.holds) && r.holds.every(h=>
+        typeof h.demandId==='string' && Number.isSafeInteger(h.until) && r.periods.includes(h.period)))) &&
       r.periods.every((p) => Number.isInteger(p) && p >= 0 && p < 40)), 'Check pending peer requests.');
   return {
     schemaVersion: 1,

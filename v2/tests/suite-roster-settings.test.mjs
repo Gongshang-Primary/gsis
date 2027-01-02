@@ -75,6 +75,8 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await field('Daily capacity').uncheck();
   await click('Move Daily capacity down');
   await click('System rules');
+  assert.equal(await field('Reservation cutoff in Singapore').inputValue(),'06:00');
+  await field('Reservation cutoff in Singapore').fill('05:45');
   const required=dialog.getByRole('group',{name:'Relief periods'});
   assert.equal(await required.getByRole('checkbox').count(),17);
   assert.equal(await required.getByLabel('P0',{exact:true}).isChecked(),true);
@@ -89,6 +91,7 @@ test('Roster config moves groups, preserves disabled priorities and applies defa
   await dialog.locator('.roster-rule').last().getByLabel('P8', { exact: true }).check();
   await confirm();
   const { policy } = doc;
+  assert.equal(policy.peerCutoff,'05:45');
   assert.deepEqual(policy.reliefPeriods,[0,1,2,3,4,5,6,7,9,10,11,12]);
   assert.deepEqual(policy.layers[3].groups, ['HOD']);
   assert.ok(policy.layers[1].groups.includes('UT'));

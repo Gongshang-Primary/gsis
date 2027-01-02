@@ -37,7 +37,7 @@ async function open(page, waDuties, rollover=false, exchange={}) {
 for (const screen of ['Duties','Lesson cover']) test(screen+' expires a cover request at the first bell without losing an open reply',async({page})=>{
   const expiresAt=Date.parse(monday+'T08:00:00+08:00');
   const request={id:'incoming',label:'P2 to P3 · Math',time:'08:00 to 09:00',venue:'Hall',from:'Colleague',to:'Me',
-    incoming:true,status:'pending',expiresAt,reliefCharge:2};
+    incoming:true,status:'pending',expiresAt,reserveUntil:Date.parse(monday+'T06:00:00+08:00'),reliefCharge:2};
   const outgoing={...request,id:'outgoing',incoming:false,mine:true,from:'Me',to:'Another teacher'};
   await open(page,{},true,{[monday]:{requests:[request,outgoing]}});
   if(screen==='Lesson cover') await page.getByRole('button',{name:'Lesson cover',exact:true}).click();
@@ -49,6 +49,11 @@ for (const screen of ['Duties','Lesson cover']) test(screen+' expires a cover re
   const dialog=page.getByRole('dialog');
   await expect(dialog).toContainText('2 R');
   await expect(dialog).toContainText('08:00');
+  await expect(dialog).toContainText(/Held from Auto until .*06:00/);
+  await page.clock.fastForward(request.reserveUntil-await page.evaluate(()=>Date.now()));
+  await expect(dialog).toContainText('No hold on Auto');
+  await expect(dialog.getByRole('button',{name:'Accept'})).toBeEnabled();
+  await expect(page.getByText(/No hold on Auto/)).toHaveCount(3);
   await dialog.getByRole('button',{name:'Cancel'}).click();
   await button('Decline').click();
   await dialog.getByLabel('Reason for declining').fill('Keep my draft');
