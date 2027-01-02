@@ -1,4 +1,5 @@
 import { clearSession } from './session-guard.js';
+import {inReview} from './roster-review-scope.js';
 import { schedule } from './suite-roster-policy.js';
 
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -45,7 +46,7 @@ export function rebaseChoice(base, draft, fresh, {date,id}) {
 export function applyPeerUpdates(ctx, updates) {
   let changed=false;
   for (const [date,patch] of Object.entries(updates || {})) {
-    if (ctx.brief && date!==ctx.data.reviewDate) continue;
+    if (ctx.brief && !inReview(ctx.data,date)) continue;
     const prior=ctx.data.days?.[date];
     if (prior && Array.isArray(patch.reservations)) {
       const day={...prior};
@@ -106,12 +107,14 @@ export function liveRoster(ctx,api,current) {
     let queueAfterLoad=false;
     try {
       const brief=!!ctx.brief, reviewDate=brief ? ctx.data.reviewDate : undefined;
+      const reviewUntil=brief ? ctx.data.reviewUntil : undefined;
       const state=await api('updates',{expectedActor:ctx.user.email,expectedRole:ctx.user.role,
-        revision:ctx.revision,brief:!!ctx.brief,reviewDate});
+        revision:ctx.revision,brief:!!ctx.brief,reviewDate,reviewUntil});
       if (state.user.email!==ctx.user.email || state.user.role!==ctx.user.role) return clearSession();
       if (state.revision<=ctx.revision || !ready()) return;
       if (brief!==!!ctx.brief || reviewDate!==(ctx.brief ? ctx.data.reviewDate : undefined) ||
-          (state.brief && (!ctx.brief || state.data?.reviewDate!==ctx.data.reviewDate))) {
+          reviewUntil!==(ctx.brief ? ctx.data.reviewUntil : undefined) ||
+          (state.brief && (!ctx.brief || state.data?.reviewDate!==reviewDate || state.data?.reviewUntil!==reviewUntil))) {
         queueAfterLoad=true;
         return;
       }

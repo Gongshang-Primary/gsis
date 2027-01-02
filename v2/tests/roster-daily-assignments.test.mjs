@@ -61,6 +61,18 @@ test('off duty Power sees only public fields and never infers private details fr
   assert.equal(dailyAssignments(ctx,date),null);
 });
 
+test('Range review includes both boundaries and rechecks duty on each day',()=>{
+  const ctx=context('power');
+  ctx.data.reviewDate=date;
+  ctx.data.reviewUntil=later;
+  ctx.data.days[later]={...ctx.data.days[date],date:later};
+  assert.equal(dailyAssignments(ctx,date).draft,null);
+  assert.equal(dailyAssignments(ctx,later).draft.length,3);
+  assert.equal(dailyAssignments(ctx,'2099-01-07'),null);
+  delete ctx.data.onDuty[later];
+  assert.equal(dailyAssignments(ctx,later),null);
+});
+
 test('single date brief review checks publication status and never borrows a neighbouring date',()=>{
   const ctx=context('power');
   delete ctx.data.visibility;

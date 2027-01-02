@@ -379,6 +379,28 @@ export function reportIndex(sql,reader=null) {
       },
     },
     publishedDates: index.published,
+    review(from,until=from) {
+      const allowed=date=>reader.role==='admin' || index.other.onDuty?.[date]?.includes(reader.email);
+      const selected=date=>from<=date && date<=until;
+      const days=index.days.filter(date=>selected(date) && allowed(date));
+      const published=index.published.filter(date=>selected(date) && (allowed(date) || index.other.visibility?.[date]===true));
+      const parts=[...days.map(date=>'day/'+date),...published.map(date=>'publish/'+date)];
+      const records=new Map();
+      // Stay within the SQLite parameter limit while reading all requested dates.
+      for(let i=0;i<parts.length;i+=80)readChunks(sql,records,parts.slice(i,i+80));
+      function dated(dates,prefix) {
+        return Object.fromEntries(dates.map(date=>{
+          const rows=records.get(prefix+date);
+          if(!rows)throw Error('Incomplete Roster storage.');
+          return [date,JSON.parse(rows.join(''))];
+        }));
+      }
+      const drafts=dated(days,'day/');
+      appliedDates(sql,drafts);
+      const archive=index.noticeIndex?.latest ? Object.values(index.noticeIndex.latest) : readRoster(sql).archive;
+      return {days:drafts,published:dated(published,'publish/'),archive,onDuty:index.other.onDuty,
+        visibility:index.other.visibility,exchange:index.other.exchange};
+    },
     // A lineup still needs every missing duty date. Older manifests retain
     // the original dashboard behaviour until the next complete write.
     get schoolDates() {

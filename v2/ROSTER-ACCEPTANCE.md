@@ -652,3 +652,10 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 
 1. Park one three period lesson with two teachers. Place two periods for one person at P8 and P9 before the first save. Repeat for both teachers as a team and in reverse period order.
 2. Reopen and verify all six original links. Compare each original period with its actual destination. A simultaneous teaching team stays together. A missing anchor, conflicting split or mismatched member must not create a transfer by row order.
+
+## Absences across selected dates
+
+1. Open Absences by Date from home on a school with 187 dates. Choose two dates. Verify the range review returns both authorised days and the same assignments as the annual editor. The full editor opens only when requested.
+2. Select an officer on duty for the first day only. Review each endpoint and one outside the range. No second private draft, hidden publication or private hours should be available to that officer.
+3. In a synthetic plan interrupt the response after a second day confirmation. Verify a single save, an original decision check, recovery of both dates and no change to the first day. Narrow the range and verify late responses cannot replace the active view.
+4. Confirm a private update for a selected date appears while an unselected date does not. On a duty change reread the scoped projection. Verify the range itself cannot be posted as a full timetable.

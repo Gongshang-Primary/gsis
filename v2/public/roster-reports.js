@@ -48,7 +48,7 @@ export function reporter(ctx, api) {
       request = structuredClone({
         requestId: crypto.randomUUID(), revision: ctx.revision, expectedActor: email,
         expectedRole: role,
-        ...(ctx.brief && {brief:true,reportReviewDate:ctx.data.reviewDate}),
+        ...(ctx.brief && {brief:true,reportReviewDate:ctx.data.reviewDate,reportReviewUntil:ctx.data.reviewUntil}),
         ...(absenceEntry.periods && ctx.periodStarts &&
           {reviewedHours:selectedHours(absenceEntry.periods,ctx.periodStarts)}),
         absenceEntry, before: absenceEntry.ids

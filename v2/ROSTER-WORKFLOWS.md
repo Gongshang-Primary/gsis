@@ -24,6 +24,7 @@ In an open form, narrowing and restoring the dates retains matching notes and pr
    * Inspect workload, class point of view, relief Excel, unpublished changes and teacher visibility separately. Verify queued actions, stale candidate refresh and cancellation.
 4. **Daily Notify** → check current draft and publication → quiet mode → teacher visibility → all versus affected recipients → acknowledgements → delivery review. Inspect retry and partial failure separately. No live sends.
 5. **Absences by Date** → date range → Absent Teachers or Relief Assignments → selected date → review and export. V2 label is Manage school-wide absences.
+   * When opening from Home, only the selected dates are requested for review. Each date uses its own duty permissions. A later confirmation still affects only the chosen day. Open Assign Relief for the full editor.
 6. **Manage Ad-hoc relief** → existing contact or new contact → whole day or individual periods → add or update for day → edit or remove → private duties link → contact review. Check expired access without copying links into evidence.
 7. **Stapler** → Suspended Timetable Advance PLannER → refresh dates → check saved and confirmed revisions independently, access, editing availability, plan title and past view. Check baseline derived and blank standalone creation separately.
    * Staff → select date → choose SMC sponsor → request access → pending. SMC → requests → approve or reject → optional comment → confirm. Verify the grant applies to one date and a different date stays restricted.

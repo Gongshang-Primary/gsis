@@ -123,7 +123,7 @@ async function harness(page,{socket=false,incoming=false,confirmed=false,dropDec
     report:(user,body)=>suite.run('roster','report',user,{expectedActor:user.email,expectedRole:user.role,requestId:crypto.randomUUID(),...body})};
 }
 
-test('Dated Absences deep link confirms from one date, then loads the full editor before a date range',async({page})=>{
+test('Dated Absences confirms from one date, then reads a range without opening the annual editor',async({page})=>{
   const f=await harness(page);
   try {
     await page.goto(opener+'#absencesByDate');
@@ -139,7 +139,8 @@ test('Dated Absences deep link confirms from one date, then loads the full edito
     await page.getByLabel('End date',{exact:true}).fill(second);
     await page.getByRole('button',{name:'Apply dates'}).click();
     await expect(page.locator('tbody tr')).toHaveCount(2);
-    expect(f.traffic.at(-1).action).toBe('state');
+    expect(f.traffic.at(-1)).toMatchObject({action:'review',body:{reviewDate:first,reviewUntil:second}});
+    expect(f.traffic.some(r=>r.action==='state')).toBeFalsy();
     expect(f.errors).toEqual([]);
   } finally { f.close(); }
 });
@@ -756,6 +757,31 @@ for (const choice of ['Accept','Decline']) test('lost decision · '+choice+' che
     expect(checks[0].body).toEqual(checks[1].body);
     expect(JSON.stringify(checks)).not.toContain('Private synthetic reason');
     expect(f.read().days[first].assignments).toHaveLength(choice==='Accept'?2:0);
+    expect(f.errors).toEqual([]);
+  } finally { f.close(); }
+});
+
+test('lost decision · a later date is confirmed once and restores the same two day review',async({page})=>{
+  const f=await harness(page,{dropDecision:true});
+  try {
+    await page.goto(opener+'#absencesByDate');
+    await page.getByLabel('End date',{exact:true}).fill(second);
+    await page.getByRole('button',{name:'Apply dates'}).click();
+    await page.locator('summary[aria-label^="Actions for '+second+'"]').click();
+    await page.getByRole('button',{name:'Review timetable relief'}).click();
+    await page.getByRole('button',{name:'Confirm relief periods'}).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('#status')).toContainText('Earlier relief confirmation saved');
+    expect(f.traffic.map(r=>r.action)).toEqual(['start','review','review','save','decision-check','review']);
+    for(const req of [f.traffic[2],f.traffic[3],f.traffic.at(-1)])
+      expect(req.body).toMatchObject({reviewDate:first,reviewUntil:second});
+    expect(f.read().days[first].absences).toHaveLength(0);
+    expect(f.read().days[second].absences).toHaveLength(1);
+    await expect(page.locator('tbody tr')).toHaveCount(2);
+    await page.getByLabel('End date',{exact:true}).fill(first);
+    await page.getByRole('button',{name:'Apply dates'}).click();
+    await expect(page.locator('tbody tr')).toHaveCount(1);
+    expect(f.traffic.at(-1).body.reviewUntil).toBeUndefined();
     expect(f.errors).toEqual([]);
   } finally { f.close(); }
 });

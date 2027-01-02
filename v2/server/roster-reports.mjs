@@ -31,7 +31,7 @@ export function reportAbsence(sql, user, body, revision) {
   if (!uuid(requestId) || !input || typeof input !== 'object' ||
       !Number.isSafeInteger(base) || base < 0 || base > revision)
     throw new Problem('Reload your absence form.', 409);
-  const scope=body.brief ? {brief:true,reviewDate:body.reportReviewDate} : {};
+  const scope=body.brief ? {brief:true,reviewDate:body.reportReviewDate,reviewUntil:body.reportReviewUntil} : {};
   const index = reportIndex(sql,user);
   const previous = index.data;
   const visibleRows = data => view(data, user).absenceCalendar || [];
