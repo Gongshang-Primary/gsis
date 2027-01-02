@@ -168,3 +168,9 @@ In the officer comparison, a uniquely matched replacement with identical lesson 
 In My Relief Duties choose **View earlier Google history (read only)**. Official Roster opens in a new tab and checks the existing account. The archive starts with My relief history. Its coverage notice determines the cutoff. Choose **My Calculations** for earlier figures or **Statistics · SMC / Admin** for an authorised date range. The same route is in V2 under **My calculations** and **Statistics → Data coverage**.
 
 Keep the Google archive, newer official Roster dates and V2 publications separate. A gap in one source does not establish zero duties. Opening a link does not import balances or change availability.
+
+## Undo in the original planner
+
+Use **Undo** or **Redo** for each change while the grids are open. If Undo returns to the saved revision, you can review a published link again without saving a duplicate. On a new plan, save the first revision before confirming.
+
+If you opened a local draft, Undo keeps the changes you brought into the planner. On returning to **Plan management**, you can undo the unsaved changes from one visit together. A new edit replaces any earlier Redo choice. Saving online starts a fresh history.

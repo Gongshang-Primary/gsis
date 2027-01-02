@@ -2108,6 +2108,68 @@ test('Original STAPLER moves the same card through both grids and the Pit and co
   } finally {model.db.close();}
 });
 
+for (const priorEdit of [false,true]) test('Original STAPLER Undo back to '+(priorEdit?'a reopened draft':'the saved plan'),async({page})=>{
+  page.on('dialog',dialog=>dialog.accept());
+  const model=school([],true);
+  model.writes=[];
+  model.tabKey=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+  const recovered=()=>page.evaluate(()=>JSON.stringify(sessionStorage).includes('gsis.stapler.recovery'));
+  try {
+    model.sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({teachers:[
+      {id:'row',staffId:'private_artist',ttbName:'Art teacher',status:'Deploy'},
+    ]}));
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const button=name=>frame.getByRole('button',{name,exact:true});
+    const press=name=>button(name).click();
+    const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    await press('Save to online');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft');
+    if (priorEdit) {
+      await cell(0).locator('[data-tile]').click();
+      await cell(2).click();
+      await press('Plan management');
+      await click('Open STAPLER');
+      await expect(cell(2)).toContainText('Math');
+    }
+    const pick=async()=>{
+      await press('Add teacher');
+      const input=frame.locator('[data-add-teacher-picker] [data-teacher-search]');
+      await input.fill('Art');
+      await input.press('ArrowDown');
+      await input.press('Enter');
+      await expect(input).toHaveValue('Art teacher');
+    };
+    await pick();
+    await press('Add selected teacher');
+    for (let i=0;i<2;i++) {
+      if (i) await press('Redo');
+      await expect(frame.locator('[data-pane=teacher]')).toContainText('Art teacher');
+      await expect.poll(recovered).toBe(true);
+      await press('Undo');
+      await expect(frame.locator('[data-pane=teacher]')).not.toContainText('Art teacher');
+      await expect(cell(priorEdit?2:0)).toContainText('Math');
+      await expect(button('Save to online')).toBeEnabled({enabled:priorEdit});
+      await expect(button('Confirm')).toBeEnabled({enabled:!priorEdit});
+      await expect(frame.locator('[data-stapler-message]')).toContainText(
+        priorEdit?'Save when ready.':'Back to the saved revision.');
+      await expect.poll(recovered).toBe(priorEdit);
+    }
+    await press('Plan management');
+    const unsaved=page.getByText('Unsaved changes. Preview before saving.',{exact:true});
+    await expect(unsaved).toHaveCount(priorEdit?1:0);
+    await click('Open STAPLER');
+    await expect(cell(priorEdit?2:0)).toContainText('Math');
+    await pick();
+    await expect(button('Review published link')).toHaveCount(priorEdit?0:1);
+    expect(model.writes).toEqual(['save']);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
 for (const existing of [false,true]) test('Original STAPLER reviews a published teacher and keeps existing cards · '+existing,async({page})=>{
   const model=school([],true);
   const plan=(action,extra={})=>model.request(admin,'stapler',{action,date,...extra});
@@ -3281,6 +3343,79 @@ test('Whole cohort movement keeps the displaced original lesson visible in both 
     expect(model.read().days[date].lessons[0].periods).toBe('5');
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
+});
+
+test('Plan management undoes one original STAPLER visit and discards an older redo branch',async({page})=>{
+  const model=school();
+  model.writes=[];
+  try {
+    const {click,edit}=await open(page,model,admin);
+    await startInManagement(page);
+    const cell=p=>page.getByRole('table',{name:'Classes timetable'}).getByRole('cell',{name:'4A P'+p,exact:true});
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const slot=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    const redo=page.getByRole('button',{name:'Redo',exact:true});
+    const move=async()=>{
+      await click('Open STAPLER');
+      for (const n of [1,2]) {
+        await slot(n-1).locator('[data-tile]').dragTo(slot(n));
+        await expect(slot(n).locator('[data-tile]')).toHaveCount(1);
+      }
+      await frame.getByRole('button',{name:'Plan management'}).click();
+      await expect(redo).toBeDisabled();
+    };
+    await edit('Art');
+    await click('Undo');
+    await expect(redo).toBeEnabled();
+    await move();
+    await expect(cell(2)).toContainText('Math');
+    await click('Undo');
+    await expect(cell(0)).toContainText('Math');
+    await click('Redo');
+    await expect(cell(2)).toContainText('Math');
+    await click('Undo');
+    await edit('Music');
+    await move();
+    await expect(cell(2)).toContainText('Music');
+    await click('Undo');
+    await expect(cell(0)).toContainText('Music');
+    await click('Undo');
+    await expect(cell(0)).toContainText('Math');
+    expect(model.writes).toEqual([]);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
+test('Original STAPLER can undo to the starting plan during a lock renewal',async({page})=>{
+  const model=school();
+  let resume;
+  try {
+    model.writes=[];
+    model.delayRenewal=()=>new Promise(resolve=>{resume=resolve;});
+    await page.clock.install();
+    const {click}=await open(page,model,admin);
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const cell=n=>frame.locator('[data-pane=teacher] tbody tr').first().locator('[data-period="'+n+'"]');
+    await cell(0).locator('[data-tile]').click();
+    await cell(2).click();
+    await expect(cell(2)).toContainText('Math');
+    await page.clock.fastForward(45001);
+    await expect.poll(()=>!!resume).toBe(true);
+    await frame.getByRole('button',{name:'Undo',exact:true}).click();
+    await expect(cell(0)).toContainText('Math');
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Back to the starting plan.');
+    const reply=page.waitForResponse(r=>r.url().endsWith('/api/stapler') && r.request().postDataJSON().action==='renew');
+    resume();
+    await reply;
+    await expect(frame.locator('[data-save]')).toBeEnabled();
+    await expect(frame.locator('[data-confirm]')).toBeDisabled();
+    await frame.getByRole('button',{name:'Plan management'}).click();
+    await expect(page.locator('main')).not.toContainText('Unsaved changes.');
+    expect(model.writes).toEqual([]);
+    expect(model.errors).toEqual([]);
+  } finally {resume?.();model.db.close();}
 });
 
 test('Expiry releases a renewed server lock before its reply and preserves the replacement session',async({page})=>{

@@ -859,6 +859,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         (!mine() || cache.get(key).version!==state.version)))
         throw Error('Check the recovered draft and current version in Plan management first.');
       const read=()=>state && ({...state,starts:state.starts ?? schoolStarts(ctx),canEdit:mine()});
+      // The original editor keeps its own per-command history. Management
+      // can undo a visit as one step, up to the next successful online save.
+      let entry;
       const panel=classic=editor({
         page,live,admin:role==='admin',read,pending:()=>cache.get(key),
         week:role==='admin' ? input=>{
@@ -882,8 +885,25 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
             throw error;
           }
         },
+        resetDraft() {
+          if (!live() || panel!==classic || !mine() || interrupted || !entry || (busy && busy.action!=='renew'))
+            throw Error('Editing stopped. Check the current draft in Plan management.');
+          const {prior,history}=entry;
+          if (prior.clean) {
+            clearDraft(true);
+            tell('');
+          } else put(prior.lessons,prior.classImport,false);
+          undo=history;
+          entry=undefined;
+          return recoveryIssue;
+        },
         retain(lessons,setup) {
-          if(!live() || !mine() || interrupted) throw Error('Editing stopped. Check the current draft in Plan management.');
+          if(!live() || panel!==classic || !mine() || interrupted) throw Error('Editing stopped. Check the current draft in Plan management.');
+          if (!entry) {
+            entry={prior:snapshot(),history:undo};
+            undo=[...undo.slice(-29),entry.prior];
+            redo=[];
+          }
           put(lessons,setup,false);
           return recoveryIssue;
         },
@@ -928,6 +948,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           } else if (action!=='confirm' || changed() || !await call('confirm',guard)) {
             throw Error(notice.textContent || 'Check the saved plan before confirming.');
           }
+          entry=undefined;
           return true;
         },
       });

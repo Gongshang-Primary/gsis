@@ -44,6 +44,8 @@ function workspace(source,bridge) {
   replace('function drawMeta(s){if(!live(s))return;', 'function drawMeta(s){if(!live(s))return;drawSelection(s);');
   replace("else if(e.key==='Escape'){s.selected=null;drawTables(s);}",
     "else if(e.key==='Escape'&&s.selected){e.preventDefault();clearSelection(s);}");
+  replace("'Change undone. Save when ready.'",
+    "s.dirty?'Change undone. Save when ready.':s.data.staplerRevision?'Change undone. Back to the saved revision.':'Change undone. Back to the starting plan.'");
   replace('Baseline is available for comparison.', 'Starting day timetable available for comparison.');
   replace('Baseline comparison does not change the intended timetable. Original card provenance stays with the plan.',
     'Grey cards show the starting timetable. Later uploads do not change it. Compare lesson cells here. Review relief, suspensions and recess separately.');
