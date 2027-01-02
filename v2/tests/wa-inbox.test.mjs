@@ -100,13 +100,23 @@ function fixture(t) {
     send = () => {
       throw Error('Unexpected network request.');
     },
-  ) =>
-    whatsapp(
+  ) => {
+    const selected = values.phone ?? phone;
+    const review = {};
+    // Existing single officer cases review the latest data at call time.
+    // Explicit snapshots below exercise two reviewers and delayed requests.
+    if (['Reply', 'Resolve', 'Assign', 'Archive', 'Unarchive', 'Remove'].includes(operation)) {
+      review.actionCount = [...sql.exec('SELECT COUNT(*) AS n FROM wa_actions WHERE phone=?', selected)][0].n;
+      if (operation === 'Reply')
+        review.through = [...sql.exec('SELECT lastId FROM wa_threads WHERE phone=?', selected)][0]?.lastId;
+    }
+    return whatsapp(
       school,
       user,
-      { expectedActor: user.email, operation: 'inbox' + operation, phone, ...values },
+      { expectedActor: user.email, operation: 'inbox' + operation, phone, ...review, ...values },
       send,
     );
+  };
   return { school, sql, call, post, alerts };
 }
 
@@ -189,6 +199,100 @@ test('History cursor and search include old text, even when a delayed message ar
   assert.equal((await call('List', { q: 'ITEM 0' })).threads.length, 1);
   assert.equal((await call('List', { q: '+65 8111' })).threads.length, 1);
   assert.ok(page.thread.replyUntil > Date.now() + 86390000);
+});
+
+test('A new message or another officer reply requires fresh review, but an existing receipt survives', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload([message('start', 'Need pickup')]));
+  const first = (await call('Thread')).thread;
+  const stale = { through: first.lastId, actionCount: 0, requestId: crypto.randomUUID(), text: 'On the way' };
+  const calls = [];
+  const send = async () => {
+    calls.push('send');
+    return sent();
+  };
+  await post(payload([message('cancel', 'Cancel pickup')]));
+  await assert.rejects(call('Reply', stale, power, send), { status: 409 });
+  const { lastId } = (await call('Thread')).thread;
+  const next = { ...stale, through: lastId, requestId: crypto.randomUUID(), text: 'Understood' };
+  const accepted = await call('Reply', next, duty, send);
+  await assert.rejects(call('Reply', { ...next, requestId: crypto.randomUUID() }, power, send), {
+    status: 409,
+  });
+  assert.deepEqual(await call('Reply', next, duty, send), accepted);
+  assert.deepEqual(calls, ['send']);
+});
+
+test('A message arriving during template review prevents the send', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload([message('start', 'Need pickup')]));
+  const { templates, updatedAt } = await call('Templates');
+  const { name, language, components } = templates.find((r) => r.name === 'hello_world');
+  const through = (await call('Thread')).thread.lastId;
+  const args = {
+    through,
+    actionCount: 0,
+    name,
+    language,
+    updatedAt,
+    requestId: crypto.randomUUID(),
+    fields: {},
+  };
+  const calls = [];
+  await assert.rejects(
+    call('Reply', args, power, async (url, opts) => {
+      if (opts.method) {
+        calls.push('send');
+        return sent();
+      }
+      calls.push('lookup');
+      await post(payload([message('cancel', 'Cancel pickup')]));
+      return Response.json({
+        data: [{ name, language, components, category: 'UTILITY', status: 'APPROVED' }],
+      });
+    }),
+    { status: 409 },
+  );
+  assert.deepEqual(calls, ['lookup']);
+  assert.equal((await call('Thread')).messages.length, 2);
+});
+
+test('An officer handoff invalidates earlier reviews without changing the read cursor rule', async (t) => {
+  const { call, post } = fixture(t);
+  await post(payload([message()]));
+  const through = (await call('Thread')).thread.lastId;
+  const old = { through, actionCount: 0 };
+  await assert.rejects(
+    call('Reply', {
+      through,
+      actionCount: undefined,
+      requestId: crypto.randomUUID(),
+      text: 'Earlier client',
+    }),
+    { status: 409 },
+  );
+  await assert.rejects(
+    call('Reply', { through: undefined, actionCount: 0, requestId: crypto.randomUUID(), text: 'No review' }),
+    { status: 409 },
+  );
+  await call('Assign', { ...old, assignedTo: duty.email });
+  await call('Read', old, power);
+  await assert.rejects(call('Assign', { ...old, assignedTo: power.email }), { status: 409 });
+  await assert.rejects(call('Resolve', { ...old, resolved: true }), { status: 409 });
+  await assert.rejects(call('Archive', { ...old, archived: false, confirmed: true }), { status: 409 });
+  await assert.rejects(call('Remove', { ...old, archived: false, confirmed: true }), { status: 409 });
+  await assert.rejects(call('Reply', { ...old, requestId: crypto.randomUUID(), text: 'Hi' }), {
+    status: 409,
+  });
+  const { thread } = await call('Thread');
+  assert.equal(thread.assignedTo, duty.email);
+  assert.equal(thread.actionCount, 1);
+  await call('Resolve', { through, actionCount: thread.actionCount, resolved: true });
+  assert.equal((await call('Thread')).thread.actionCount, 2);
+  await call('Resolve', { through, actionCount: 2, resolved: false });
+  await assert.rejects(call('Remove', { through, actionCount: 1, confirmed: true, archived: false }), {
+    status: 409,
+  });
 });
 
 test('Text reply claims once, retries share the receipt, wrong content cannot reuse an ID', async (t) => {

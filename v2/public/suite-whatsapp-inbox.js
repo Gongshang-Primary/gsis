@@ -248,6 +248,8 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
         (latest.lastId > thread.lastId || latest.lastAt > thread.lastAt)
       )
         tell('New messages. Refresh this conversation.');
+      else if (!busy && latest && thread?.phone === selection && latest.actionCount !== thread.actionCount)
+        tell('Conversation changed. Refresh it to see the latest activity.');
     } catch (error) {
       if (ticket === listTicket || lostAccess(error)) failed(error);
     } finally {
@@ -313,10 +315,15 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       if (active() && !thread) pane.replaceChildren(button('Retry conversation', () => open(phone)));
     }
   }
-  function sendReply(phone, values, preview) {
+  function sendReply(phone, reviewed, values, preview) {
     if (!active() || busy || selection !== phone || thread?.phone !== phone)
       throw Error('Refresh this conversation first.');
-    const request = replies.start(phone, messages.at(-1)?.id, values, preview);
+    const request = replies.start(
+      phone,
+      reviewed.through,
+      { ...values, actionCount: reviewed.actionCount },
+      preview,
+    );
     return change('inboxReply', request.payload, request);
   }
   async function change(operation, values, request) {
@@ -381,6 +388,12 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
               : 'Delivery uncertain. Check the original reply before sending again.',
           );
         drawList();
+      }
+      // Only a first refusal can return directly to review. Never retry an
+      // uncertain reply or replace its original review with a newer one.
+      if (error.status === 409 && !lookup && !request?.retried) {
+        await open(phone);
+        return;
       }
       drawThread();
     } finally {
@@ -503,6 +516,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     );
     const routing = el('div', null, 'inbox-routing');
     const through = messages.at(-1)?.id;
+    const reviewed = { through, actionCount: thread.actionCount };
     if (through) {
       const who = el('label', 'Assigned to');
       who.append(
@@ -510,14 +524,14 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
           'Assigned to',
           [['', 'Unassigned'], ...new Set([...people, thread.assignedTo].filter(Boolean))],
           thread.assignedTo || '',
-          (assignedTo) => change('inboxAssign', { through, assignedTo }),
+          (assignedTo) => change('inboxAssign', { ...reviewed, assignedTo }),
         )),
       );
       routing.append(who);
       if (thread.unread) routing.append(button('Mark read', () => change('inboxRead', { through })));
       routing.append(
         button(thread.resolved ? 'Reopen' : 'Resolve', () =>
-          change('inboxResolve', { through, resolved: !thread.resolved }),
+          change('inboxResolve', { ...reviewed, resolved: !thread.resolved }),
         ),
       );
     }
@@ -540,7 +554,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
         );
         dialog.submit(action === 'Remove' ? 'Remove permanently' : action + ' conversation', () => {
           if (selection !== phone || !routing.isConnected) throw Error('Refresh this conversation first.');
-          return change('inbox' + action, { through, archived, confirmed: true });
+          return change('inbox' + action, { ...reviewed, archived, confirmed: true });
         });
         dialog.show();
       }
@@ -552,7 +566,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
     if (hasOlder && messages.length) history.append(button('Load older messages', () => open(phone, true)));
     if (!messages.length) history.append(el('p', 'No messages.'));
     else history.append(...messages.map(messageNode));
-    pane.replaceChildren(heading, routing, history, composer(phone));
+    pane.replaceChildren(heading, routing, history, composer(phone, reviewed));
     history.scrollTop = history.scrollHeight - offset;
     scheduleReceipts();
     if (audit.length) {
@@ -562,7 +576,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
       pane.append(details);
     }
   }
-  function composer(phone) {
+  function composer(phone, reviewed) {
     const unresolved = replies.pending.get(phone);
     if (unresolved) return recoveryPanel(phone, unresolved);
     const draft = replies.draft(phone);
@@ -589,7 +603,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
         dialog.submit('Send reply', () => {
           if (!text.isConnected || !replyOpen(thread))
             throw Error('Reply window closed. Refresh and choose a template.');
-          return sendReply(phone, { text: body }, body);
+          return sendReply(phone, reviewed, { text: body }, body);
         });
         dialog.show();
       },
@@ -609,13 +623,13 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
         draft.mode = 'template';
         const cancel = button('Back to text reply', () => {
           draft.mode = 'text';
-          box.replaceWith(composer(phone));
+          box.replaceWith(composer(phone, reviewed));
         });
         box.replaceChildren(
           cancel,
           editor(
             { ...result, templates, ready: config.ready },
-            (payload, preview) => sendReply(phone, payload, preview),
+            (payload, preview) => sendReply(phone, reviewed, payload, preview),
             phone,
             draft.template,
             inboxDialog,
@@ -627,7 +641,7 @@ export function whatsappInbox({ ctx, host, notice, content, editor }) {
           failed(error);
           if (active() && draft.mode === 'template') {
             draft.mode = 'text';
-            box.replaceWith(composer(phone));
+            box.replaceWith(composer(phone, reviewed));
           }
         }
       } finally {

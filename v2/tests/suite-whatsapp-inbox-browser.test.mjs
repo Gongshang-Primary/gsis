@@ -28,7 +28,7 @@ async function setup(t, role = 'admin', inbox = true, windowMs = 300000, receipt
       <script type="module">
         import {mount} from './suite-roster.js';
         window.calls=[];
-        const person={name:'Person A',phone:'6599999999',unread:1,resolved:false,replyUntil:Date.now()+${windowMs},lastText:'Hello',lastAt:Date.now()};
+        const person={name:'Person A',phone:'6599999999',unread:1,resolved:false,actionCount:2,replyUntil:Date.now()+${windowMs},lastText:'Hello',lastAt:Date.now()};
         const template={name:'notice',language:'en',key:'notice',status:'APPROVED',parameters:['name'],body:'Hello {{1}}'};
         const state={enabled:false,revision:42,timing:{reminderMinutes:20,escalationMinutes:10,periodStarts:{0:'07:00',1:'07:30'},calendarMode:'today'},ready:true,webhookReady:true,templates:[template],updatedAt:12,
           categories:[{key:'notice',label:'Updates',description:'Confirm changes',enabled:true,templateKey:'notice'}],
@@ -135,6 +135,7 @@ test('Duty inbox confirms messages, keeps replies on the selected number and ren
   assert.deepEqual((await calls('inboxAssign'))[0], {
     phone: '6599999999',
     through: 1,
+    actionCount: 2,
     assignedTo: 'staff@gsps.edu.sg',
   });
   await click('Back to conversations');
@@ -261,6 +262,7 @@ test('Admin confirms archive, unarchive and removal for the selected unverified 
     assert.deepEqual((await calls('inbox' + action))[0], {
       phone: '6599999999',
       through: 1,
+      actionCount: 2,
       confirmed: true,
       archived,
     });

@@ -280,6 +280,7 @@ function authorize(school, user, body) {
 }
 
 const summary = `SELECT t.phone,t.name,t.resolved,t.assignedTo,t.inboundAt+86400000 AS replyUntil,
+  (SELECT COUNT(*) FROM wa_actions a WHERE a.phone=t.phone) AS actionCount,
   m.at AS lastAt,m.id AS lastId,substr(m.text,1,160) AS lastText,
   EXISTS(SELECT 1 FROM wa_archives a WHERE a.phone=t.phone) AS archived,
   (SELECT COUNT(*) FROM wa_messages x WHERE x.phone=t.phone AND x.direction='in' AND x.id>t.seen) AS unread
@@ -409,11 +410,22 @@ function removeThread(sql, phone, lastId, actor) {
   return { removed: true };
 }
 
+// Read markers and delivery receipts do not change the reviewed conversation.
+// Handoffs and history actions append an audit row even within the same millisecond.
+function requireReview(current, { through, actionCount }) {
+  if (!Number.isSafeInteger(actionCount) || !Number.isSafeInteger(through))
+    throw new Problem('Copy your draft, reload Roster and review the conversation again.', 409);
+  if (through !== current.lastId)
+    throw new Problem('A new message arrived. Refresh this conversation and review it first.', 409);
+  if (actionCount !== current.actionCount)
+    throw new Problem('Conversation changed. Refresh it and review the latest activity first.', 409);
+}
+
 function updateThread(
   school,
   user,
   current,
-  { operation, through, assignedTo, resolved, confirmed, archived },
+  { operation, through, actionCount, assignedTo, resolved, confirmed, archived },
 ) {
   const { sql } = school;
   const { phone, lastId } = current;
@@ -422,8 +434,7 @@ function updateThread(
     !first(sql, 'SELECT 1 FROM wa_messages WHERE phone=? AND id=?', phone, through)
   )
     throw new Problem('Reload the conversation.', 409);
-  if (operation !== 'inboxRead' && through !== lastId)
-    throw new Problem('A new message arrived. Review it first.', 409);
+  if (operation !== 'inboxRead') requireReview(current, { through, actionCount });
   let action;
   if (['inboxArchive', 'inboxUnarchive', 'inboxRemove'].includes(operation)) {
     if (user.role !== 'admin')
@@ -575,7 +586,7 @@ function replyStatus(sql, user, body) {
   return row ? receipts(sql, phone, [row.id]).messages[0] : { status: 'missing' };
 }
 
-async function reply(school, user, body, send, lastId) {
+async function reply(school, user, body, send) {
   const { sql, env } = school;
   const { phone, requestId, name, language, fields = {}, updatedAt } = body;
   if (!uuid(requestId)) throw new Problem('Invalid request ID.');
@@ -590,6 +601,7 @@ async function reply(school, user, body, send, lastId) {
   if (body.through !== undefined) checkReplyThread(sql, body);
   const previous = priorReply(sql, key, digest);
   if (previous) return previous;
+  requireReview(thread(sql, phone), body);
   if (!ready(env)) throw new Problem('WhatsApp sending credential is missing.', 503);
   let template;
   if (isTemplate) {
@@ -614,9 +626,12 @@ async function reply(school, user, body, send, lastId) {
     }
   }
   const now = Date.now();
-  if (!first(sql, 'SELECT 1 FROM wa_messages WHERE phone=? AND id=?', phone, lastId))
-    throw new Problem('Conversation removed.', 404);
-  if (!template && now >= thread(sql, phone).replyUntil)
+  // Meta lookup can overlap a message, another reply or a handoff. Check
+  // again after the last await, before recording a new outgoing message.
+  checkReplyThread(sql, body);
+  const latest = thread(sql, phone);
+  requireReview(latest, body);
+  if (!template && now >= latest.replyUntil)
     throw new Problem('The 24 hour reply window closed. Choose an approved template.', 409);
   if (
     first(sql, 'SELECT COUNT(*) AS n FROM wa_messages WHERE actor=? AND at>?', user.email, now - 60000).n >=
@@ -676,6 +691,6 @@ export async function inbox(school, user, body, send = fetch) {
   const current = thread(sql, body.phone);
   if (body.operation === 'inboxThread') return history(sql, current, body.before);
   if (body.operation === 'inboxMedia') return media(school, user, body, send);
-  if (body.operation === 'inboxReply') return reply(school, user, body, send, current.lastId);
+  if (body.operation === 'inboxReply') return reply(school, user, body, send);
   return school.ctx.storage.transactionSync(() => updateThread(school, user, current, body));
 }
