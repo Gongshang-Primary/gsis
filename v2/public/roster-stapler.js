@@ -1570,7 +1570,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         item.append(el('strong',label),el('span',progress));
         steps.append(item);
       }
-      const stages=compact ? el('details') : host;
+      const stages=compact ? el('details',null,'stapler-related') : host;
       if (compact) {
         stages.append(el('summary','Plan stages · '+(appliedVersion ? 'Visible v'+appliedVersion : 'Not applied')));
         host.append(stages);
