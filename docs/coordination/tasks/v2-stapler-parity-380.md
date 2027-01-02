@@ -403,3 +403,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · STAPLER planning teachers
 
 [Keep guest identity through STAPLER import and Apply review](v2-stapler-guest-identity-538.md)
+
+### 3 January 2027 · STAPLER guest conversion
+
+[Retain planning cards when creating an inactive Contact](v2-stapler-link-guest-539.md)

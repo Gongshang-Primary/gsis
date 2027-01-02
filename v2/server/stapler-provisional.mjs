@@ -15,8 +15,10 @@ const label=(raw,limit)=>{
 // The same request can never be repurposed to add a person to another date.
 export function provisionalContact(sql,body,actor,day,now) {
   const input=body.provisional;
+  const guest=body.guestAlias;
   if (!uuid(input?.requestId) || !Number.isSafeInteger(body.version) ||
-      body.classEdit!==undefined || body.teacher!==undefined || body.guestAlias!==undefined ||
+      body.classEdit!==undefined || body.teacher!==undefined || input.guestAlias!==undefined ||
+      (guest!==undefined && !(typeof guest==='string' && (uuid(guest) || (guest.startsWith('guest_') && uuid(guest.slice(6)))))) ||
       body.link!==undefined || !body.contact)
     throw new Problem('Open Create inactive teacher again.');
   const {requestId,confirmDistinct}=input;
@@ -26,7 +28,9 @@ export function provisionalContact(sql,body,actor,day,now) {
   const mobile=typeof input.mobile==='string' && input.mobile.length<=40 &&
     /^(?:(?:\+?65|0065)[ .-]*)?\(?[89][\d ().-]+$/.test(input.mobile.trim()) && phone(input.mobile);
   if (!mobile) throw new Problem('Enter an eight digit Singapore mobile number starting with 8 or 9.');
-  const action='stapler-contact:'+body.date+':'+body.version;
+  // Keep prior add-only receipts valid. A conversion can only replay
+  // against the same dated guest, even if the response was lost.
+  const action='stapler-contact:'+body.date+':'+body.version+(guest===undefined?'':':guest:'+guest);
   const [receipt]=sql.exec('SELECT actor,action,affected FROM contact_receipts WHERE id=?',requestId);
   if (receipt) {
     if (receipt.actor===actor && receipt.action===action) {

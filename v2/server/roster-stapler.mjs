@@ -1136,7 +1136,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       if (action==='configure') {
         check(rights.canApply && initial,'Only plan managers may change setup.',403);
         if (provisional) {
-          plan=configure(plan,{teacher:provisional.name,edition:body.edition,link:true},{contact:provisional});
+          plan=configure(plan,{teacher:provisional.name,edition:body.edition,
+            guestAlias:body.guestAlias,link:true},{contact:provisional});
         } else if (body.classEdit!==undefined) {
           check(body.classEdit && typeof body.classEdit==='object','Choose a class action.');
           const original=plan;
