@@ -213,6 +213,37 @@ for (const [name,index,path,value] of [
   await assert.rejects(runRecovery(['rehearse',f.copy,f.witness]),/Roster recovery stopped at baseline and STAPLER/);
 });
 
+test('Intake across restart preserves earlier reports, saved edits and cancellation receipts in offline rehearsal',t=>{
+  const f=fixture(t,510,(_db,sql)=>{
+    const env={ROSTER_MODE:'intake',ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'};
+    const actor={role:'user',email:'new.teacher@gsps.edu.sg'};
+    function submit(revision,absenceEntry,before) {
+      const request={revision,expectedActor:actor.email,requestId:crypto.randomUUID(),absenceEntry,before};
+      const result=new Suite(sql,env).run('roster','report',actor,request);
+      assert.deepEqual(new Suite(sql,env).run('roster','report',actor,request).rows,result.rows);
+      return result.rows;
+    }
+    const [first]=submit(1,{alias:actor.email,date,periods:[3],generalNote:marker});
+    const [edit]=submit(2,{id:first.id,generalNote:marker+' revised'},first);
+    assert.deepEqual(edit.periodTimes,first.periodTimes);
+    const second=submit(3,{alias:actor.email,date:other,periods:[4]})
+      .find(row=>row.date===other);
+    assert.deepEqual(submit(4,{id:second.id,cancel:true},second),[edit]);
+  });
+  const before=readFileSync(f.original);
+  const inventory=f.seal();
+  assert.equal(inventory.tables.roster_report_receipts.count,5);
+  const result=f.run();
+  assert.equal(result.status,0,result.stderr);
+  const {restore,rehearsalDispatchEnabled}=JSON.parse(result.stdout);
+  assert.equal(rehearsalDispatchEnabled,false);
+  assert.equal(restore.currentRoundTrip,true);
+  assert.equal(restore.reports,512);
+  assert.equal(restore.receipts,5);
+  assert.deepEqual(readFileSync(f.original),before);
+  assert.deepEqual(readFileSync(f.copy),before);
+});
+
 test('Offline rehearsal restores a complete dated Roster and holds all dispatch material',t=>{
   const f=fixture(t,511,(db,sql)=>{
     sql.exec('CREATE TABLE IF NOT EXISTS contact_legacy_accounts(staff TEXT PRIMARY KEY,email TEXT NOT NULL)');

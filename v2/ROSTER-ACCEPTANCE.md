@@ -1,5 +1,13 @@
 # Roster release acceptance
 
+## Absence intake only · SRC 299
+
+1. With a synthetic ordinary teacher and no timetable, submit an early leave report on a phone. Drop the response after commit. Retry the same request, reload, review saved hours and one receipt, edit and cancel. Verify privacy with a second teacher. Check stale changes and the before image.
+2. Reopen the same store with intake enabled. Rehearse the sealed backup offline. Compare counts, instruction versions and cancellation receipts. Original and copy must remain unchanged. No school writes or dispatch.
+3. Verify a duty officer can download the complete single date register with IDs and original hours. Compare new, moved, changed and missing entries against the preceding register. Check an empty day and refusal for an unauthorised date.
+4. Replay an existing alarm at 06:29 SGT. Expect no draft, assignment, publication, message or provider call. A due Roster job stays blocked after reopening. A synthetic venue booking still reaches the approved provider stub.
+5. Check that old tabs cannot submit relief, peer proposals, Apply or a generic save. Verify the intake banner and paused System Health. Record hosted evidence separately. Stop if any live report, receipt or permissions disagree.
+
 ## Missing relief inputs · 2 January 2027 SGT
 
 1. Import a synthetic baseline with no authorised working periods and blank weekly R. Check availability must identify both counts. Teaching gaps alone are insufficient. Confirm a verified zero never appears as missing.

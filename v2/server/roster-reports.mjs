@@ -9,6 +9,7 @@ import { apply, view, checkReportDate, reportEditor } from './suite-roster.mjs';
 import { selectedHours } from '../public/roster-report-hours.js';
 import { preferences } from './wa-settings.mjs';
 import { changeNotices } from './wa.mjs';
+import { intakeMessage } from './roster-mode.mjs';
 
 // Internal notification targets must never be serialized into the HTTP response.
 export const reportAudience = Symbol('report audience');
@@ -26,7 +27,7 @@ export function reportChanges(sql,user,revision,scope={}) {
 
 // Suite checks the live role, session and actor before entering this synchronous
 // transaction. Only calendar reports may use this path, never timetable edits.
-export function reportAbsence(sql, user, body, revision) {
+export function reportAbsence(sql, user, body, revision, intake=false) {
   const { requestId, absenceEntry: input, before, revision: base } = body;
   if (!uuid(requestId) || !input || typeof input !== 'object' ||
       !Number.isSafeInteger(base) || base < 0 || base > revision)
@@ -49,6 +50,10 @@ export function reportAbsence(sql, user, body, revision) {
       throw new Problem('The earlier save succeeded, but a report has since changed or been cancelled. Refresh to review.',409);
     return { revision, applied: prior.revision, rows, ...peerUpdates(sql,previous,user,saved.peerDates,scope) };
   }
+  // Replaying a receipt from before the phase change is still safe.
+  if (intake && (Object.hasOwn(input,'proposals') ||
+      (Array.isArray(input.plan) && input.plan.some(item=>item?.staffId || item?.combine))))
+    throw new Problem(intakeMessage,409);
   // Independent requests can share a base revision. An edit must still match
   // the exact authorised record that the user reviewed, including its date.
   if (Object.hasOwn(input,'ids')) {
@@ -107,7 +112,7 @@ export function reportAbsence(sql, user, body, revision) {
     input.cancel ? 'Cancel report' : input.id ? 'Edit report' : 'Report absence');
   // Only first reports marked by the saved rule enter the WhatsApp outbox.
   // Keep the fast path independent of timetable reads and external services.
-  if (!input.id && expected.some(row => row.leaveSchoolEarly === true))
+  if (!intake && !input.id && expected.some(row => row.leaveSchoolEarly === true))
     changeNotices(sql,'roster',{onDuty:data.onDuty,absenceCalendar:expected},{},user.email,revision+1);
   sql.exec('INSERT INTO roster_report_receipts VALUES(?,?,?,?)',user.email,requestId,
     receipt,revision+1);

@@ -29,7 +29,8 @@ export async function health(ui,ctx,render) {
     if (!status.isConnected) return;
     const {next,slots,checked,revision,receipts,records,bytes} = result;
     status.textContent = 'Checked ' + time(checked) + ' SGT · Revision ' + revision +
-      (next ? ' · Next draft check ' + time(next) : ' · Waiting for a saved roster');
+      (result.intakeOnly ? ' · Absence intake only · Scheduled drafts paused' :
+        next ? ' · Next draft check ' + time(next) : ' · Waiting for a saved roster');
     if (ctx.schedulerArchive) ui.tools.append(button('Storage and monthly checks',()=>archive(ctx)));
     if (result.target) ui.tools.append(el('p','Next roster check · ' +
       timetableStatus(result.target,result.timetable?.[result.target])));

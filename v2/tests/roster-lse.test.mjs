@@ -9,7 +9,8 @@ import { emptyDay, display } from '../public/suite-roster-policy.js';
 import { lseNotices } from '../public/roster-confirm.js';
 import { staplerSnapshot } from '../public/suite-stapler.js';
 import { validateAbsenceTypes } from '../public/roster-rules.js';
-import { dispatch } from '../server/wa.mjs';
+import { dispatch, whatsapp } from '../server/wa.mjs';
+import { nextDraftAlarm, runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
 import { preferences } from '../server/wa-settings.mjs';
 import { defaultPeriodStarts, rosterNotices, rosterChangeDates } from '../server/wa-roster.mjs';
 
@@ -103,7 +104,7 @@ test('First report without timetable alerts dated SMC only, once and without qui
   assert.match(blocked[1].reason,/Contacts/);
 });
 
-function fixture(t, data = {onDuty,absenceTypes:[marked,ordinary]}) {
+function fixture(t, data = {onDuty,absenceTypes:[marked,ordinary]}, env={}) {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const sql = { exec(query, ...params) {
@@ -111,7 +112,7 @@ function fixture(t, data = {onDuty,absenceTypes:[marked,ordinary]}) {
     rows.toArray = () => rows.slice();
     return rows;
   }};
-  const suite = new Suite(sql,{ADMIN_EMAILS:admin.email + ',otheradmin@gsps.edu.sg'});
+  const suite = new Suite(sql,{ADMIN_EMAILS:admin.email + ',otheradmin@gsps.edu.sg', ...env});
   sql.exec('CREATE TABLE publications(data TEXT)');
   sql.exec('CREATE TABLE contact_profiles(staff TEXT PRIMARY KEY, data TEXT)');
   for (const person of contacts) sql.exec('INSERT INTO contact_profiles VALUES(?,?)',person.id,
@@ -123,6 +124,68 @@ function fixture(t, data = {onDuty,absenceTypes:[marked,ordinary]}) {
   const jobs = () => sql.exec('SELECT * FROM wa_jobs');
   return {sql,suite,report,jobs};
 }
+
+test('Intake saves a real early leave report once without notifying, allocating, or releasing relief', async t => {
+  const env={ROSTER_MODE:'intake',ADMIN_EMAILS:admin.email+',otheradmin@gsps.edu.sg'};
+  const {sql,suite,report,jobs}=fixture(t,initial(),env);
+  const requestId=crypto.randomUUID();
+  const first=report(entry,undefined,requestId);
+  assert.equal(first.applied,1);
+  assert.equal(first.rows[0].leaveSchoolEarly,true);
+  assert.equal(jobs().length,0);
+  const restarted=new Suite(sql,env);
+  const call=(user,action,body)=>restarted.run('roster',action,user,body && {...body,expectedActor:user.email});
+  assert.equal(call(teacher,'start').intakeOnly,true);
+  assert.equal(call(teacher,'state').intakeOnly,true);
+  assert.equal(call(teacher,'report',{revision:0,requestId,absenceEntry:entry}).applied,1);
+  assert.equal(call(teacher,'report-receipts',{pending:requestId}).matched,1);
+  assert.deepEqual(call(teacher,'start').data.absenceCalendar,first.rows);
+  assert.deepEqual(call(admin,'start').data.absenceCalendar,first.rows);
+  const slot=Date.parse(date+'T06:29:00+08:00');
+  assert.equal(nextDraftAlarm(sql,slot,env),Infinity);
+  assert.equal(runScheduledDraft(sql,slot,env),false);
+  const health=call(admin,'health');
+  assert.equal(health.next,null);
+  assert.equal(health.intakeOnly,true);
+  assert.equal(health.receipts,1);
+  for(const data of [{absenceEntry:entry},{confirmRelief:{}},{publication:{}},{exchange:{}},{applyStapler:{}}])
+    assert.throws(()=>call(admin,'save',{revision:1,data}),/intake only/i);
+  for(const input of [{...entry,plan:[{staffId:'B'}]},{proposals:{}}])
+    assert.throws(()=>call(teacher,'report',{revision:1,requestId:crypto.randomUUID(),absenceEntry:input}),/intake only/i);
+  assert.throws(()=>call(admin,'daily-report',{action:'send'}),/intake only/i);
+  await assert.rejects(whatsapp({sql,suite,env},admin,{expectedActor:admin.email,operation:'dailySend'}),/intake only/i);
+  const original=first.rows[0];
+  const edit=call(teacher,'report',{revision:1,requestId:crypto.randomUUID(),absenceEntry:{id:original.id,generalNote:'Office only'},before:original});
+  assert.equal(edit.rows[0].generalNote,'Office only');
+  const register=(user,day=date)=>call(user,'intake-register',{reviewDate:day,expectedRole:user.role});
+  assert.deepEqual(register(officer).rows,edit.rows);
+  assert.deepEqual(register(admin).rows,edit.rows);
+  assert.throws(()=>register(teacher),/access/i);
+  assert.throws(()=>register(officer,'2099-01-06'),/access/i);
+  assert.deepEqual(edit.rows[0].periodTimes,original.periodTimes);
+  const cancellation={revision:2,requestId:crypto.randomUUID(),absenceEntry:{id:original.id,cancel:true},before:edit.rows[0]};
+  assert.equal(call(teacher,'report',cancellation).applied,3);
+  assert.equal(call(teacher,'report',cancellation).applied,3);
+  assert.equal(call(admin,'health').receipts,3);
+  assert.deepEqual(register(officer).rows,[]);
+  assert.deepEqual(call(teacher,'start').data.absenceCalendar || [],[]);
+  assert.equal(jobs().length,0);
+  assert.deepEqual(readRoster(sql).runs,[]);
+  assert.deepEqual(readRoster(sql).archive,[]);
+});
+
+test('A queued Roster notice due during intake is blocked without later replay',async t=>{
+  const {sql,report,jobs}=fixture(t);
+  report();
+  const at=Date.now()+1000;
+  const env={ROSTER_MODE:'intake',WHATSAPP_ACCESS_TOKEN:'offline-test'};
+  const send=()=>assert.fail('No provider call during intake or after reopening');
+  await dispatch({sql,env},send,at);
+  assert.equal(jobs()[0].status,'blocked');
+  assert.equal(jobs()[0].payload,null);
+  await dispatch({sql,env:{...env,ROSTER_MODE:'full'}},send,at+1000);
+  assert.equal(jobs()[0].status,'blocked');
+});
 
 test('Fast report and retry share one outbox job. Cancellation prevents dispatch', async t => {
   const {sql,report,jobs} = fixture(t);

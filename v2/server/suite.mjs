@@ -1,5 +1,6 @@
 import { checkDecision, decisionReceipt, visibleAction } from './roster-decision.mjs';
 import { instructionReview } from './roster-instruction-review.mjs';
+import { intakeOnly, intakeMessage } from './roster-mode.mjs';
 import {arrangementPreview} from './roster-arrangements.mjs';
 import { rosterCalendar } from './roster-holidays.mjs';
 import { rosterMailConnected } from './roster-mail.mjs';
@@ -361,6 +362,8 @@ export class Suite {
     const reviewDate = app === 'roster' ? body?.reviewDate : undefined;
     if (app === 'roster' && (body?.expectedRole !== undefined || reviewDate !== undefined) &&
         body.expectedRole !== role) throw new Problem('Access changed. Refresh Roster.', 403);
+    const intake = app==='roster' && intakeOnly(this.env);
+    if (intake && ['save','daily-report'].includes(action)) throw new Problem(intakeMessage,409);
     if (app === 'roster' && action==='save' && body?.data && Object.hasOwn(body.data,'reviewDate'))
       throw new Problem('Open the full timetable before saving changes.',409);
     if (app==='roster' && action==='review' && reviewDate===undefined)
@@ -375,7 +378,7 @@ export class Suite {
           body.data.confirmRelief?.date===reviewDate && body.reviewed;
         if (keys.length!==1 || !(confirmation || ['onDuty','dutyPeriod'].includes(keys[0])))
           throw new Problem('Open the full timetable before saving changes.',409);
-      } else if (!['review','updates'].includes(action)) throw new Problem('Check the Roster action.');
+      } else if (!['review','updates','intake-register'].includes(action)) throw new Problem('Check the Roster action.');
     }
     if (action === 'members' && body) {
       const changed = directory.apply(email, body);
@@ -388,9 +391,17 @@ export class Suite {
     if (handler === equipment) throw new Problem('Use the equipment database.', 400);
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
     const revision = doc?.revision || 0;
-    if (reviewDate && action==='review') return rosterStart(this.sql,user,revision,reviewDate);
+    if (app==='roster' && action==='intake-register') {
+      if (!intake || !reviewDate) throw new Problem(intakeMessage,409);
+      const {data}=reportIndex(this.sql,user);
+      if (!['admin','power'].includes(role) && !data.onDuty?.[reviewDate]?.includes(email))
+        throw new Problem('School absence access required for this date.',403);
+      const rows=(roster.view(data,user).absenceCalendar || []).filter(row=>row.date===reviewDate);
+      return {date:reviewDate,revision,rows,checked:Date.now()};
+    }
+    if (reviewDate && action==='review') return {...rosterStart(this.sql,user,revision,reviewDate),...(intake && {intakeOnly:true})};
     if (app === 'roster' && action === 'start' && !body)
-      return rosterStart(this.sql,user,revision);
+      return {...rosterStart(this.sql,user,revision),...(intake && {intakeOnly:true})};
     if (app === 'roster' && action === 'timetable' && body?.daily===true && body.type==='mine')
       return dailyTimetable(this.sql,user,body.date,body.teacher,revision);
     if (app === 'roster' && action === 'timetable' && body)
@@ -403,7 +414,11 @@ export class Suite {
       return personalQuota(this.sql,user,body,revision);
     if (app === 'roster' && action === 'daily-report' && body)
       return dailyReport(this.sql,user,body,revision,Date.now(),this.dailyMail);
-    if (app === 'roster' && action === 'arrangements' && body) return arrangementPreview(this.sql,user,body);
+    if (app === 'roster' && action === 'arrangements' && body) {
+      if (intake && body.editProposals) throw new Problem(intakeMessage,409);
+      const preview=arrangementPreview(this.sql,user,body);
+      return intake ? {...preview,colleagues:[]} : preview;
+    }
     if (app === 'roster' && action === 'saved-baselines' && body)
       return listBaselines(this.sql,user,body);
     if (app === 'roster' && action === 'opening-history' && body)
@@ -411,7 +426,7 @@ export class Suite {
     if (app === 'roster' && action === 'scheduler-archive' && body)
       return schedulerArchive(this.sql,user,body);
     if (app === 'roster' && action === 'health' && !body)
-      return rosterHealth(this.sql,user,revision);
+      return rosterHealth(this.sql,user,revision,Date.now(),this.env);
     if (app === 'roster' && action === 'decision-check' && body)
       return checkDecision(this.sql,user,body);
     if (app === 'roster' && action === 'report-receipts' && body)
@@ -419,7 +434,7 @@ export class Suite {
     if (app === 'roster' && action === 'report-instructions' && body)
       return instructionReview(this.sql,user,body,revision);
     if (app === 'roster' && action === 'report' && body)
-      return reportAbsence(this.sql, user, body, revision);
+      return reportAbsence(this.sql, user, body, revision, intake);
     if (app === 'roster' && action === 'updates' && body) {
       // Only a consecutive sequence of report receipts permits a partial
       // refresh. A changed timetable, publication or duty list requires state.
@@ -690,7 +705,7 @@ export class Suite {
       if (app === 'roster') result.history = result.history.map(row=>readDutyAction(visibleAction(row),false));
     }
     if (app === 'roster')
-      Object.assign(result,rosterProjection(this.sql,previous,user));
+      Object.assign(result,rosterProjection(this.sql,previous,user),intake && {intakeOnly:true});
     if (['layout', 'calendar'].includes(app)) {
       const [snapshot] = this.sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
       if (snapshot) {
@@ -742,8 +757,10 @@ export async function suiteRequest(school, request, identity, app, action) {
       return fail('Reload Calendar to use Helper sync.', 409);
     if (apps[app] === equipment && action !== 'members')
       return json(await equipmentRequest(school, app, action, user, body, sessionId));
-    if (app === 'roster' && action === 'duty-link' && body)
+    if (app === 'roster' && action === 'duty-link' && body) {
+      if (intakeOnly(school.env) && body.action!=='revoke') throw new Problem(intakeMessage,409);
       return json(await manageExternal(school,user,body,sessionId));
+    }
     if (app === 'roster' && action === 'whatsapp' && body) {
       const result = await whatsapp(school, user, body);
       return result instanceof Response ? result : json(result);

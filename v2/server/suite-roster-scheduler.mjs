@@ -9,21 +9,23 @@ import { planningClock } from './roster-duty-times.mjs';
 import { lockStarts } from '../public/roster-issued-hours.js';
 import { preferences } from './wa-settings.mjs';
 import { scheduledCaps } from './roster-caps.mjs';
+import { intakeOnly } from './roster-mode.mjs';
 
 import {draftWindow,nextDraftSlot} from '../public/roster-draft-time.js';
 export {draftWindow};
 const rosterDocument = sql =>
   [...sql.exec("SELECT revision FROM suite_documents WHERE module='roster'")][0];
 
-export function nextDraftAlarm(sql, now = Date.now()) {
-  if (!rosterDocument(sql)) return Infinity;
+export function nextDraftAlarm(sql, now = Date.now(), env) {
+  if (intakeOnly(env) || !rosterDocument(sql)) return Infinity;
   return nextDraftSlot(now);
 }
 
 // Claim just the current slot. A delayed wake cannot replay earlier slots.
 // Receipt, draft, append-only run report and revision commit together in
 // the School object's transaction. No publication or notification is created.
-export function runScheduledDraft(sql, now = Date.now()) {
+export function runScheduledDraft(sql, now = Date.now(), env) {
+  if (intakeOnly(env)) return false;
   const window = draftWindow(now);
   if (!window) return false;
   const doc = rosterDocument(sql);
@@ -78,9 +80,9 @@ export function runScheduledDraft(sql, now = Date.now()) {
 }
 
 // A bad timetable must not prevent independent notification or equipment jobs.
-export function scheduledWake(storage, now = Date.now()) {
+export function scheduledWake(storage, now = Date.now(), env) {
   try {
-    return storage.transactionSync(() => runScheduledDraft(storage.sql, now));
+    return storage.transactionSync(() => runScheduledDraft(storage.sql, now, env));
   } catch {
     console.error('Roster scheduled draft failed. Review the saved timetable.');
     const window = draftWindow(now);

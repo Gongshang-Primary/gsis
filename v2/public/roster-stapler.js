@@ -1833,7 +1833,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           'Confirm saved version '+version+' for '+date+'? The duty team applies it separately.',
           ()=>call('confirm',guarded())),'primary'));
       } else if (state.canApply && standard && !fixedIssue && confirmedVersion === version && appliedVersion !== version) {
-        if (revision !== ctx.revision)
+        if (ctx.intakeOnly)
+          actions.append(el('span','Absence intake only. Apply to Roster is paused.'));
+        else if (revision !== ctx.revision)
           actions.append(el('span','Refresh Roster before applying this version.'));
         else {
           applyButton=button('Apply to Roster',()=>applyPlan(names),'primary');

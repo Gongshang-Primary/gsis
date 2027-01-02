@@ -187,7 +187,7 @@ export class School extends DurableObject {
     // an earlier alarm for editing locks or the dispatch queue.
     if (this.v2Workspace)
       ctx.blockConcurrencyWhile(async () => {
-        const next = Math.min(nextDraftAlarm(this.sql), nextLordAlarm(this), eveningAlarm(this));
+        const next = Math.min(nextDraftAlarm(this.sql, Date.now(), env), nextLordAlarm(this), eveningAlarm(this));
         if (Number.isFinite(next) && next < ((await ctx.storage.getAlarm()) ?? Infinity))
           await ctx.storage.setAlarm(next);
       });
@@ -574,7 +574,7 @@ export class School extends DurableObject {
 
   async scheduleExpiry() {
     let next = nextDispatch(this.sql, this.env);
-    if (this.v2Workspace) next = Math.min(next, nextDraftAlarm(this.sql), nextLordAlarm(this), eveningAlarm(this));
+    if (this.v2Workspace) next = Math.min(next, nextDraftAlarm(this.sql, Date.now(), this.env), nextLordAlarm(this), eveningAlarm(this));
     for (const ws of this.ctx.getWebSockets()) {
       const s = ws.deserializeAttachment();
       if (s?.lock && s.until > Date.now()) next = Math.min(next, s.until);
@@ -585,7 +585,7 @@ export class School extends DurableObject {
   async alarm() {
     this.sendLocks();
     try {
-      if (this.v2Workspace && scheduledWake(this.ctx.storage)) {
+      if (this.v2Workspace && scheduledWake(this.ctx.storage, Date.now(), this.env)) {
         const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module='roster'");
         this.suiteChanged('roster', row.revision);
       }
