@@ -1574,6 +1574,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     heading.append(el('strong',meta.join(' · ')));
     tools.prepend(heading);
     access(host,state,ctx.user,call,dialog);
+    const compact=window.matchMedia('(max-width: 700px)').matches;
     if (state.canEdit || state.canViewPast) {
       const steps=el('ol',null,'stapler-stages');
       steps.setAttribute('aria-label','Plan stages for '+date);
@@ -1586,7 +1587,12 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         item.append(el('strong',label),el('span',progress));
         steps.append(item);
       }
-      host.append(steps,el('p','Confirm records agreement. Only an admin or the duty officer can apply the current confirmed version. '+
+      const stages=compact ? el('details') : host;
+      if (compact) {
+        stages.append(el('summary','Plan stages · '+(appliedVersion ? 'Visible v'+appliedVersion : 'Not applied')));
+        host.append(stages);
+      }
+      stages.append(steps,el('p','Confirm records agreement. Only an admin or the duty officer can apply the current confirmed version. '+
         'Apply changes the timetable immediately for all Roster users. Edits and restores stay private until applied.'+
         (state.canApply ? ' Daily Notify releases relief assignments separately.' : ''),'hint'));
     }
@@ -1753,7 +1759,6 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         'Remove all local draft copies for '+date+' from this tab? The online plan stays unchanged.',
         ()=>{clearDraft();tell('');draw();})));
     }
-    const compact=window.matchMedia('(max-width: 700px)').matches;
     const editing = mine() && !conflict;
     if (state.initialised && !conflict) tools.prepend(button('Open STAPLER',openClassic,'primary'));
     const lessons = conflict ? state.lessons : current();
