@@ -1,0 +1,7 @@
+# Room ownership, approvals and notices
+
+Model: Codex. 2 January 2027 at 10:46 Singapore. Claimed by Codex, with independent advisory Specifications and UAT review by Codex. Branch codex/v2-venue-owners-419 from 6a5208a2f9e93cf629f71a64cb6d634984dab9a8 in PR 419. Exact revision and release evidence will follow in the PR.
+
+SRC 283 to 285. Offer the same policy choices in every V2 room. No owner means immediate confirmation of available dates. With owners, choose immediate confirmation with an owner notice and approval of later repeats, or approval from the first date. Remove the Special classification from staff controls. Keep existing reservations, active restrictions, closure protections and historical status. Verify links and permissions for current owners. Check website decisions, role removal, owner and teacher templates, queue validation and timetable cancellations separately.
+
+Scope is V2 Venues UI, policy and service, notice catalogues and routing, relevant guides and tests. Check the school sender and actual Venues dispatch status as authorised. Keep unrelated live dispatch settings, credentials and records unchanged. No real bookings, recipient tests, live approval decisions, changes to legacy or school data. Use isolated synthetic service and browser checks under Asia/Singapore and exact GitHub regression checks. Return to the previous verified build in case of regression. No deployment yet.
