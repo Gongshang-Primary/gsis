@@ -1,5 +1,11 @@
 # Equipment release review
 
+## Clearing a selection in OVERLORD · 2 January 2027
+
+In Dashboard, choose a loan from the movement timeline or **Inspect any booking**. Returning to the empty prompt must restore **Nothing selected**. The previous loan details, action buttons and photo access disappear together. Select the booking again to review it. Changing this selection does not update a loan.
+
+The [local booking walkthrough](tests/suite-equipment.spec.js) checks this with synthetic data before completing a partial return. No school loan or photo is needed.
+
 31 December 2026, Singapore. Reviewed against SRC 174 in [LORD parity](LORD-PARITY.md) and [Suite](SUITE.md).
 
 ## What changed
