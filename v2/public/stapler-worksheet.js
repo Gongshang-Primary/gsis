@@ -1,5 +1,5 @@
 import {el,button} from './ui.js';
-import {checkWorksheet,describeDuty as describe,gridTotals,instructionStatus,prepareRows,separateChangedDuties} from './stapler-dated-rows.js';
+import {checkWorksheet,describeDuty as describe,gridTotals,instructionStatus,prepareRows,separateChangedDuties,teacherPeriods} from './stapler-dated-rows.js';
 import {plannerClasses} from './roster-membership.js';
 import {planTime} from './stapler-times.js';
 import {periods} from './suite-roster-policy.js';
@@ -52,14 +52,24 @@ export function planningNotes(sheet,lessons,names,matches) {
   return panel;
 }
 
+function noteCounts(sheet,matches) {
+  const attached=sheet.entries.filter((_,i)=>matches[i]);
+  const count=attached.reduce((n,row)=>n+teacherPeriods(row),0);
+  return el('p','Day notes '+sheet.notes.length+' · Duty instructions '+attached.length+
+    ' · Teacher periods with instructions '+count,'hint');
+}
+
 function gridReview(rows,known,names) {
-  const {teachers,classes,groups,other,shared}=gridTotals(rows,known);
+  const {teachers,classes,groups,other,shared,unassignedGroupPeriods,otherPeriods,sharedPeriods,extraAppearances}=gridTotals(rows,known);
   const panel=el('details');
   panel.append(el('summary','Active lessons · Teacher POV '+teachers+' · Class POV '+classes+
     (groups.length?' · Groups without a class '+groups.length:'')));
   panel.addEventListener('toggle',function populate(){
     if(!panel.open)return;
     panel.removeEventListener('toggle',populate);
+    panel.append(el('p','Teacher periods without a class '+(unassignedGroupPeriods+otherPeriods)+
+      ' · Shared across classes '+sharedPeriods+' · Extra class appearances '+extraAppearances));
+    if(groups.length) panel.append(el('p','Teacher periods in groups without a verified class '+unassignedGroupPeriods));
     panel.append(el('p','Counts exclude breaks, the Card Pit and grey originals. Each teacher has one card per period. That card appears under every listed class. Duties without a class appear only in Teacher POV.'));
     if(groups.length)panel.append(el('p','Check the teaching groups against the source. Only add classes when membership is verified.','ops-warning'));
     for(const [title,list] of [['Teaching groups without a class',groups],['Other duties without a class',other],['Lessons in several classes',shared]])
@@ -73,7 +83,7 @@ export function worksheetControls(files,host,plan) {
   if(plan.worksheet)host.append(gridReview(plan.lessons,plan.knownClasses,names));
   const matches=plan.worksheet && instructionStatus(plan.worksheet,plan.lessons);
   const notes=planningNotes(plan.worksheet,plan.lessons,names,matches);
-  if(notes)host.append(notes);
+  if(notes)host.append(noteCounts(plan.worksheet,matches),notes);
   if(!plan.editing)return;
   if(notes && matches.includes(false)) {
     notes.append(button('Review changed instructions',()=>{
@@ -336,8 +346,12 @@ function review(plan,names) {
       'Replaced periods use the new instructions only. Other duty instructions and earlier general notes stay in this plan.','ops-warning'));
     if(ready.archived) result.append(el('p','Changed duties kept as previous notes only · '+ready.archived+
       '. Check the original names and instructions below.','ops-warning'));
-    const guidance=planningNotes(worksheet,ready.lessons,names);
-    if(guidance){guidance.open=true;result.append(guidance);}
+    const status=instructionStatus(worksheet,ready.lessons);
+    const guidance=planningNotes(worksheet,ready.lessons,names,status);
+    if(guidance) {
+      result.append(noteCounts(worksheet,status),el('p','Open Planning notes to check the instructions before accepting.','hint'),guidance);
+      if(ready.archived)guidance.open=true;
+    }
     result.append(choice);
     reviewed=ready;
   });

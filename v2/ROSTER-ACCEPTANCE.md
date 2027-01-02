@@ -671,6 +671,12 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 2. Repeat with the other teacher. Try a new destination, reversed saved row order and a third period still parked. Check the same original links in both views.
 3. In a fresh copy change only one venue after the first save. After reopening the changed duty cannot claim unchanged content. The three other links and all four original comparison cells survive.
 
+## Reconciling worksheet instructions and period counts
+
+1. Review a synthetic date with two teachers sharing two classes in two periods. Add a classless duty for one period and an unverified group for two. Check seven teacher periods, three without classes, four shared and four extra appearances. Class POV has eight.
+2. Add an instruction spanning a team duty. Check the number of teachers times the number of periods. Change a duty. Verify instruction coverage excludes that instruction and the review warning remains visible.
+3. Reopen Planning notes, search by text and clear the search. Verify all entries are present before and after a save.
+
 ## Instructions after a second visit
 
 1. Save a draft with one instruction on P0. Reopen the planner. Move that lesson to P3. Save to online must require review before creating a revision.

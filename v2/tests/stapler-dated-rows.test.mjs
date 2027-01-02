@@ -27,6 +27,9 @@ test('Grid totals distinguish team cards, multiple classes, classless duties and
   assert.deepEqual(result.issues,[]);
   const {teachers,classes,groups,other,shared}=gridTotals(result.lessons,plan.knownClasses);
   assert.deepEqual([teachers,classes],[7,8]);
+  const totals=gridTotals(result.lessons,plan.knownClasses);
+  assert.deepEqual([totals.unassignedGroupPeriods,totals.otherPeriods,totals.sharedPeriods,totals.extraAppearances],[2,1,4,4]);
+  assert.equal(classes,teachers-totals.unassignedGroupPeriods-totals.otherPeriods+totals.extraAppearances);
   assert.deepEqual(groups.map(r=>r.className),['Blue, Green']);
   assert.deepEqual(other.map(r=>r.subject),['Gate duty']);
   assert.deepEqual(shared.map(r=>r.subject),['Intro']);

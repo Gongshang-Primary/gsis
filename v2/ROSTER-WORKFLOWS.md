@@ -252,4 +252,8 @@ Reopening a saved draft keeps the same checks. If a grid move changes a duty, re
 
 Expand **Active lessons** during review or in Plan management after reopening. Teacher POV counts one active card per teacher and period. Class POV repeats each card for every listed class. Both counts exclude breaks, grey originals and the Card Pit.
 
+Subtract teacher periods without a class from Teacher POV. Add the extra appearances of shared lessons. For example, 540 teacher periods with 34 classless periods and 146 extra appearances give 652 class appearances. The list headings count rows. A row can span several periods.
+
+Check the day note count, duty instructions and covered teacher periods separately. Open **Planning notes** to search all the text. A team of two teachers with one instruction for three periods contributes six teacher periods. Instructions awaiting review do not count towards coverage.
+
 Check **Teaching groups without a class**, **Other duties without a class** and **Lessons in several classes**. A classless duty can be correct. Keep the original group label and verify its classes against the source before assigning membership. Never create a class to make the totals agree.
