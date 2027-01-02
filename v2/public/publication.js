@@ -37,7 +37,7 @@ export function confirmPublication(dialog, ctx, label, target, success) {
             info.matched +
               ' matched · ' +
               info.changed +
-              ' new or changed names or statuses · ' +
+              ' new or changed names, appointments or statuses · ' +
               info.missing +
               ' missing. Other profile details can also change the directory revision.',
           ),

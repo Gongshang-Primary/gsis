@@ -557,7 +557,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       const review = await ctx.request('contact-pull-review', target);
       if (stale()) throw Error('The draft or access changed. Pull again.');
       if (review.revision !== revision || !review.source?.epoch || !Array.isArray(review.rows) ||
-          review.rows.length + review.draftOnly !== rows.length)
+          review.rows.length !== rows.length ||
+          review.rows.filter(r=>r.newTeacher).length !== review.draftOnly)
         throw Error('Incomplete Contacts response. Retry the pull.');
       reviewPull(ctx,target,review,stale);
     } catch (error) {

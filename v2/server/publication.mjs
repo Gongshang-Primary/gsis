@@ -1,4 +1,4 @@
-import { compareContacts, publishPreferences, publishedContacts } from './contact-pull.mjs';
+import { compareContacts, preserveInactive, publishPreferences, publishedContacts } from './contact-pull.mjs';
 import { contactsVersion, directoryTeachers, recordDirectoryChange } from './contacts-source.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { venueImpact, applyImpact } from './publication-impact.mjs';
@@ -132,6 +132,7 @@ export function checkPublication(sql, request, body, source, preview) {
 export function recordPublication(sql, request, snapshot, notify) {
   const { bindings } = request.impact;
   const before = directoryTeachers(sql);
+  preserveInactive(sql,snapshot);
   if (!request.edition) publishPreferences(sql, snapshot);
   const [row] = sql.exec(
     'INSERT INTO publications(data) VALUES(?) RETURNING rowid AS edition',

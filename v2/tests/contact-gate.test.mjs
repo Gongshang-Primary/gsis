@@ -168,3 +168,154 @@ test('An incomplete source cannot produce a current comparison or a pull', (t) =
   assert.throws(() => f.pull(), /unavailable/);
   assert.throws(() => f.publish(req), /unavailable/);
 });
+for (const omit of ['remove', 'separate'])
+  test('Inactive directory contact remains inactive after ' + omit, (t) => {
+    const f = setup(t);
+    f.contact('save-data', {
+      changes: [{ id: f.row.id, field: 'Status', expected: 'Active', value: 'Inactive', edition: f.edition }],
+    });
+    const plan =
+      omit === 'remove'
+        ? f
+            .deploy('teachers', {
+              ...f.target(f.draft),
+              edits: [],
+              removals: [{ id: f.row.id, revision: f.draft.revision }],
+            })
+            .plans.find((p) => p.id === f.draft.id)
+        : f.make('Different');
+    const current = f.pull(plan);
+    f.publish(f.request(current));
+    assert.equal(f.profile().directoryStatus, 'Inactive');
+    assert.equal(f.contact('bootstrap').people.filter((r) => r.status !== 'Inactive').length, 0);
+  });
+
+test('Missing source cannot turn a linked teacher into a new teacher after restore or duplicate', (t) => {
+  const f = setup(t);
+  const draft = f.deploy('recover', { edition: f.edition, name: 'Exact edition' }).plans.at(-1);
+  f.sql.exec('DELETE FROM contact_profiles');
+  for (const plan of [draft, f.draft, f.current]) {
+    assert.equal(f.request(plan).contacts.missing, 1);
+    assert.throws(() => f.compare(plan), /previously matched/);
+  }
+});
+
+test('A new teacher can have a preferred name before first publish and a removed proposal is excluded', (t) => {
+  const f = setup(t);
+  const plan = f.make('New plan');
+  const withTeacher = f
+    .deploy('teachers', {
+      ...f.target(plan),
+      edits: [
+        {
+          id: id(),
+          added: true,
+          values: { basicName: 'New teacher', status: 'Active' },
+        },
+      ],
+    })
+    .plans.at(-1);
+  assert.equal(f.compare(withTeacher).rows[0].newTeacher, true);
+  const saved = f.pull(withTeacher, { preferred: 'New preference' });
+  assert.equal(f.compare(saved).rows[0].preferred, 'New preference');
+  assert.equal(f.request(saved).contacts.proposals, 1);
+  const copy = f.deploy('duplicate', { ...f.target(saved), name: 'Copy' }).plans.at(-1);
+  assert.equal(f.compare(copy).rows[0].preferred, '');
+  const removed = f
+    .deploy('teachers', {
+      ...f.target(saved),
+      edits: [],
+      removals: [{ id: saved.teachers[0].id, revision: saved.revision }],
+    })
+    .plans.find((p) => p.id === saved.id);
+  assert.equal(f.request(removed).contacts.proposals, 0);
+  const chosen = f.pull(copy, { preferred: 'Confirmed' });
+  f.publish(f.request(chosen));
+  assert.equal(
+    f.contact('bootstrap').people.find((t) => t.name === 'New teacher').preferredName,
+    'Confirmed',
+  );
+});
+
+test('Losing the change tracker invalidates old green reviews even after repair', (t) => {
+  const f = setup(t);
+  const saved = f.pull(f.draft, { preferred: 'Old choice' });
+  f.db.exec('DROP TRIGGER contacts_source_UPDATE');
+  f.diy('During outage');
+  const repaired = new f.store.constructor(f.sql);
+  const review = repaired.apply(admin, 'publication-review', {
+    ...f.target(saved),
+    operationId: id(),
+    expectedActor: admin.email,
+  });
+  assert.equal(review.contacts.fresh, false);
+  assert.equal(f.profile().preferredName, 'During outage');
+});
+
+test('A linked independent contact uses Basic Name. Its directory role label cannot grant an appointment', (t) => {
+  const f = directory(t);
+  f.add();
+  const draft = f.link(f.make());
+  const [entry] = f.contact('data').rows;
+  f.contact('save-data', {
+    changes: [
+      { id: entry.id, field: 'Basic Name', expected: '', value: 'Different' },
+      { id: entry.id, field: 'Role', expected: '', value: 'HOD' },
+    ],
+  });
+  const review = f.deploy('contact-pull-review', f.target(draft));
+  const [item] = review.rows;
+  assert.equal(item.roleLabel, 'HOD');
+  assert.deepEqual(
+    item.fields.map((r) => r.key),
+    ['basicName'],
+  );
+  assert.equal(item.fields[0].incoming, 'Different');
+  const body = {
+    ...f.target(draft),
+    source: review.source,
+    operationId: id(),
+    decisions: [{ id: item.id, preferred: '', fields: { basicName: 'contacts' } }],
+  };
+  const teacher = f.deploy('pull-contacts', body).plans[0].teachers[0];
+  assert.equal(teacher.basicName, 'Different');
+  assert.equal(teacher.appointmentId, '');
+});
+
+for (const kind of ['assignment', 'rename', 'acting'])
+  test('Review changed appointment by ' + kind, (t) => {
+    const f = setup(t);
+    const sh = { id: id(), name: 'Subject Head', short: 'SH' };
+    const hod = { id: id(), name: 'Head of Department', short: 'HOD' };
+    const roles = (plan, base, appointments) =>
+      f
+        .deploy('appointments', {
+          ...f.target(plan),
+          base,
+          appointments,
+        })
+        .plans.find((p) => p.id === plan.id);
+    const catalog = roles(f.draft, [], [sh, hod]);
+    const first = f.change(catalog, { appointmentId: sh.id });
+    const current = f.publish(f.request(first)).plans.find((p) => p.id === first.id);
+    const draft = f.deploy('duplicate', { ...f.target(current), name: 'Another term' }).plans.at(-1);
+    const updated =
+      kind === 'rename'
+        ? roles(current, [sh, hod], [{ ...sh, name: 'Senior Head', short: 'SrH' }, hod])
+        : f.change(current, kind === 'assignment' ? { appointmentId: hod.id } : { acting: true });
+    f.publish(f.request(updated));
+    assert.equal(f.request(draft).contacts.fresh, false);
+    const [field] = f.compare(draft).rows[0].fields;
+    assert.equal(field.key, 'appointmentId');
+    assert.match(field.saved, /SH/);
+    assert.match(field.incoming, kind === 'assignment' ? /HOD/ : kind === 'acting' ? /Ag\./ : /SrH/);
+    const take = () => f.pull(draft, { fields: { appointmentId: 'contacts' } });
+    if (kind === 'rename') {
+      assert.equal(field.manual, true);
+      assert.throws(take, /Reconcile/);
+    } else {
+      const [saved] = take().teachers;
+      assert.equal(saved.appointmentId, kind === 'assignment' ? hod.id : sh.id);
+      assert.equal(saved.actingIds, kind === 'acting' ? sh.id : '');
+    }
+  });

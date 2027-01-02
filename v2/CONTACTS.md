@@ -1,5 +1,9 @@
 # GSiS Contacts V2
 
+For each teacher, review Basic Name, Status, appointments and acting duties. The comparison includes role IDs and titles. A role whose ID or title differs from the draft catalogue needs reconciliation in Appointments first. Independent directory role labels are for reference only. An omitted inactive teacher remains inactive when the directory entry reappears. A missing previously linked profile stops the pull.
+
+Set preferred names for new teachers in the pull review. For existing teachers, compare the last reviewed and current preferred names and check any private draft proposal. Removing a teacher excludes the proposal from publication.
+
 In Deploy › Teachers, **Refresh from Contacts** stages selected name and status changes locally. **Pull latest Contacts** compares every linked teacher with the saved draft. Only administrators can save this review. Save or discard local edits first. Match by permanent staff identity, never by display name. Add missing staff separately with **Add from Contacts**.
 
 Review Basic Name, effective Status and Preferred Name. Choose explicitly when the draft and Contacts disagree. Check the list before removing assignments. **Save pull to draft** writes one saved revision with a Singapore time and Contacts revision. A directory or plan change during review blocks the save. **Retry save** repeats the same choices after an interrupted reply. A preview, local edit or partial comparison cannot record a successful pull.

@@ -16,19 +16,40 @@ function reviewRow(row) {
   const choices = new Map();
   const warning = el('p', 'This status will clear affected assignments or reporting links.', 'error');
   section.append(title);
+  if (row.roleLabel) section.append(el('span', 'Directory role · ' + row.roleLabel + ' · Label only'));
+  if (row.newTeacher) section.append(el('span', 'New in draft · No current Contacts record'));
+  if (row.previous !== undefined)
+    section.append(el('span', 'Previous preferred name · ' + (row.previous || 'Blank')));
   if (row.name !== row.sourceName) section.append(el('span', 'Contacts timetable name · ' + row.sourceName));
   for (const field of row.fields) {
     const select = el('select');
-    const name = field.key === 'status' ? 'Status' : 'Basic Name';
+    const name = { status: 'Status', basicName: 'Basic Name', appointmentId: 'Appointment' }[field.key];
     select.setAttribute('aria-label', row.name + ' · ' + name);
     select.add(new Option('Choose a value', ''));
     select.add(new Option('Keep draft · ' + field.saved, 'draft'));
-    select.add(new Option('Use Contacts · ' + field.incoming, 'contacts'));
+    if (field.manual)
+      section.append(
+        el(
+          'span',
+          'Contacts · ' +
+            field.incoming +
+            '. Keep the draft or close and reconcile the appointment list first.',
+        ),
+      );
+    else select.add(new Option('Use Contacts · ' + field.incoming, 'contacts'));
     select.value = field.choice;
     const label = el('label', name);
     label.append(select);
     section.append(label);
     choices.set(field.key, select);
+    if (field.removes) {
+      const notice = el('p', 'This appointment will remove the reporting link.', 'error');
+      select.onchange = () => {
+        notice.hidden = select.value !== 'contacts';
+      };
+      select.onchange();
+      section.append(notice);
+    }
     if (field.key === 'status' && row.removes) {
       select.onchange = () => {
         warning.hidden = select.value !== 'contacts';
@@ -44,7 +65,7 @@ function reviewRow(row) {
   const label = el('label', 'Preferred Name');
   label.append(preferred);
   section.append(label);
-  if (row.conflict || row.preferred !== row.incoming)
+  if (row.previous !== undefined || row.conflict || row.preferred !== row.incoming)
     section.append(el('span', 'Current Contacts preference · ' + (row.incoming || 'Blank')));
   const reviewed = el('input');
   if (row.conflict) {
@@ -56,6 +77,9 @@ function reviewRow(row) {
   return {
     section,
     attention: !!(
+      row.roleLabel ||
+      row.newTeacher ||
+      row.previous !== undefined ||
       row.fields.length ||
       row.name !== row.sourceName ||
       row.conflict ||
@@ -76,7 +100,9 @@ function reviewRow(row) {
       }
       return { id: row.id, fields, preferred: preferred.value, reviewed: reviewed.checked };
     },
-    removes: () => row.removes && choices.get('status')?.value === 'contacts',
+    removes: () =>
+      (row.removes && choices.get('status')?.value === 'contacts') ||
+      row.fields.some((field) => field.removes && choices.get(field.key)?.value === 'contacts'),
     name: row.name,
   };
 }
@@ -94,7 +120,7 @@ export function reviewPull(ctx, target, review, stale) {
   const message = el(
     'p',
     'Review · ' +
-      rows.length +
+      (rows.length - review.draftOnly) +
       ' matched · ' +
       review.draftOnly +
       ' only in draft · ' +
@@ -139,7 +165,8 @@ export function reviewPull(ctx, target, review, stale) {
       if (
         receipt?.plan !== target.id ||
         receipt.source !== review.source.revision ||
-        receipt.matched !== rows.length ||
+        receipt.matched !== rows.length - review.draftOnly ||
+        (receipt.draftOnly ?? 0) !== review.draftOnly ||
         receipt.revision !== target.revision + 1 ||
         !receipt.saved
       )

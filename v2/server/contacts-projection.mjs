@@ -1,3 +1,4 @@
+import { appointmentRecord } from './contact-appointments.mjs';
 import { classRows, ftSubject, rowName } from '../public/ip-policy.js';
 import { roleLabel, groupIds, ids, isActive, normal, shortName } from '../public/teacher-policy.js';
 
@@ -31,10 +32,14 @@ function effectiveTeacher(teacher, plan, profile) {
   return { ...teacher, publishedStatus: teacher.status, edition: plan.edition, status };
 }
 
-export function linkedContacts(store, profiles) {
+export function linkedContacts(store, profiles, includeRoles=false) {
   const plan = publication(store);
   return (plan?.teachers ?? []).filter(t => t.staffId && (isActive(t) || t.status === 'Inactive'))
-    .map(t => effectiveTeacher(t, plan, profiles.get(t.staffId)));
+    .map(t => {
+      const row=effectiveTeacher(t,plan,profiles.get(t.staffId));
+      if (includeRoles) row.roles=appointmentRecord(t,plan);
+      return row;
+    });
 }
 
 function organisationMemberships(plan, people) {

@@ -1,3 +1,4 @@
+import { compareAppointments, assignmentValues, sameRoles } from './contact-appointments.mjs';
 import { affectedByStatus } from '../public/teacher-policy.js';
 import { Problem, uuid } from './classes.mjs';
 import { contactsVersion } from './contacts-source.mjs';
@@ -5,6 +6,9 @@ import { linkedContacts } from './contacts-projection.mjs';
 import { preferredValue } from './contact-preferred.mjs';
 
 export function setupPull(sql) {
+  sql.exec(
+    'CREATE TABLE IF NOT EXISTS deploy_known_contacts(staff TEXT PRIMARY KEY, profiled INTEGER NOT NULL)',
+  );
   sql.exec(`CREATE TABLE IF NOT EXISTS deploy_contact_bases(
     target TEXT PRIMARY KEY,epoch TEXT NOT NULL,source INTEGER NOT NULL,data TEXT NOT NULL)`);
   sql.exec(`CREATE TABLE IF NOT EXISTS deploy_contact_pulls(
@@ -36,29 +40,51 @@ function sourceRows(sql) {
     [...sql.exec('SELECT staff,data FROM contact_profiles')].map((row) => [row.staff, JSON.parse(row.data)]),
   );
   const source = new Map();
-  for (const t of linkedContacts({ sql }, profiles)) {
+  const required = new Set(
+    [...sql.exec('SELECT staff FROM deploy_known_contacts WHERE profiled=1')].map((r) => r.staff),
+  );
+  for (const t of linkedContacts({ sql }, profiles, true)) {
+    if (required.has(t.staffId) && !profiles.has(t.staffId)) continue;
     if (source.has(t.staffId))
       throw new Problem('Multiple Contacts rows share a staff identity. Review Contacts.', 409);
     source.set(t.staffId, {
       basicName: t.basicName || '',
       ttbName: t.ttbName,
       status: t.status,
+      roles: t.roles,
       preferredName: profiles.get(t.staffId)?.preferredName || '',
     });
   }
   for (const [staff, p] of profiles) {
     if (source.has(staff) || !p.directoryName) continue;
     source.set(staff, {
-      basicName: p.directoryName,
+      basicName: p.directoryBasicName || p.directoryName,
       ttbName: p.directoryName,
       status: p.directoryStatus || 'Active',
+      roleLabel: p.directoryRole || '',
       preferredName: p.preferredName || '',
     });
   }
   return source;
 }
 
-function choices(plan, source, prior) {
+function knownStaff(sql) {
+  return new Set([...sql.exec('SELECT staff FROM deploy_known_contacts')].map((r) => r.staff));
+}
+
+export function linkedStaff(sql, staffIds) {
+  if (!staffIds.length) return;
+  sql.exec(
+    `INSERT INTO deploy_known_contacts
+    SELECT s.value,EXISTS(SELECT 1 FROM contact_profiles WHERE staff=s.value)
+    FROM json_each(?) AS s WHERE 1
+    ON CONFLICT(staff) DO UPDATE SET profiled=1 WHERE profiled=0 AND excluded.profiled=1`,
+    JSON.stringify(staffIds),
+  );
+}
+
+function choices(sql, plan, source, prior) {
+  const known = knownStaff(sql);
   const removes = affectedByStatus(plan);
   const seen = new Set();
   const rows = [];
@@ -71,19 +97,29 @@ function choices(plan, source, prior) {
     const next = source.get(staffId);
     const was = prior?.staff.get(staffId);
     if (!next) {
-      if (was)
+      if (was?.source || known.has(staffId))
         throw new Problem(
           'A previously matched teacher is missing from Contacts. Check the directory before retrying.',
           409,
         );
+      rows.push({
+        id,
+        name: teacher.ttbName,
+        sourceName: teacher.ttbName,
+        fields: [],
+        newTeacher: true,
+        preferred: was?.preferred ?? '',
+        incoming: '',
+        conflict: false,
+      });
       draftOnly++;
       continue;
     }
     const fields = [];
     for (const key of ['basicName', 'status']) {
       if (!next[key] || next[key] === teacher[key]) continue;
-      const changed = !was || was.source[key] !== next[key];
-      const own = !was || was.draft[key] !== teacher[key] || was.source[key] !== was.draft[key];
+      const changed = !was?.source || was.source[key] !== next[key];
+      const own = !was?.source || was.draft[key] !== teacher[key] || was.source[key] !== was.draft[key];
       fields.push({
         key,
         saved: teacher[key],
@@ -91,23 +127,28 @@ function choices(plan, source, prior) {
         choice: changed ? (own ? '' : 'contacts') : 'draft',
       });
     }
+    const appointment = compareAppointments(plan, teacher, next);
+    if (appointment) fields.push(appointment);
     const preferred = was?.preferred ?? next.preferredName;
     const conflict =
       was?.preferred !== undefined &&
-      was.source.preferredName !== next.preferredName &&
+      was.source?.preferredName !== next.preferredName &&
       preferred !== next.preferredName;
     rows.push({
       id,
       name: teacher.ttbName,
       sourceName: next.ttbName,
+      roleLabel: next.roleLabel,
       fields,
       removes: removes(teacher, next.status),
       preferred,
+      previous:
+        was?.source && was.source.preferredName !== next.preferredName ? was.source.preferredName : undefined,
       incoming: next.preferredName,
       conflict,
     });
   }
-  return { rows, draftOnly, unlinked: source.size - rows.length };
+  return { rows, draftOnly, unlinked: source.size - rows.length + draftOnly };
 }
 
 export function pullReview(sql, plan) {
@@ -116,7 +157,7 @@ export function pullReview(sql, plan) {
   return {
     source,
     revision: plan.revision,
-    ...choices(plan, sourceRows(sql), anchor(sql, plan.id)),
+    ...choices(sql, plan, sourceRows(sql), anchor(sql, plan.id)),
     last: prior && { source: prior.source, saved: prior.saved },
   };
 }
@@ -151,13 +192,14 @@ export function preparePull(sql, plan, body, checkLock) {
   if (body.source?.epoch !== version.epoch || body.source?.revision !== version.revision)
     throw new Problem('Contacts changed during review. Pull the latest version and compare again.', 409);
   const directory = sourceRows(sql);
-  const { rows } = choices(plan, directory, anchor(sql, plan.id));
+  const { rows, draftOnly } = choices(sql, plan, directory, anchor(sql, plan.id));
   const selected = body.decisions;
   if (!Array.isArray(selected) || selected.length !== rows.length)
     throw new Problem('Review every matched teacher before saving this pull.', 409);
   const decisions = new Map(selected.map((r) => [r?.id, r]));
   const changes = [];
   const planned = new Map();
+  const staffByRow = new Map(plan.teachers.map((t) => [t.id, t.staffId]));
   for (const row of rows) {
     const decision = decisions.get(row.id);
     if (
@@ -174,7 +216,13 @@ export function preparePull(sql, plan, body, checkLock) {
       if (!['draft', 'contacts'].includes(value))
         throw new Problem('Choose the saved draft or Contacts for each conflict.');
       checkLock(row.id, field.key);
-      if (value === 'contacts') values[field.key] = field.incoming;
+      if (value !== 'contacts') continue;
+      if (field.manual) throw new Problem('Reconcile the appointment list before taking this role.', 409);
+      if (field.key === 'appointmentId') {
+        if (field.removes && body.clearAssignmentsRevision !== plan.revision)
+          throw new Problem('Confirm removal of the affected reporting link.', 409);
+        Object.assign(values, assignmentValues(directory.get(staffByRow.get(row.id)).roles));
+      } else values[field.key] = field.incoming;
     }
     if (row.removes && values.status && body.clearAssignmentsRevision !== plan.revision)
       throw new Problem('Confirm assignment and reporting link removal before saving the pull.', 409);
@@ -190,10 +238,14 @@ export function preparePull(sql, plan, body, checkLock) {
       const entries = [];
       for (const teacher of updated.teachers) {
         const source = directory.get(teacher.staffId);
-        if (!source) continue;
+
         const draft = { basicName: teacher.basicName, status: teacher.status };
         entries.push([teacher.staffId, { source, draft, preferred: planned.get(teacher.id) }]);
       }
+      linkedStaff(
+        sql,
+        entries.filter(([, r]) => r.source).map(([staffId]) => staffId),
+      );
       writeBase(sql, updated.id, version, entries);
       const saved = Date.now();
       sql.exec(
@@ -209,7 +261,8 @@ export function preparePull(sql, plan, body, checkLock) {
         source: version.revision,
         revision: updated.revision,
         saved,
-        matched: entries.length,
+        matched: entries.length - draftOnly,
+        draftOnly,
         plan: updated.id,
       };
       sql.exec(
@@ -270,9 +323,11 @@ export function compareContacts(sql, plan, edition, version) {
     return {
       fresh: true,
       last: display,
-      proposals: [...prior.staff.values()].filter((r) => r.preferred !== undefined).length,
+      proposals: (plan.teachers ?? []).filter((t) => prior.staff.get(t.staffId)?.preferred !== undefined)
+        .length,
     };
   const directory = sourceRows(sql);
+  const known = knownStaff(sql);
   let changed = 0,
     missing = 0,
     matched = 0;
@@ -280,14 +335,39 @@ export function compareContacts(sql, plan, edition, version) {
     const now = directory.get(staffId);
     const was = prior?.staff.get(staffId)?.source;
     if (!now) {
-      if (was) missing++;
+      if (was || known.has(staffId)) missing++;
     } else {
       matched++;
-      if (!was || ['basicName', 'ttbName', 'status', 'preferredName'].some((key) => was[key] !== now[key]))
+      if (
+        !was ||
+        !sameRoles(was.roles, now.roles) ||
+        ['basicName', 'ttbName', 'status', 'preferredName', 'roleLabel'].some((key) => was[key] !== now[key])
+      )
         changed++;
     }
   }
   return { fresh: false, last: display, previous: prior?.source, matched, changed, missing };
+}
+
+// Independent directory entries reappear when a plan omits a linked teacher.
+// Never let an edition scoped Inactive decision silently expire into Active.
+export function preserveInactive(sql, plan) {
+  const retained = new Set((plan.teachers ?? []).map((t) => t.staffId));
+  const profiles = new Map(
+    [...sql.exec('SELECT staff,data FROM contact_profiles')].map((row) => [row.staff, JSON.parse(row.data)]),
+  );
+  for (const t of linkedContacts({ sql }, profiles)) {
+    const profile = profiles.get(t.staffId);
+    if (
+      retained.has(t.staffId) ||
+      t.status !== 'Inactive' ||
+      !profile?.directoryName ||
+      profile.directoryStatus === 'Inactive'
+    )
+      continue;
+    profile.directoryStatus = 'Inactive';
+    sql.exec('UPDATE contact_profiles SET data=? WHERE staff=?', JSON.stringify(profile), t.staffId);
+  }
 }
 
 export function publishPreferences(sql, plan) {
@@ -313,9 +393,15 @@ export function publishedContacts(sql, snapshot, edition, fromDraft) {
   const entries = [];
   for (const { staffId, basicName, status } of snapshot.teachers ?? []) {
     const source = directory.get(staffId);
-    if (source) entries.push([staffId, { source, draft: { basicName, status } }]);
+    if (source) {
+      entries.push([staffId, { source, draft: { basicName, status } }]);
+    }
   }
   const version = contactsVersion(sql);
+  linkedStaff(
+    sql,
+    entries.map(([staffId]) => staffId),
+  );
   writeBase(sql, 'edition:' + edition, version, entries);
   if (fromDraft) writeBase(sql, snapshot.id, version, entries);
 }

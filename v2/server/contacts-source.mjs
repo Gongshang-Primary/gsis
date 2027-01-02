@@ -11,6 +11,13 @@ export function setupContactsSource(sql) {
     sql.exec('CREATE TABLE IF NOT EXISTS contact_profiles(staff TEXT PRIMARY KEY,data TEXT NOT NULL)');
     sql.exec('INSERT INTO contacts_source VALUES(1,?,0)', crypto.randomUUID());
   }
+  if (existing) {
+    const [checks] = sql.exec(`SELECT COUNT(*) AS n FROM sqlite_master
+      WHERE type='trigger' AND tbl_name='contact_profiles'
+      AND name IN ('contacts_source_INSERT','contacts_source_UPDATE','contacts_source_DELETE')`);
+    // A profile edit could have committed while the revision counter was unavailable.
+    if (checks.n !== 3) sql.exec('UPDATE contacts_source SET epoch=? WHERE id=1', crypto.randomUUID());
+  }
   for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
     const changed = op === 'UPDATE' ? 'WHEN OLD.staff IS NOT NEW.staff OR OLD.data IS NOT NEW.data' : '';
     sql.exec(`CREATE TRIGGER IF NOT EXISTS contacts_source_${op}
@@ -38,7 +45,13 @@ export function directoryTeachers(sql) {
     FROM contact_profiles WHERE json_type(data,'$.contactsOverride')='object'`),
     ].map((row) => [row.staff, { contactsOverride: JSON.parse(row.status) }]),
   );
-  const rows = linkedContacts({ sql }, profiles).map((t) => [t.staffId, t.basicName, t.ttbName, t.status]);
+  const rows = linkedContacts({ sql }, profiles, true).map((t) => [
+    t.staffId,
+    t.basicName,
+    t.ttbName,
+    t.status,
+    t.roles,
+  ]);
   return JSON.stringify(rows.sort(([a], [b]) => a.localeCompare(b)));
 }
 
