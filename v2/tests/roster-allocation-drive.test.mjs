@@ -9,10 +9,18 @@ const driveId = 'schoolDrive';
 const id = crypto.randomUUID();
 const date = '2099-01-05';
 const log = { id, date, text: 'GSiS Roster | ' + date + ' | Publication ' + id + '\nP2 李\n' };
-const context = { user: { email }, googleClientId: '12345-client.apps.googleusercontent.com', googlePickerApiKey: 'key' };
-const upload = (staffGroup) => uploadAllocationLog({ log, folderId, staffGroup });
+const context = { user: { email,role:'admin' }, googleClientId: '12345-client.apps.googleusercontent.com', googlePickerApiKey: 'key',
+  rosterStaffGroup:group,allocationFolderId:folderId,allocationLogs:[log] };
+let data;
+const upload = (rosterStaffGroup=group,rosterManagerGroup,record=log) =>
+  uploadAllocationLog({...context,rosterStaffGroup,rosterManagerGroup,allocationLogs:[record],data,
+    async save({dailyLogExport:change}){
+      const {action,file,through}=change;
+      data.allocationDaily={[date]:action==='reserve' ? {file,pending:{through,ticket:'ticket'}} : {file,through}};
+    }},date);
 
 async function fixture(t) {
+  data={};
   const original = globalThis.fetch;
   t.after(() => {
     disconnectDrive();
@@ -22,7 +30,7 @@ async function fixture(t) {
   });
   const stats = {
     posts: 0, files: [], verified: [], driveId,
-    permissions: [{ type: 'domain', domain: 'gsps.edu.sg', role: 'reader' }],
+    permissions: [{ type: 'group', emailAddress:group, role: 'reader' }],
   };
   const storage = new Map();
   globalThis.sessionStorage = {
@@ -82,16 +90,17 @@ async function fixture(t) {
       assert.equal(searchParams.get('includeItemsFromAllDrives'), 'true');
       return Response.json({ files: stats.files });
     }
+    if (pathname === '/drive/v3/files/testFile') return Response.json(stats.files[0]);
     assert.equal(pathname, '/upload/drive/v3/files');
     const body = await options.body.text();
     const metadata = JSON.parse(body.split('\r\n')[3]);
     assert.deepEqual(metadata.parents, [folderId]);
-    assert.equal(metadata.appProperties.gsisExport, 'allocation.' + id);
+    assert.equal(metadata.appProperties.gsisExport, 'allocation.day.' + date);
     assert.ok(body.includes(log.text));
-    const bytes = new TextEncoder().encode(log.text);
+    const bytes = new TextEncoder().encode(body.split('\r\n\r\n').at(-1).split('\r\n--')[0]);
     stats.posts++;
     const file = {
-      id: metadata.id, driveId, parents: metadata.parents, size: bytes.length,
+      ...metadata, driveId, size: bytes.length,
       sha256Checksum: Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex'),
     };
     stats.files.push(file);
@@ -120,12 +129,14 @@ test('Reject My Drive, unknown groups, public links on later pages and raw runs 
   await assert.rejects(pickAllocationFolder(context), /Shared Drive/);
   await assert.rejects(upload(), /Shared Drive/);
   s.driveId = driveId;
+  s.permissions = [{type:'domain',domain:'gsps.edu.sg',role:'reader'}];
   await assert.rejects(upload(group), /Unexpected/);
   s.permissions = [{ type: 'group', emailAddress: group, role: 'reader' }];
-  await assert.rejects(upload(), /Unexpected/);
+  await assert.rejects(upload(''), /staff reader/);
+  await assert.rejects(upload('other@gsps.edu.sg'), /Unexpected/);
   s.more = [{ type: 'anyone', role: 'reader' }];
   await assert.rejects(upload(group), /Unexpected/);
-  await assert.rejects(uploadAllocationLog({ folderId, log: { ...log, text: 'private run' } }), /published/);
+  await assert.rejects(upload(group,undefined,{ ...log, text: 'private run' }), /published/);
   assert.equal(s.posts, 0);
   s.more = undefined;
   assert.equal((await upload(group)).id, 'testFile');
@@ -135,14 +146,14 @@ test('Only the configured school manager group may organise the Shared Drive. St
   const s = await fixture(t);
   const managerGroup = 'management@gsps.edu.sg';
   const organise = { type: 'group', emailAddress: managerGroup, role: 'organizer' };
-  const reader = { type: 'domain', domain: 'gsps.edu.sg', role: 'reader', allowFileDiscovery: false };
-  const send = () => uploadAllocationLog({ log, folderId, managerGroup });
+  const reader = { type: 'group', emailAddress:group, role: 'reader' };
+  const send = () => upload(group,managerGroup);
   s.permissions = [organise];
   await assert.rejects(send(), /staff reader/);
   s.permissions = [reader, organise];
   await assert.rejects(upload(), /Unexpected/);
-  await assert.rejects(uploadAllocationLog({ log, folderId, managerGroup: 'outsider@example.org' }), /manager group/);
-  await assert.rejects(uploadAllocationLog({ log, folderId, managerGroup, staffGroup: managerGroup }), /manager group/);
+  await assert.rejects(upload(group,'outsider@example.org'), /manager group/);
+  await assert.rejects(upload(managerGroup,managerGroup), /manager group/);
   for (const change of [{ role: 'writer' }, { role: 'fileOrganizer' }, { emailAddress: 'other@gsps.edu.sg' }]) {
     s.permissions = [reader, { ...organise, ...change }];
     await assert.rejects(send(), /Unexpected/);

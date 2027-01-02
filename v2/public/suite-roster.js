@@ -177,23 +177,16 @@ export function mount(root, ctx) {
     clearTimeout(retry);
     syncing = true;
     try {
-      if (ctx.allocationFolderId)
-        for (const log of pending()) {
-          if (destroyed || !hasDrive(email) || !pending().some((item) => item.id === log.id)) break;
-          ctx.status('Saving the published allocation log for ' + log.date + ' to the Shared Drive…');
-          const result = await uploadAllocationLog({
-            log, folderId: ctx.allocationFolderId, staffGroup: ctx.rosterStaffGroup,
-            managerGroup: ctx.rosterManagerGroup,
-          });
-          if (destroyed || !hasDrive(email) || !pending().some((item) => item.id === log.id)) break;
-          const next = data();
-          (next.allocationDrive ??= {})[log.id] = {
-            file: result.id,
-            by: email,
-            at: new Date().toISOString(),
-          };
-          await ctx.save(next);
+      if (ctx.allocationFolderId && ctx.rosterStaffGroup?.trim()) {
+        for (const date of new Set(pending().map(log=>log.date))) {
+          if (destroyed || !hasDrive(email)) break;
+          ctx.status('Checking the daily allocation log for '+date+' in the Shared Drive…');
+          await uploadAllocationLog(ctx,date,()=>!destroyed);
+          // A recovered reservation may end before a more recent release.
+          if (!destroyed && pending().some(log=>log.date===date))
+            await uploadAllocationLog(ctx,date,()=>!destroyed);
         }
+      }
       if (ctx.data.folderId)
         for (const record of outstanding()) {
           if (destroyed || !hasDrive(email) || !ctx.data.visibility?.[record.date]) break;
@@ -215,6 +208,7 @@ export function mount(root, ctx) {
       if (!destroyed) {
         render();
         ctx.status(
+          !ctx.rosterStaffGroup?.trim() ? 'Daily logs are local only. Configure a staff reader group.' :
           !ctx.allocationFolderId ? 'Choose the Shared Drive folder for allocation logs.' :
             pending().length ? pending().length + ' reports pending' : 'Published allocation logs are up to date.',
         );
@@ -240,7 +234,7 @@ export function mount(root, ctx) {
   function connect() {
     const m = modal('Connect school Drive');
     m.add(el('p', 'Published allocation logs include teacher names, selection criteria and manual changes. ' +
-      'Pending logs upload to the configured Shared Drive while this tab is connected. ' +
+      'With a staff reader group, pending logs upload by roster date while this administrator tab is connected. ' +
       'Hiding a roster later does not remove files already shared. Draft reports stay in Roster.'));
     m.submit('Connect and upload', async () => {
       await connectDrive(ctx.googleClientId, email);
@@ -267,7 +261,7 @@ export function mount(root, ctx) {
     if (config) shared.push(el('span', config, 'hint'));
     shared.push(el('span', ctx.rosterStaffGroup
       ? 'Allocation logs require the configured staff group as reader.'
-      : 'No staff group configured. Allocation logs require school domain reader access.', 'hint'));
+      : 'Daily uploads are off. Configure a verified staff reader group. You can still download a daily log.', 'hint'));
     if (!ctx.googleClientId) return shared;
     if (!hasDrive(email)) return [...shared, button('Connect Drive', connect)];
     const folder = el('a', 'Open school folder');
@@ -278,13 +272,13 @@ export function mount(root, ctx) {
     }
     return [
       ...shared,
-      ...(!config ? [button(current ? 'Verify Shared Drive folder' : 'Choose Shared Drive folder', () =>
+      ...(!config && ctx.rosterStaffGroup?.trim() ? [button(current ? 'Verify Shared Drive folder' : 'Choose Shared Drive folder', () =>
         confirmAction(
           'Allocation logs',
           current
             ? 'Select the same folder to grant this account access to upload pending logs.'
             : 'Choose a staff readable folder in a Shared Drive. This destination is permanent. ' +
-              'All visible publication logs will upload. Do not select a personal folder.',
+              'Daily files include the visible publications for each pending date. Do not select a personal folder.',
           'Choose folder',
           async () => {
             const selected = await pickAllocationFolder(ctx);

@@ -30,6 +30,7 @@ import {reliefExclusions} from './roster-eligibility.mjs';
 import { absenceDirectory, providerAvailability } from './roster-availability.mjs';
 import { readRoster, writeRoster, reportIndex, noticeRoster, confirmationDay } from './suite-roster-storage.mjs';
 import { allocationView, recordAllocationLogs } from './roster-allocation-log.mjs';
+import { dailyDriveChange } from './roster-daily-drive.mjs';
 import { Members } from './members.mjs';
 import { Problem } from './classes.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
@@ -496,7 +497,10 @@ export class Suite {
       const receipt=app==='roster' ? decisionReceipt(this.sql,user,body) : '';
       let profiles, opening, openingAction;
       try {
-        if (app === 'roster' && Object.hasOwn(data, 'openingBalance')) {
+        if (app==='roster' && Object.hasOwn(data,'dailyLogExport')) {
+          if (Object.keys(data).length!==1) throw new Problem('Save the daily log separately.');
+          data=dailyDriveChange(this.sql,previous,user,data.dailyLogExport,this.rosterStaffGroup);
+        } else if (app === 'roster' && Object.hasOwn(data, 'openingBalance')) {
           const prepared=prepareOpening(previous,user,data.openingBalance);
           opening=prepared.detail;
           data=roster.apply(prepared.next,previous,user,preferences(this.sql).timing.periodStarts,project);
@@ -558,6 +562,9 @@ export class Suite {
         throw new Problem(err.message);
       }
       if (app === 'roster') {
+        if (!Object.hasOwn(body.data,'dailyLogExport') &&
+            JSON.stringify(data.allocationDaily)!==JSON.stringify(previous.allocationDaily))
+          throw new Problem('Save daily log reservations and receipts separately.',409);
         if (Object.keys(body.data).length !== 1 || !Object.hasOwn(body.data, 'quotaSettings')) {
           if (JSON.stringify(data.quotaSettings) !== JSON.stringify(previous.quotaSettings))
             throw new Problem('Save R calculation settings separately.', 403);

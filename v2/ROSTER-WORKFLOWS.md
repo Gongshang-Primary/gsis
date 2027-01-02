@@ -299,3 +299,9 @@ In My Relief Duties, use Why this duty? under Assigned By. Review the saved time
 In Allocation log select the roster date and Download daily log. The plain text name uses the date in Singapore. For 2 January 2027 it is `2027 01Jan 02 - log.txt`. The file starts with the oldest publication visible to staff. Each later visible version follows with its own identifier and recorded evidence. The individual View log and Download text actions remain available. A local download is not proof of an upload.
 
 A retained choice keeps its original run. Counts cover recorded checks at selection, not every possible candidate. Do not infer that a missing check failed. The dated reviewer can inspect private revisions and recorded alternatives separately. Never use the current directory, rules or clock to fill gaps in older evidence.
+
+### Daily log in a Shared Drive
+
+Configure the verified staff group as reader. The daily log uses a separate folder from the published relief report. A domain reader alone is insufficient. Do not grant public access. An administrator must connect Drive in Roster. The browser checks the folder and saves a reservation for the date before writing. It checks the resulting file and records a receipt for each publication it contains. Earlier individual receipts do not change.
+
+A later release can extend only the exact earlier text. An independent edit, unexpected access or missing file version stops the update. After a lost response, use Retry pending with an administrator tab connected. If the bytes already match, the tab records the pending receipts. If replacement is unresolved, verify the remote version and contents with the administrator. Do not delete the reservation, force a second upload or replace an earlier file manually. Closing the tab stops retries. Hiding a date does not revoke downloaded or shared copies.
