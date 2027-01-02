@@ -32,7 +32,7 @@ import { splitRows, splitErrors, splitFields } from './split-policy.js';
 import { splitColumns, paintSplit, importSplits } from './split-ui.js';
 import { modes } from './type-policy.js';
 import { loadLabels, loadErrors, loadColour, normalLoad } from './load-policy.js';
-import { venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
+import { venueConflict, venueLabels, venueValues, venueErrors, unitKey } from './venue-fields.js';
 import { alias } from './ui.js';
 import { sheet } from './table.js';
 import { excelButtons } from './excel.js';
@@ -292,6 +292,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   // Keep only private field changes so another planner's saved edits can pass through.
   function changes(base, rows) {
     const saved = new Map(base.map((row) => [row.id, row]));
+    const touched=isVenue && new Map(edits.map(edit=>[edit.id,edit]));
     const kept = new Set(rows.map((r) => r.id));
     const result = base
       .filter((r) => !kept.has(r.id))
@@ -311,6 +312,11 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
           id: row.id,
           added: !prior,
           ...(isExclusion && prior ? { original: prior } : {}),
+          ...(isVenue && prior && {original:Object.fromEntries(keys.map(key=>{
+            const previous=touched.get(row.id);
+            return [key,previous?.values && Object.hasOwn(previous.values,key)
+              ? previous.original?.[key] ?? null : prior[key]];
+          }))}),
           values: Object.fromEntries(keys.map((key) => [key, read(row, key)])),
         });
     }
@@ -332,6 +338,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         continue;
       }
       let row = rows.find((item) => item.id === id);
+      if (row && isVenue && added) throw Error('A room with this ID already exists. Review the saved list.');
       if (!row && added) {
         row = { ...blank(), id };
         rows.push(row);
@@ -383,6 +390,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         <button data-resume>Restore</button> <button data-forget>Discard</button>
       </div>
       <div data-note role="status"></div>
+      <div data-venue-review hidden role="region" aria-label="Review room changes"></div>
       <div data-errors hidden></div>
       <div class="class-counts" aria-live="polite"><strong>Classes formed</strong></div>
       <div data-grid></div>
@@ -827,6 +835,51 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     paint(cell);
   }
 
+  function reviewVenueChanges() {
+    if (!isVenue) return false;
+    const host=get('venue-review');
+    host.hidden=true;
+    host.replaceChildren();
+    if (!edits.length) return false;
+    const saved=new Map(base.map(row=>[row.id,row]));
+    for (const edit of edits) {
+      if (edit.deleted || edit.added) continue;
+      const row=saved.get(edit.id);
+      if (!row) continue;
+      for (const [key,value] of Object.entries(edit.values)) {
+        if (!venueConflict(row,key,value,edit.original)) continue;
+        const choose=keep=>{
+          if (paused() || !host.isConnected || !edits.includes(edit)) return;
+          const current=savedRows().find(r=>r.id===edit.id);
+          if (!current || current[key]!==row[key]) return update();
+          const next=edits.map(e=>e===edit
+            ? {...edit,original:{...edit.original,[key]:row[key]},
+                values:{...edit.values,[key]:keep ? value : row[key]}} : e);
+          const merged=applyChanges(base,next);
+          undo.push(edits);
+          redo.length=0;
+          rows=merged;
+          edits=next;
+          edits=changes(base,rows);
+          remember();
+          mount();
+        };
+        if (host.hidden) {
+          host.hidden=false;
+          host.append(el('strong','Another planner changed the same field. Review before saving.'));
+        }
+        const group=el('div');
+        const use=button('Use saved',()=>choose(false));
+        const keep=button('Keep mine',()=>choose(true));
+        use.disabled=keep.disabled=paused();
+        group.append(el('strong',row.unit+' · '+venueLabels[key]),
+          el('span','Saved · '+(row[key] || 'Blank')),el('span','Mine · '+(value || 'Blank')),use,keep);
+        host.append(group);
+      }
+    }
+    return !host.hidden;
+  }
+
   function paint(editedCell) {
     if (isTeacher) refreshNames(rows, ctx.plan);
     const issues = errors(rows, names);
@@ -837,7 +890,8 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
       if (el.textContent !== count) el.textContent = count;
     });
     get('recovery').hidden = !recovery;
-    get('save').disabled = paused() || !dirty || !!issues.length;
+    const conflicts=reviewVenueChanges();
+    get('save').disabled = paused() || !dirty || !!issues.length || conflicts;
     get('discard').disabled = !dirty || busy;
     get('undo').disabled = paused() || !undo.length;
     get('redo').disabled = paused() || !redo.length;
@@ -1261,7 +1315,9 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
   };
   get('resume').onclick = () => {
     try {
-      const next = applyChanges(base, JSON.parse(recovery));
+      const restored=JSON.parse(recovery);
+      const next = applyChanges(base, restored);
+      if (isVenue) edits=restored;
       recovery = null;
       rows = next;
       changedAfterRemoval();
@@ -1302,7 +1358,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
     if (!busy && confirm('Discard all your unsaved ' + singular + ' changes for this plan?')) reset();
   };
   get('save').onclick = async () => {
-    if (paused() || !edits.length || errors(rows, names).length) return;
+    if (paused() || !edits.length || errors(rows, names).length || reviewVenueChanges()) return;
     if (kind === 'classes') {
       const affected = (ctx.plan.ip?.rows ?? []).filter(
         (r) =>
@@ -1373,6 +1429,7 @@ function editSheet(root, ctx, { kind, title, singular, names, levels, errors, id
         clearUnavailable,
         imported,
         id: planId,
+        ...(isVenue && {revision:ctx.plan.revision}),
         ...(!generated ? { removals: edits.filter((e) => e.deleted) } : {}),
         ...(isTeacher || isVenue || generated
           ? { edits: edits.filter((e) => !e.deleted) }

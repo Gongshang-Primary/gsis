@@ -237,3 +237,38 @@ test('3D startup failure offers the 2D layout for the same plan', async ({ page,
   await expect(page.locator('#plan')).toHaveText(name);
   await expect(page.locator('.campus-viewer')).toHaveCount(0);
 });
+for(const keep of [true,false]) test('Same venue field needs review before '+(keep?'keeping the draft':'using the saved value'),async({page,browser,baseURL})=>{
+  const name=await create(page);
+  await visit(page,'List');
+  const second=await browser.newContext({baseURL});
+  try {
+    await second.addCookies([{url:baseURL,name:'gsis_local_role',value:'kp'}]);
+    const kp=await second.newPage();
+    await kp.goto('/deploy');
+    await button(kp.locator('tbody tr').filter({hasText:name}),'Load').click();
+    await visit(kp,'List');
+    const cell=(where,key)=>where.getByLabel(key+' for row 1',{exact:true});
+    await cell(page,'Capacity').fill('25');
+    await cell(page,'Notes').fill('No food');
+    await cell(page,'Notes').blur();
+    await expect(cell(kp,'Capacity')).toBeEditable();
+    await cell(kp,'Capacity').fill('40');
+    await button(kp,'Save changes').click();
+    const review=page.getByRole('region',{name:'Review room changes'});
+    await expect(review).toContainText('Saved · 40');
+    await expect(review).toContainText('Mine · 25');
+    await expect(button(page,'Save changes')).toBeDisabled();
+    if(!keep) {
+      await reloadWorkingPlan(page);
+      await visit(page,'List');
+      await button(page,'Restore').click();
+      await expect(review).toContainText('Saved · 40');
+    }
+    await button(review,keep?'Keep mine':'Use saved').click();
+    await expect(review).toHaveCount(0);
+    await expect(cell(page,'Capacity')).toHaveValue(keep?'25':'40');
+    await button(page,'Save changes').click();
+    await expect(cell(kp,'Notes')).toHaveValue('No food');
+    await expect(cell(kp,'Capacity')).toHaveValue(keep?'25':'40');
+  } finally {await second.close();}
+});
