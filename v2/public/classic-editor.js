@@ -78,8 +78,14 @@ export function editor(options) {
   function checkEdit(plan) {
     preview={plan,edit:fromClassic(plan,ready(),model)};
   }
-  function draft(plan) {
+  function draft(plan,restored) {
     try {
+      if (restored) {
+        const warning=options.resetDraft();
+        preview=undefined;
+        unconverted='';
+        return warning;
+      }
       const {lessons,setup}=preview?.plan===plan ? preview.edit : fromClassic(plan,ready(),model);
       preview=undefined;
       const warning=options.retain(lessons,setup);

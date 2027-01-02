@@ -90,7 +90,11 @@ function drawSelection(s) {
 function persistDraft(s) {
   // Never replace a recoverable draft with a partial conversion.
   try {
-    s.storageError=s.ctx.draft(s.plan) || '';
+    // Classic Undo restores the exact prior plan object. A reopened draft
+    // also has an initial object, but it still has edits to retain.
+    const restored=s.plan===s.data.plan;
+    s.storageError=s.ctx.draft(s.plan,restored) || '';
+    if (restored) s.dirty=!!s.data.dirty;
   } catch(error) {
     s.storageError=error.message;
   }

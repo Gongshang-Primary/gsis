@@ -534,3 +534,10 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Check the date, latest published Deploy name and edition, Roster revision and settings source in Relief calculations and Apply R. This is the latest published source. Do not assume it was effective on a historical date.
 2. [Run the synthetic phone case](tests/roster-transparency.spec.js). Confirm the difference between zero R and unknown R. Verify 96 matches by staff ID. Cancel, reopen and apply in the fixture. Confirm available periods remain unchanged.
 3. Republish Deploy under the same name between review and confirmation. Check for refusal and no change in the dated staff table. Repeat with another Roster revision. Refresh before a new review. Verify [the exported formula](tests/roster-quota.test.mjs) for a timetable window of 70 and weekly budget 84 with workload 24 returns 50 R.
+
+## Undo in original STAPLER · 2 January 2027 SGT
+
+1. Use [the original planner scenarios](tests/roster-stapler.spec.js) with a synthetic school. Save a first revision. Add a published teacher as a local guest. Undo, redo and undo. Check both grids, tab recovery, Confirm and the published link option. The saved version should still be 1.
+2. Move a lesson and return through Plan management. Open the local draft. Add and undo a guest. The lesson stays moved. Confirm and published linking still require a save. Reopen to check the pending lesson.
+3. Start a plan with no saved revision. Undo a move while the editing lock renews. The original lesson should be back. Saving the first revision is still available. Confirm stays unavailable.
+4. In Plan management edit a subject and undo. Move the lesson twice in the original planner. Return to management. Check that the old Redo is gone and one Undo returns to the original period. Repeat after an unsaved subject edit. The first Undo should keep that subject and the second should restore the original.
