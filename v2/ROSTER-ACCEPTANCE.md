@@ -595,3 +595,9 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 2. Open **Review remaining teachers**. Check the removed and remaining teachers, the full date span and the warning that exclusion applies to every selected date. Cancel and check that the selection is unchanged.
 3. Keep the remaining teacher. Review periods again. Cancel the two day save. Check for zero requests. Confirm the next save and check one request, two new records and the original report unchanged.
 4. Use [the conflict list](tests/roster-daily-assignments.spec.js) to verify an intervening revision blocks the selection change. When everyone conflicts, no exclusion action appears. View and edit still require a separate selection.
+
+## No relief instructions on a published duty · 2 January 2027 Singapore
+
+1. In [the phone fixture](tests/roster-review.spec.js), enter a general note, choose **No relief instructions** and accept the prompt. Submit, confirm the reported period, assign a colleague and publish quietly. Check the colleague's table and acknowledgement. Both show **Instructions not applicable.** Neither includes the draft.
+2. In [the shared lesson fixture](tests/roster-arrangements.test.mjs), confirm the reports in reverse order. Test zero, one and both teachers choosing this option. Only the last case shows the label. Keep school directions visible, and prefer an actual lesson note when one is added.
+3. Release the first period. Check that only the second period remains. Do not infer the choice from a blank note, a previous publication or an older record without evidence.

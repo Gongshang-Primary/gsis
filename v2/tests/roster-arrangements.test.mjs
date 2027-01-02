@@ -691,8 +691,62 @@ function batchSchool(t,{indexed=false,coTeaching=false}={}) {
     ...(i===0 && l.period===2 && {staffId:'other',colleagueReview:preview.colleagues.find(c=>c.id==='other').review}),
     }));
   });
-  return {sql,day,data,review,read,save,plan,post,confirm,aliases,run};
+  return {sql,day,data,review,read,save,plan,post,confirm,aliases,run,state:id=>suite.run('roster','state',user(id))};
 }
+
+for (const selected of [0,1,2]) test('Only a fully confirmed instruction choice reaches a shared personal duty · '+selected,t=>{
+  const {sql,read,aliases,run,post,confirm,state}=batchSchool(t,{coTeaching:true,indexed:true});
+  const admin=user('admin','admin');
+  for (const [i,alias] of aliases.entries())
+    post({date,alias,periods:[2,3],...(i<selected ? {instructionsNA:true} : {})});
+  confirm(1);
+  confirm(0);
+  const data=read(),day=data.days[date];
+  day.assignments=display(day).map(r=>({staffId:'other',demandId:r.id,origin:'manual'}));
+  const rows=display(day);
+  assert.equal(rows.length,2);
+  const id=crypto.randomUUID();
+  const rule={id:'n1',levels:[4],classes:['4A'],periods:[2],enabled:true,text:'Meet in the hall'};
+  run('save',admin,{data:{customInstructions:[rule]}});
+  run('save',admin,{data:{...read(),days:{[date]:day},visibility:{[date]:true},
+    published:{[date]:rows},archive:[{date,rows,id,at:new Date().toISOString(),noticeMode:'quiet'}]}});
+  const duties=()=>state('other').waDuties[date].periods;
+  const expected=selected===2 ? 'Instructions not applicable.' : '';
+  assert.deepEqual(duties().map(row=>row.instruction || ''),[
+    [expected,'SMC · Meet in the hall'].filter(Boolean).join('\n'),expected]);
+  assert.equal(state('teacher').waDuties[date],undefined);
+  assert.doesNotMatch(JSON.stringify(rows),/instructionsNA|not applicable|@gsps/);
+  const revised=read();
+  for(const row of revised.absenceCalendar.filter(a=>a.date===date)) {
+    delete row.instructionsNA;
+    row.generalNote='Confidential';
+  }
+  writeRoster(sql,revised);
+  assert.equal(duties()[1].instruction || '',expected);
+  assert.doesNotMatch(JSON.stringify(duties()),/Confidential|@gsps/);
+  if (selected===2) {
+    const absence=day.absences.find(r=>r.staff==='teacher');
+    run('save',admin,{data:{releaseAbsence:{date,id:absence.id,periods:[2],confirmed:true}}});
+    assert.deepEqual(read().exchange.omissions.find(r=>r.absenceId===absence.id).periods,[3]);
+    assert.deepEqual(duties().map(r=>[r.period,r.instruction]),[[3,expected]]);
+  }
+});
+
+test('A teaching note after a fully confirmed instruction choice takes priority',t=>{
+  const {aliases,post,confirm,run,read,state}=batchSchool(t);
+  post({date,alias:aliases[0],aliases,periods:[2,3],instructionsNA:true});
+  confirm(0);confirm(1);
+  const data=read(),day=data.days[date];
+  day.assignments=display(day).map(r=>({staffId:'other',demandId:r.id,origin:'manual'}));
+  const rows=display(day),admin=user('admin','admin');
+  run('save',admin,{data:{...data,visibility:{[date]:true},published:{[date]:rows},
+    archive:[{date,rows,id:crypto.randomUUID(),at:new Date().toISOString(),noticeMode:'quiet'}]}});
+  const personal=()=>state('other').waDuties[date].periods.map(r=>r.instruction);
+  assert.deepEqual(personal(),['Instructions not applicable.','Instructions not applicable.']);
+  const block=state('teacher').exchange[date].blocks[0];
+  run('save',user('teacher'),{data:{lessonAction:{date,id:block.id,action:'instruct',text:'Lesson update'}}});
+  assert.deepEqual(personal(),['teacher · Lesson update','teacher · Lesson update']);
+});
 
 for (const coTeaching of [false,true]) for (const indexed of [false,true])
   test('a batch previews one shared vacancy, keeps each teacher’s note and proposes only one colleague · co teaching '+coTeaching+' · indexed '+indexed,t=>{

@@ -694,7 +694,15 @@ export function exchangeCurrent(data, job, starts, now, contacts = [], project=u
 export function prepareLessonRequests(data,report,staffId,contacts,starts,project,now=Date.now(),sources=new Map(),sql,revision) {
   if (!report) return data;
   const {date}=report, day=data.days[date];
-  const exchange=data.exchange || {};
+  let exchange=data.exchange || {};
+  if (report.instructionsNA===true) {
+    // Only the server can confirm this exact absence. Never infer a choice
+    // from missing text or copy a general note into the published timetable.
+    const absence=day.absences.at(-1);
+    const choice={date,absenceId:absence.id,staffId,reportId:report.id,periods:periods(absence.periods)};
+    exchange={...exchange,omissions:[...(exchange.omissions || []),choice]};
+    data={...data,exchange};
+  }
   if (!report.plan?.length && !exchange.confirmations?.some(c=>c.date===date && c.waiting?.length)) return data;
   const proposals=[...(exchange.proposals || [])], notes=[...(exchange.notes || [])];
   const confirmations=[...(exchange.confirmations || [])];
