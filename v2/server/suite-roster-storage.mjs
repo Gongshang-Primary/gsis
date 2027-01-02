@@ -235,7 +235,7 @@ export function noticeRoster(sql, from, until, headersOnly = false) {
 
 // A daily alarm must not load or reserialise the school's historical reports.
 // The caller holds the same transaction as the revision and audit updates.
-export function appendDraft(sql, day, report) {
+export function appendDraft(sql, day, report, exchange) {
   const key = 'day/' + day.date;
   const parts = new Map([['index', []], [key, []]]);
   for (const { part, content, seq } of sql.exec(
@@ -251,9 +251,11 @@ export function appendDraft(sql, day, report) {
   if (!index.noticeIndex) {
     const data = readRoster(sql);
     data.days[day.date] = day;
+    if (exchange) data.exchange=exchange;
     data.runs.push(report);
     return writeRoster(sql, data);
   }
+  if (exchange) index.other.exchange=exchange;
   index.runs.push(report.id);
   index.noticeIndex.runs.push({ date: report.date, at: report.at });
   if (index.noticeIndex.absenceDates) {
@@ -345,9 +347,13 @@ export function confirmationDay(sql,date) {
       // The notification link needs the current publication identity only.
       archive: latest ? [latest] : [],
     },
-    saveAssignments(day) {
+    saveAssignments(day,exchange) {
       if (day?.date!==date) throw Error('Invalid Roster date.');
       writer(sql,records)(key,day);
+      if (exchange && exchange!==index.other.exchange) {
+        index.other.exchange=exchange;
+        write('index',index);
+      }
     },
     save(day,exchange) {
       if (day?.date !== date || !day.absences?.length) throw Error('Invalid Roster confirmation.');

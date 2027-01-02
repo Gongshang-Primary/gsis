@@ -236,7 +236,9 @@ function requestStatus(row) {
 }
 
 export function lessonCover({ ui, ctx, date, state, render, watchRequests }) {
-  const { blocks = [], requests:source = [] } = ctx.exchange[date] || {};
+  const { blocks:offers = [], requests:source = [] } = ctx.exchange[date] || {};
+  const blocks=offers.filter(b=>!b.requestOnly);
+  const remaining=offers.filter(b=>b.requestOnly && b.choices?.length);
   const requests=source.map(requestView);
   if (state.unavailableRequest || (state.focusRequestId && !requests.some(r =>
       r.incoming && r.id === state.focusRequestId && r.status === 'pending'))) {
@@ -352,7 +354,9 @@ export function lessonCover({ ui, ctx, date, state, render, watchRequests }) {
       (row) =>
         actions(
           row.choices?.length ? button('Ask a colleague', () => ask(row)) : null,
-          button(row.instruction ? 'Edit instructions' : 'Add instructions', () => instruct(row)),
+          ...remaining.filter(b=>b.parentId===row.id).map(b=>
+            button('Ask a colleague for '+b.periods,()=>ask(b))),
+          row.instructionsClosed ? null : button(row.instruction ? 'Edit instructions' : 'Add instructions', () => instruct(row)),
         ),
     ],
     ['instruction', 'Instructions', instructionNote],

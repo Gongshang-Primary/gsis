@@ -54,27 +54,51 @@ function blocks(day, staffId, starts, scheduled, project = unchanged) {
     }
     block.rows.push(d);
     block.last = d.period;
-    block.time = schoolInterval(starts ?? defaultPeriodStarts, block.first, block.last);
-    block.id = JSON.stringify([
-      staffId,
-      d.lessonId,
-      d.subject,
-      d.classId,
-      d.venueId,
-      block.rows.map((r) => r.id),
-      ...(scope ? [scope] : []),
-    ]);
-    block.label =
-      'P' +
-      block.first +
-      (block.last === block.first ? '' : ' to P' + block.last) +
-      ' · ' +
-      lessonLabel(d) +
-      ' · ' +
-      d.subject;
   }
-  return result;
+  return result.map(block=>describe(block,staffId,day,starts,block.rows));
 }
+
+function describe(block,staffId,day,starts,rows) {
+  const d=rows[0], first=d.period, last=rows.at(-1).period;
+  return {
+    ...block,rows,first,last,at:startFor(d,day.date,starts),
+    time:schoolInterval(starts ?? defaultPeriodStarts,first,last),
+    id:JSON.stringify([staffId,d.lessonId,d.subject,d.classId,d.venueId,
+      rows.map(r=>r.id),...(block.scope ? [block.scope] : [])]),
+    label:'P'+first+(last===first ? '' : ' to P'+last)+' · '+lessonLabel(d)+' · '+d.subject,
+  };
+}
+
+// Instructions always belong to the original lesson. Only a new offer can
+// use a smaller span. Never reinterpret an old request as the remaining rows.
+function offerBlocks(data,day,staff,block,now,starts,project,people) {
+  if (block.rows.length===1) return [block];
+  const runs=[];
+  for (const row of block.rows) {
+    const single={...block,at:startFor(row,day.date,starts),rows:[row]};
+    if (!open(data,day.date,single,now) ||
+        pendingFor(data,day.date,single,now,starts,project,people)) continue;
+    if (runs.at(-1)?.at(-1).period!==row.period-1) runs.push([]);
+    runs.at(-1).push(row);
+  }
+  if (!runs.length || runs[0].length===block.rows.length) return [block];
+  return [block,...runs.map(rows=>({...describe(block,staff,day,starts,rows),requestOnly:true,parentId:block.id}))];
+}
+
+function reviewedGroup(group,request,day,starts) {
+  if (!request.partial) return group;
+  const rows=group.rows.filter(d=>request.rows.includes(d.id));
+  if (!rows.length || rows.at(-1).period-rows[0].period+1!==rows.length) return;
+  return describe(group,request.from,day,starts,rows);
+}
+
+function requestBlock(groups,request,day,starts) {
+  for (const group of groups) {
+    const b=reviewedGroup(group,request,day,starts);
+    if (b && sameBlock(request,b)) return b;
+  }
+}
+
 export function releaseLessonCover(exchange, prior, revised, row, selected, affected, now) {
   return retireLessons(exchange,prior,revised,row,selected,affected,now,blocks);
 }
@@ -171,6 +195,37 @@ function appendRequest(requests,request) {
   return [...prior,request];
 }
 
+// A decision that supersedes an offer ends it in the same transaction.
+// Check the prior day too when reopening an older, already occupied cell.
+export function retireCovered(exchange,before,days,now) {
+  if (!exchange?.requests?.length) return exchange;
+  const decisions=new Map();
+  let changed=false;
+  const requests=exchange.requests.map(request=>{
+    const date=request.date, day=days[date];
+    if (request.status!=='pending' || !day || day===before[date]) return request;
+    if (!decisions.has(date)) {
+      const closed=new Set(), automatic=new Set();
+      for (const source of [before[date],day]) {
+        if (!source) continue;
+        for (const id of source.manualNoCover || []) closed.add(id);
+        for (const id of source.manualBlank || []) closed.add(id);
+        for (const a of source.assignments || []) {
+          const tentative=a.origin==='automatic' && !a.protected;
+          (tentative ? automatic : closed).add(a.demandId);
+        }
+      }
+      decisions.set(date,{closed,automatic});
+    }
+    const {closed,automatic}=decisions.get(date);
+    const released=now>=reserveUntil(day,request.expiresAt ?? Number.MAX_SAFE_INTEGER,request);
+    if (!request.rows.some(id=>closed.has(id) || (released && automatic.has(id)))) return request;
+    changed=true;
+    return {...request,status:'expired',retiredAt:new Date(now).toISOString()};
+  });
+  return changed ? {...exchange,requests} : exchange;
+}
+
 function pendingFor(data,date,block,now,starts,project,people) {
   const scope={date,block:block.id,rows:block.rows.map(d=>d.id)};
   return data.exchange?.requests?.some(r=>r.status==='pending' && overlaps(r,scope) &&
@@ -186,7 +241,7 @@ function status(data, r, now, starts, available, project, people, view) {
         a.demandId===id && a.origin==='peer' && a.staffId===r.to))) return 'replaced';
     const groups=available || blocks(day,r.from,starts,null,project);
     const keys=r.appliedBlocks ?? [r.appliedBlock ?? r.block];
-    return keys.length && keys.every(block=>groups.some(b=>sameBlock({...r,block},b))) ?
+    return keys.length && keys.every(block=>requestBlock(groups,{...r,block},day,starts)) ?
       'accepted' : 'replaced';
   }
   if (r.status !== 'pending') return r.status;
@@ -204,7 +259,7 @@ function status(data, r, now, starts, available, project, people, view) {
         !sameAbsence(day, proposal) || !sourceReport(data, proposal, project)) return 'expired';
   }
   if (r.expiresAt != null && (!Number.isFinite(r.expiresAt) || now >= r.expiresAt)) return 'expired';
-  const b = (available || blocks(day, r.from, starts, null, project)).find((x) => sameBlock(r,x));
+  const b = requestBlock(available || blocks(day,r.from,starts,null,project),r,day,starts);
   if (r.time !== undefined && r.time !== b?.time) return 'expired';
   if (!open(data, r.date, b, now, r) || !eligible(b, r.to)) return 'expired';
   if (view) {
@@ -238,7 +293,7 @@ export function withPeerReservations(data, starts, now = Date.now(), project = u
     const available = entry.blocks.get(r.from);
     if ((r.proposalId || r.fromEmail) && project.profiles) people ??= directory(project.profiles()).people;
     if (status(data, r, now, starts, available, project, people) !== 'pending') continue;
-    const block = available.find((b) => b.id === r.block);
+    const block = requestBlock(available,r,day,starts);
     const until=reserveUntil(day,block.at,r);
     if (now>=until) continue;
     if (!entry.claims.has(r.to)) entry.claims.set(r.to, []);
@@ -416,7 +471,8 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
     const duty = user.role === 'admin' || data.onDuty?.[date]?.includes(user.email);
     const visible = visibleByDate.get(date) || [];
     const mine = me && day.absences?.some(a=>a.staff===me) && owns(date)
-      ? blocks(day, me, starts, null, project).filter(b => ownsBlock(day,b,me,confirmed)).map((b) => {
+      ? blocks(day, me, starts, null, project).filter(b => ownsBlock(day,b,me,confirmed))
+        .flatMap(b=>offerBlocks(data,day,me,b,now,starts,project,people)).map((b) => {
           const pending = pendingFor(data,date,b,now,starts,project,people);
           const choices =
             open(data, date, b, now) && !pending
@@ -426,9 +482,12 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
               : [];
           return {
             id: b.id,
+            ...(b.requestOnly && {requestOnly:true,parentId:b.parentId,periods:'P'+b.first+(b.first===b.last ? '' : ' to P'+b.last)}),
             reserveUntil:reserveUntil(day,b.at),
             label: b.label,
             venue: b.rows[0].venueId || '', time:b.time,
+            ...((!Number.isFinite(b.at) || now>=b.at || b.rows.some(d=>b.state.startedPeriods.includes(d.period))) &&
+              {instructionsClosed:true}),
             instruction: notes.find((n) => n.date === date && sameBlock(n,b))?.text || '',
             choices,
           };
@@ -489,7 +548,9 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
     notes = data.exchange?.notes || [];
   const at = new Date(now).toISOString();
   if (action === 'ask' || action === 'instruct') {
-    const b = blocks(day, me, starts, null, project).find((b) => b.id === id);
+    const groups=blocks(day,me,starts,null,project);
+    const b = groups.find(group=>group.id===id) || (action==='ask' &&
+      groups.flatMap(group=>offerBlocks(data,day,me,group,now,starts,project,people)).find(part=>part.id===id));
     requireThat(b && absenceOwner(sql,data,me,user.email)(date) &&
       ownsBlock(day,b,me,confirmationOwner(sql,data,user.email,project)), 'Refresh your lesson blocks.');
     const record = {
@@ -497,6 +558,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       date,
       at,
       block: id,
+      ...(b.requestOnly && {partial:true}),
       bindings:b.bindings,
       from: me,
       label: b.label,
@@ -866,7 +928,7 @@ export function planExchange(data,before,day,{starts,now,project,originalProject
       // A room edit can split one continuous lesson into distinct blocks.
       // Keep the accepted scope only for a complete partition. Never
       // expand it to cover an adjacent lesson in the same class.
-      const groups=revised(r.from).filter(b=>boundTo(r,b) && b.rows.every(d=>r.rows.includes(d.id)));
+      const groups=revised(r.from).map(b=>reviewedGroup(b,r,day,starts)).filter(b=>b && boundTo(r,b) && b.rows.every(d=>r.rows.includes(d.id)));
       if (groups.flatMap(b=>b.rows).length===r.rows.length) {
         const {appliedBlock,appliedBlocks,...original}=r;
         if (groups.length===1) return groups[0].id===r.block ? original : {...original,appliedBlock:groups[0].id};

@@ -21,7 +21,7 @@ import { rosterHealth, schedulerArchive, importBaseline, rosterPublication } fro
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
 import { openingHistory, openingReplay, prepareOpening, recordOpening } from './roster-opening-ledger.mjs';
 import { recordAbsenceAccounts } from './roster-arrangement-links.mjs';
-import { guardPeerPublication, prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
+import { retireCovered, guardPeerPublication, prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { planningClock, reviewClocks } from './roster-duty-times.mjs';
 import { ownCancellations } from './roster-cancellations.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -618,6 +618,10 @@ export class Suite {
         if (!Object.hasOwn(body.data, 'releaseAbsence')) {
           guardPeerPublication(data,data.archive?.[previous.archive?.length || 0],()=>profiles ?? contacts(this.sql));
           verifyCaps(this.sql, previous, data, user);
+        }
+        if (data.exchange) {
+          const exchange=retireCovered(data.exchange,previous.days,data.days,Date.now());
+          if (exchange!==data.exchange) data={...data,exchange};
         }
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);
         data = withPeerReservations(data, preferences(this.sql).timing.periodStarts, Date.now(),

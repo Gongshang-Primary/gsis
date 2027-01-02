@@ -5,7 +5,7 @@ import { capReader } from './roster-caps.mjs';
 import { preferences } from './wa-settings.mjs';
 import { planningClock } from './roster-duty-times.mjs';
 import { providerAvailability } from './roster-availability.mjs';
-import { withPeerReservations } from './roster-exchange.mjs';
+import { withPeerReservations, retireCovered } from './roster-exchange.mjs';
 import { setupAllocationLogs,recordManualCell } from './roster-allocation-log.mjs';
 import { lockStarts } from '../public/roster-issued-hours.js';
 import { freezeStarted,schedule } from '../public/suite-roster-policy.js';
@@ -93,9 +93,10 @@ export function manualCommit(sql,user,body,revision,now=Date.now(),checkLock) {
     throw new Problem(error.message,409);
   }
   const receipt={id,revision:revision+1,date,at:now,actor:user.email.split('@')[0],...change};
-  if (scoped) scoped.saveAssignments(next);
+  const exchange=retireCovered(data.exchange,data.days,{[date]:next},now);
+  if (scoped) scoped.saveAssignments(next,exchange);
   else {
-    const previous={...data,days:{...data.days,[date]:next}};
+    const previous={...data,exchange,days:{...data.days,[date]:next}};
     writeRoster(sql,previous,data);
   }
   setupAllocationLogs(sql);

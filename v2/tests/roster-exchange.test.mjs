@@ -724,3 +724,45 @@ test('Every hidden publication uses its own account even when staff cannot load 
   change('other');
   check('other',[]);
 });
+for (const closed of ['started','manualNoCover','manualBlank']) test('Only the open part of a lesson can be requested after '+closed,t=>{
+  const {sql,state,act,block}=setup(t);
+  act('a','instruct',{text:'Read the story'});
+  const data=readRoster(sql), day=data.days[date];
+  const [first,last]=display(day);
+  day[closed]=closed==='started' ? '2' : [first.id];
+  writeRoster(sql,data);
+  const lessons=()=>state('a').exchange[date].blocks;
+  const available=lessons().find(b=>b.choices.length);
+  assert.match(available?.label ?? '',/^P3 ·/);
+  assert.equal(lessons().find(b=>b.id===block.id).instruction,'Read the story');
+  assert.throws(()=>act('a','instruct',{id:available.id,text:'Do not split notes'}));
+  assert.throws(()=>act('a','ask',{recipientId:'b'}));
+  const [request]=act('a','ask',{id:available.id,recipientId:'b'}).exchange[date].requests;
+  assert.equal(request.status,'pending');
+  assert.equal(request.reliefCharge,1);
+  assert.deepEqual(readRoster(sql).days[date].peerReservations[0].periods,[3]);
+  assert.equal(lessons().some(b=>b.choices.length),false);
+  if(closed!=='started'){
+    const reopened=readRoster(sql);
+    reopened.days[date][closed]=[];
+    writeRoster(sql,reopened);
+    assert.match(lessons().find(b=>b.choices.length)?.label ?? '',/^P2 ·/);
+  }
+  act('b','accept',{id:request.id});
+  const saved=readRoster(sql);
+  assert.equal(state('b').exchange[date].requests[0].status,'accepted');
+  assert.deepEqual(saved.days[date].assignments.map(a=>a.demandId),[last.id]);
+  for(const row of [first,last]) assert.equal(instructions(saved,date,row)[0].text,'Read the story');
+});
+
+test('A stale offer for only one period cannot be submitted once the whole lesson reopens',t=>{
+  const {sql,state,act}=setup(t);
+  const data=readRoster(sql), day=data.days[date];
+  day.manualBlank=[display(day)[0].id];
+  writeRoster(sql,data);
+  const part=state('a').exchange[date].blocks.find(b=>b.choices.length);
+  assert.match(part?.label ?? '',/^P3 ·/);
+  day.manualBlank=[];
+  writeRoster(sql,data);
+  assert.throws(()=>act('a','ask',{id:part.id,recipientId:'b'}));
+});

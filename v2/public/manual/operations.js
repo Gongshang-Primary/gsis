@@ -318,6 +318,7 @@ const roster = {
     chapter('lesson-cover', 'Arrange peer cover and lesson instructions', staff, 'Roster › Lesson cover',
       'A colleague can agree to cover a lesson before the duty team releases the roster.', [
         'Open My lessons for the date. Check the class and period. Choose Ask a colleague, select an available colleague and choose Send request.',
+        'If a period starts or gets covered, the old request expires. For an open period, choose Ask a colleague for that period. Check the times and send a new request. Returning a period to automatic allocation does not restore the old request.',
         'Open Cover requests to review replies. The recipient can Accept or Decline a pending request. The requester can Withdraw while it is pending.',
         'Select Add instructions or Edit instructions on the lesson. Enter the work or materials needed and choose Save instructions.',
         'Check My Relief Duties after publication. The duty officer can still change a peer arrangement before release.'
