@@ -582,15 +582,8 @@ export function renderDirectory(root, state, { status, temp = false }) {
       copy.dataset.copy = key;
       copy.title = 'Copy shown ' + c.label;
       copy.setAttribute('aria-label', copy.title);
-      copy.disabled = !displayed.length || !available(c);
       th.append(copy);
     }
-    const total = rows.filter((r) => settings.inactive || !r.inactive).length;
-    count.textContent = displayed.length + ' of ' + total;
-    empty.hidden = displayed.length > 0;
-    empty.textContent = (!displayed.length && target && classHint(target.key, target.code)) ||
-      (total ? 'No matching contacts.' : 'No contacts available.');
-    copyButton.disabled = !displayed.length;
     filterPills(chips, settings.filters, filtersDialog, (key) => {
       delete settings.filters[key];
       table.refresh();
@@ -606,13 +599,22 @@ export function renderDirectory(root, state, { status, temp = false }) {
 
     for (const key of Object.keys(view.filters))
       chip(labelFor(key) + ' · Sheet', () => delete view.filters[key]);
-    const n = chips.childElementCount;
-
-    clear.hidden = !settings.query && !n;
+    updateSummary(displayed);
     area.classList.toggle(
       'directory-compact',
       keys.every((k) => view.hidden.includes(k) || ['name', 'mobile', 'formTeacher'].includes(k)),
     );
+  }
+  function updateSummary(displayed) {
+    const total = rows.filter((r) => settings.inactive || !r.inactive).length;
+    count.textContent = displayed.length + ' of ' + total;
+    empty.hidden = displayed.length > 0;
+    empty.textContent = (!displayed.length && target && classHint(target.key, target.code)) ||
+      (total ? 'No matching contacts.' : 'No contacts available.');
+    copyButton.disabled = !displayed.length;
+    for (const copy of grid.querySelectorAll('.column-copy'))
+      copy.disabled = !displayed.length || (!state.deploymentAvailable && planField(copy.dataset.copy));
+    clear.hidden = !settings.query && !chips.childElementCount;
   }
   let extendColumns;
   function columnsDialog() {
@@ -824,7 +826,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
   query.oninput = () => {
     settings.query = query.value;
     target = classSearch(settings.query);
-    table.refresh();
+    updateSummary(table.refilter());
   };
   bar.append(query, filterButton, more, tools);
   const summary = el('div', null, 'directory-summary');
@@ -847,6 +849,7 @@ export function renderDirectory(root, state, { status, temp = false }) {
       columns,
       rows,
       sessionView: view,
+      omitFolded: true,
       includeRow: (r) => visible(r, settings.filters),
       afterLayout,
     });

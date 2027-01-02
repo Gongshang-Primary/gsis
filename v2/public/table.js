@@ -210,7 +210,7 @@ export function installTableScroll(host, content = host.querySelector('table'), 
 
 // Views last for this page visit only, including redraws of an existing grid.
 const visits = new WeakMap();
-export function sheet(container, { key, columns, rows, defaultOrder, afterLayout, sessionView, includeRow }) {
+export function sheet(container, { key, columns, rows, defaultOrder, afterLayout, sessionView, includeRow, omitFolded }) {
   const scroller = element('div', null, 'sheet-scroll');
   const table = element('table', null, 'sheet-grid');
   const grouped = columns.some((c) => c.group);
@@ -230,6 +230,11 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
   let displayed = [],
     temporary = null,
     popup;
+  // A read only directory uses a separate picker for hidden columns. Keep
+  // their data for sorting and filtering, without building invisible cells.
+  const project = omitFolded && !grouped;
+  const renderedColumns = () => project ? columns.filter((c) => !hidden(c)) : columns;
+  let rendered = renderedColumns();
   scroller.append(table);
   container.replaceChildren(scroller);
 
@@ -237,7 +242,12 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     const tr = body.insertRow();
     tr.classList.toggle('sheet-inactive', !!row.inactive);
     records.set(row, tr);
-    for (const c of columns) {
+    fillCells(tr, row);
+    displayed.push(row);
+    if (temporary) temporary.displayed.push(row);
+  }
+  function fillCells(tr, row) {
+    for (const c of rendered) {
       const td = tr.insertCell();
       td.dataset.row = row.id;
       td.dataset.field = c.key;
@@ -250,15 +260,15 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
         td.style.left = th.style.left;
       }
     }
-    displayed.push(row);
-    if (temporary) temporary.displayed.push(row);
   }
   rows.forEach(append);
 
   const matchesColumns = (row) => columns.every((c) => matches(c, row, view.filters[c.key]));
-  function applyView() {
+  function selectRows() {
     temporary = null;
-    displayed = [...records.keys()].filter((r) => (!includeRow || includeRow(r)) && matchesColumns(r));
+    const filters = columns.filter((c) => view.filters[c.key]);
+    displayed = [...records.keys()].filter((r) => (!includeRow || includeRow(r)) &&
+      filters.every((c) => matches(c, r, view.filters[c.key])));
     const sort = view.sort;
     const c = columns.find((col) => col.key === sort?.key);
     displayed.sort((a, b) => {
@@ -268,6 +278,10 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
       if (sort.colour) return Number(colour(c, b) === sort.colour) - Number(colour(c, a) === sort.colour);
       return compare(c.sortValue?.(a) ?? value(c, a), c.sortValue?.(b) ?? value(c, b)) * sort.direction;
     });
+  }
+
+  function applyView() {
+    selectRows();
     layout();
   }
 
@@ -280,15 +294,38 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     cell.setAttribute('aria-hidden', String(folded));
   }
 
-  function layout() {
-    const left = scroller.scrollLeft;
+  function showRows() {
     const visible = new Set(displayed);
-    for (const [r, tr] of records) tr.hidden = !visible.has(r);
-    body.append(...displayed.map((r) => records.get(r)));
+    for (const [r, tr] of records) {
+      const hide = !visible.has(r);
+      if (tr.hidden !== hide) tr.hidden = hide;
+    }
+    // Restoring filtered rows can expose rows outside the current sort order.
+    let i = 0;
+    for (const tr of body.rows) {
+      if (tr.hidden) continue;
+      if (tr !== records.get(displayed[i++])) {
+        body.append(...displayed.map((r) => records.get(r)));
+        break;
+      }
+    }
+  }
+
+  function layout() {
+    const left = headers.size ? scroller.scrollLeft : 0;
+    showRows();
     headers.clear();
+    const next = renderedColumns();
+    if (next.length !== rendered.length || next.some((c, i) => c !== rendered[i])) {
+      rendered = next;
+      for (const [row, tr] of records) {
+        tr.replaceChildren();
+        fillCells(tr, row);
+      }
+    }
     head.replaceChildren();
     bands?.replaceChildren();
-    columns.forEach((c, i) => {
+    rendered.forEach((c, i) => {
       const folded = hidden(c);
       const th = element('th');
       th.scope = 'col';
@@ -318,7 +355,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
       }
       th.classList.toggle('sheet-filtered', active);
       th.classList.toggle('sheet-folded', folded);
-      for (const tr of records.values()) foldCell(tr.cells[i], folded);
+      if (!project) for (const tr of records.values()) foldCell(tr.cells[i], folded);
       th.append(trigger);
       headers.set(c, th);
       head.append(th);
@@ -331,12 +368,10 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
         if (columns.slice(start, start + cell.colSpan).every(hidden)) cell.textContent = '';
       }
     afterLayout?.(displayed, records);
-    compact();
-    scroller.scrollLeft = left;
+    measure(left);
   }
 
-  function compact() {
-    const left = scroller.scrollLeft;
+  function measure(left) {
     table.style.width = '';
     table.style.tableLayout = '';
     for (const th of headers.values()) th.style.width = '';
@@ -355,10 +390,10 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     let offset = 0;
     const widths = [...head.cells].map((th) => th.offsetWidth);
     const available = scroller.clientWidth;
-    columns.forEach((c, i) => {
+    rendered.forEach((c, i) => {
       const pinned = c.pin && offset + widths[i] <= available - 110;
       const left = pinned ? offset + 'px' : '';
-      if (force || head.cells[i].style.left !== left) {
+      if ((force && (!project || c.pin)) || head.cells[i].style.left !== left) {
         for (const tr of table.rows) {
           if (tr === bands) continue;
           tr.cells[i].classList.toggle('sheet-pin', !!pinned);
@@ -378,7 +413,7 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     if (fold) view.hidden.push(c.key);
     popup?.close();
     layout();
-    headers.get(c).firstChild.focus({ preventScroll: true });
+    headers.get(c)?.firstChild.focus({ preventScroll: true });
   }
 
   function menu(anchor, title) {
@@ -538,20 +573,26 @@ export function sheet(container, { key, columns, rows, defaultOrder, afterLayout
     temporary.field = field;
     displayed = original.includes(row) ? original.slice() : [...original, row];
     layout();
-    const td = records.get(row).cells[i];
+    const td = records.get(row).cells[rendered.indexOf(columns[i])];
     td.scrollIntoView({ block: 'center', inline: 'center' });
     td.querySelector('input,select,textarea,button')?.focus({ preventScroll: true });
   }
 
   // Class info has one horizontal scrollport shared by all six levels.
-  const scrolling = scroller.closest('.level-sheets') ? null : installTableScroll(scroller, table);
+  let scrolling;
   applyView();
+  if (!scroller.closest('.level-sheets')) scrolling = installTableScroll(scroller, table);
   scroller.scrollLeft = previousLeft;
   const resize = new ResizeObserver(() => pin());
   resize.observe(scroller);
   return {
-    compact,
+    compact: () => measure(scroller.scrollLeft),
     refresh: applyView,
+    refilter() {
+      selectRows();
+      showRows();
+      return displayed;
+    },
     matchesColumns,
     reveal,
     restore,

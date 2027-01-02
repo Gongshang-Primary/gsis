@@ -100,7 +100,7 @@ test('Directory orders primary and MK staff and shows status and inactive rows o
   const names = rows.locator('.directory-name');
   await expect(toggle).not.toBeChecked();
   await expect(names).toHaveText(active);
-  await expect(page.locator('th[data-field="status"].sheet-folded')).toHaveCount(1);
+  await expect(page.locator('.sheet-grid [data-field="status"]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Columns', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Columns' });
   await dialog.getByRole('checkbox', { name: 'Status', exact: true }).check();
