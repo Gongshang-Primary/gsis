@@ -4,6 +4,7 @@ import { button, el } from './ui.js';
 import { daysBetween, plusDays, today } from './suite-calendar-ui.js';
 import { dropLocation } from './calendar-move.js';
 import { slotFor } from './calendar-schedule.js';
+import { validTermDates } from './suite-calendar-policy.js';
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const dayIndex = (date) => (new Date(date).getUTCDay() + 6) % 7;
@@ -45,8 +46,11 @@ export function updateEventDays(days, source, target) {
 
 export function calendarDays(year, { terms, events }) {
   const days = new Map();
+  // An older local draft may have an empty first day. Keep the row in
+  // Year setup for repair and skip its week labels until it is valid.
+  const datedTerms = terms.filter(term=>validTermDates(year,term));
   for (let date = year + '-01-01'; date.startsWith(year); date = plusDays(date, 1)) {
-    const term = terms.find((t) => t.start <= date && date <= t.end);
+    const term = datedTerms.find((t) => t.start <= date && date <= t.end);
     const week = term && (term.weekZero ? 0 : 1) + daysBetween(monday(term.start), monday(date)) / 7;
     days.set(date, {
       id: date,

@@ -47,3 +47,11 @@ Existing published years remain visible unless explicitly hidden. Before rollbac
 ## Calendar revision 30 December 2026
 
 The recurrence fix applies to new conversions and new dates. Before publishing older series, check Parent view for any staff venues already copied by an older editor. No migration or Google changes. If reverting this change, suspend series conversion and extension for imported events until the venue restriction is restored.
+
+## Checking a local draft · 2 January 2027 SGT
+
+In **Year setup**, use a name of up to 40 characters. Both dates must be in the selected year. A term can start and end on the same day. Another term can start the following day. Use up to 12 terms without overlap.
+
+If a recovered draft has an incomplete term, the week view skips those week labels and shows a Year setup warning. Edit the affected term in the indicated year. Save becomes available after the terms are valid. Other edits remain in the local draft.
+
+An **Entire series** edit checks the resulting times on each date, including occurrences you moved or shortened earlier. If the new start would fall after the end, the dialog identifies the affected date. Correct both times or edit that occurrence separately. Apply changes stages the edit. Save shares it. Publication and Google sync remain separate.

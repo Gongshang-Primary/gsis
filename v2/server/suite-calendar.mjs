@@ -1,6 +1,6 @@
 import { slotFor } from '../public/calendar-schedule.js';
 import { targets, controls, checkProtected, syncSummary } from './suite-calendar-targets.mjs';
-import { defaultTags, snapshot, systemRules, validateCategories } from '../public/suite-calendar-policy.js';
+import { defaultTags, snapshot, systemRules, termIssue, validateCategories } from '../public/suite-calendar-policy.js';
 import { editOccurrences, seriesDates } from '../public/calendar-series.js';
 import { uuid } from './classes.mjs';
 
@@ -212,15 +212,8 @@ function validateYear(year, entry, prior) {
   list(terms, 12);
   for (const term of terms) {
     check(term.weekZero === undefined || typeof term.weekZero === 'boolean', 'Invalid first week.');
-    text(term.name, 40);
-    check(
-      date(term.start) <= date(term.end) && term.start.startsWith(year) && term.end.startsWith(year),
-      'Term dates must be within the selected year.',
-    );
-    check(
-      !terms.some((t) => t !== term && t.end >= term.start && t.start <= term.end),
-      'Terms cannot overlap.',
-    );
+    const issue = termIssue(year,terms,term);
+    check(!issue,issue);
   }
   const existing = new Map((prior?.events || []).map((event) => [event.id, event]));
   list(events, 5000);
