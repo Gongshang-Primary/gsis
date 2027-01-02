@@ -34,6 +34,7 @@ const schemas = {
   roster_daily_activity: 'day TEXT,at INTEGER,actor TEXT,action TEXT,publication TEXT,version TEXT,people INTEGER',
   roster_daily_mail: 'day TEXT PRIMARY KEY,id TEXT UNIQUE NOT NULL,publication TEXT NOT NULL,version TEXT NOT NULL,people INTEGER NOT NULL,status TEXT NOT NULL,at INTEGER NOT NULL',
   roster_logs: 'id TEXT PRIMARY KEY,shared INTEGER,detail TEXT',
+  roster_manual_receipts: 'id TEXT PRIMARY KEY,revision INTEGER UNIQUE,date TEXT,demand TEXT,actor TEXT,command TEXT,receipt TEXT',
   roster_edits: 'date TEXT,demand TEXT,revision INTEGER,detail TEXT,PRIMARY KEY(date,demand,revision)',
   roster_visible_prior: 'publication TEXT PRIMARY KEY,day TEXT,prior TEXT',
   roster_duty_basis: 'day TEXT PRIMARY KEY,publication TEXT,origins TEXT',

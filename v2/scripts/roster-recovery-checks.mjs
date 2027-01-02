@@ -495,6 +495,46 @@ function personalLinks(table,projected,sql,links=table('roster_personal_links'))
   }
 }
 
+// Retain original command IDs for exact retries after recovery. Neither a
+// matching draft value nor an unrelated edit at the same revision is proof.
+function manualReceipts(table,audit,data) {
+  const decisions=new Map(audit.filter(row=>row.action?.startsWith('Manual relief · ')).map(row=>[row.revision,row]));
+  const receipts=new Map();
+  const edits=new Map(table('roster_edits').filter(e=>decisions.has(e.revision)).map(e=>[e.revision,e]));
+  for (const row of table('roster_manual_receipts')) {
+    const log=decisions.get(row.revision), edit=edits.get(row.revision);
+    const receipt=JSON.parse(row.receipt);
+    const [prior,command]=JSON.parse(row.command);
+    check(uuid(row.id) && row.id===receipt.id && command.id===row.id &&
+      date(row.date) && row.date===receipt.date && command.date===row.date &&
+      text(row.demand) && row.demand===receipt.demandId && command.demandId===row.demand &&
+      Number.isSafeInteger(prior) && prior>=1 && prior<row.revision && row.revision===receipt.revision &&
+      log?.actor===row.actor && log.at===receipt.at && receipt.actor===row.actor.split('@')[0] &&
+      log.action.startsWith('Manual relief · '+row.date+' · P') && log.action.endsWith(' · '+receipt.action) &&
+      edit?.date===row.date && edit.demand===row.demand);
+    const detail=JSON.parse(edit.detail);
+    check(detail.tracked && detail.change.endsWith('Receipt '+row.id) && receipt.event.revision===row.revision &&
+      receipt.event.heading===detail.heading && same(receipt.event.rows,[{id:row.demand,lesson:detail.lesson,text:detail.change}]));
+    const after=receipt.after;
+    if (after?.staffId) {
+      check(after.manualReceiptId===row.id && after.origin==='smc' && after.demandId===row.demand &&
+        command.staffId===after.staffId && command.action===(after.charge===0?'combine':'assign') &&
+        receipt.action===(after.charge===0?'combine':receipt.before?.staffId?'reassign':'assign'));
+    } else {
+      const expected={clear:'Manual blank',skip:'No relief',resume:null};
+      check(Object.hasOwn(expected,command.action) && command.action===receipt.action && command.staffId===null &&
+        (after?.origin ?? null)===expected[command.action]);
+    }
+    receipts.set(row.id,receipt);
+    decisions.delete(row.revision);
+  }
+  check(!decisions.size);
+  for (const day of Object.values(data.days)) for (const a of day.assignments) if (a.manualReceiptId) {
+    const receipt=receipts.get(a.manualReceiptId);
+    check(receipt?.date===day.date && same(receipt.after,a));
+  }
+}
+
 function openingReceipts(table,audit) {
   const prefix='Reviewed opening balances · ';
   const expected=new Map();
@@ -676,6 +716,8 @@ export function verifyRestore(db,progress) {
   const assignments = days.reduce((n,day)=>n+schedule(day).assignments.length,0);
   progress('report identities and receipts');
   const reportState = reports(table,data,index,revision,new Map(audit.map(r=>[r.revision,r])));
+  progress('manual decision receipts');
+  manualReceipts(table,audit,data);
   progress('opening balance receipts');
   openingReceipts(table,audit);
   progress('private peer replies');

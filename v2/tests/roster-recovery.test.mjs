@@ -871,3 +871,27 @@ test('Rehearsal checks date receipts against the matching move and recovered ver
     else assert.equal((await run).restore.versions,9);
   }
 });
+for (const [label,damage] of [
+  ['original',null],
+  ['missing receipt','DELETE FROM roster_manual_receipts'],
+  ['wrong editor',"UPDATE roster_manual_receipts SET actor='other@gsps.edu.sg'"],
+  ['missing allocation entry','DELETE FROM roster_edits WHERE revision IN (SELECT revision FROM roster_manual_receipts)'],
+  ['altered choice',"UPDATE roster_manual_receipts SET command=json_set(command,'$[1].action','resume')"],
+  ['detached audit',"UPDATE roster_manual_receipts SET receipt=json_set(receipt,'$.event.heading','different')"],
+]) test('isolated restore links the exact manual clearance to its audit and editor · '+label,async t=>{
+  const f=fixture(t,2,(db,sql)=>{
+    const suite=new Suite(sql,{ADMIN_EMAILS:admin.email+',example.other@gsps.edu.sg'});
+    const before=suite.run('roster','state',admin);
+    const demandId=schedule(readRoster(sql).days[date]).demands[0].id;
+    const id=crypto.randomUUID();
+    const result=suite.run('roster','save',admin,{expectedActor:admin.email,expectedRole:admin.role,
+      revision:before.revision,data:{manualCell:{date,id,action:'clear',staffId:null,demandId}}});
+    assert.equal(result.manualReceipt.id,id);
+    if (damage) db.exec(damage);
+  });
+  const manifest=await runRecovery(['inspect',f.original]);
+  writeFileSync(f.witness,JSON.stringify(manifest));
+  const check=runRecovery(['rehearse',f.copy,f.witness]);
+  if (damage) await assert.rejects(check,/stopped at manual decision receipts/);
+  else assert.equal((await check).restore.appliedDays,1);
+});

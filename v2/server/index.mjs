@@ -1,3 +1,4 @@
+import { rosterSocket,refreshCellLocks,releaseSocket } from './roster-cell-locks.mjs';
 import { rejectVenueMail, venueMailRequest } from './venue-mail.mjs';
 import { rejectRosterMail, rosterMailRequest } from './roster-mail.mjs';
 import { externalAsset, rejectExternal, externalApi } from './roster-external.mjs';
@@ -303,6 +304,7 @@ export class School extends DurableObject {
       this.ctx.acceptWebSocket(server, [app]);
       server.serializeAttachment({
         module: app,
+        role:user.role,
         sessionId,
         email: user.email,
         expires: exp * 1000,
@@ -505,7 +507,8 @@ export class School extends DurableObject {
   }
 
   async webSocketMessage(ws, raw) {
-    if (['calendar','roster'].includes(ws.deserializeAttachment()?.module)) return ws.close(1008, 'Read only');
+    if (ws.deserializeAttachment()?.module==='roster') return rosterSocket(this,ws,raw);
+    if (ws.deserializeAttachment()?.module==='calendar') return ws.close(1008,'Read only');
     const session = ws.deserializeAttachment();
     if (
       !this.activeSocket(session) ||
@@ -577,6 +580,7 @@ export class School extends DurableObject {
     if (this.v2Workspace) next = Math.min(next, nextDraftAlarm(this.sql), nextLordAlarm(this), eveningAlarm(this));
     for (const ws of this.ctx.getWebSockets()) {
       const s = ws.deserializeAttachment();
+      if (s?.cells?.lock?.until>Date.now()) next=Math.min(next,s.cells.lock.until);
       if (s?.lock && s.until > Date.now()) next = Math.min(next, s.until);
     }
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next);
@@ -584,6 +588,7 @@ export class School extends DurableObject {
 
   async alarm() {
     this.sendLocks();
+    refreshCellLocks(this);
     try {
       if (this.v2Workspace && scheduledWake(this.ctx.storage)) {
         const [row] = this.sql.exec("SELECT revision FROM suite_documents WHERE module='roster'");
@@ -602,6 +607,7 @@ export class School extends DurableObject {
   }
 
   webSocketClose(ws, code, reason) {
+    releaseSocket(this,ws);
     const locked = ws.deserializeAttachment()?.lock;
     if (ws.readyState === WebSocket.OPEN) ws.close(code, reason);
     if (locked) this.sendLocks();

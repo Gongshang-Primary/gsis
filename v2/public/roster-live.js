@@ -1,3 +1,4 @@
+import { dutyCells } from './roster-cell-client.js';
 import { clearSession } from './session-guard.js';
 import {inReview} from './roster-review-scope.js';
 import { schedule } from './suite-roster-policy.js';
@@ -92,7 +93,17 @@ export function applyConfirmation(ctx,saved,date) {
 
 export function liveRoster(ctx,api,current) {
   let socket, timer, retry, latest=ctx.revision, delay=1000, refreshing=false;
-  const idle = () => current()?.canRefresh?.() && !ctx.rosterSaving && !document.hidden &&
+  let force=false;
+  const channel=ctx.dutyCells=dutyCells(ctx,api,message=>{
+    if (socket?.readyState!==1) return false;
+    socket.send(JSON.stringify(message));
+    return true;
+  },(revision,reset=false)=>{
+    if (Number.isSafeInteger(revision)) latest=Math.max(latest,revision);
+    if (reset) force=true;
+    queue();
+  });
+  const idle = () => !channel.busy() && current()?.canRefresh?.() && !ctx.rosterSaving && !document.hidden &&
     !document.querySelector('dialog[open]') &&
     !document.activeElement?.matches('input:not([type=checkbox]),textarea,select,[contenteditable]');
   function ready() {
@@ -101,17 +112,19 @@ export function liveRoster(ctx,api,current) {
     return false;
   }
   const refresh = async () => {
-    if (latest<=ctx.revision || refreshing || !ready()) return;
+    if ((!force && latest<=ctx.revision) || refreshing || !ready()) return;
     refreshing=true;
     const requested=latest;
     let queueAfterLoad=false;
     try {
       const brief=!!ctx.brief, reviewDate=brief ? ctx.data.reviewDate : undefined;
       const reviewUntil=brief ? ctx.data.reviewUntil : undefined;
-      const state=await api('updates',{expectedActor:ctx.user.email,expectedRole:ctx.user.role,
+      const reload=force && !brief;
+      const state=reload ? await api('state') : await api('updates',{expectedActor:ctx.user.email,expectedRole:ctx.user.role,
         revision:ctx.revision,brief:!!ctx.brief,reviewDate,reviewUntil});
       if (state.user.email!==ctx.user.email || state.user.role!==ctx.user.role) return clearSession();
-      if (state.revision<=ctx.revision || !ready()) return;
+      if (state.revision<ctx.revision || (!reload && state.revision===ctx.revision) || !ready()) return;
+      if (reload) force=false;
       if (brief!==!!ctx.brief || reviewDate!==(ctx.brief ? ctx.data.reviewDate : undefined) ||
           reviewUntil!==(ctx.brief ? ctx.data.reviewUntil : undefined) ||
           (state.brief && (!ctx.brief || state.data?.reviewDate!==reviewDate || state.data?.reviewUntil!==reviewUntil))) {
@@ -148,22 +161,25 @@ export function liveRoster(ctx,api,current) {
     const url = new URL('./api/live',location.href);
     url.protocol = url.protocol==='https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(url);
+    socket.onopen=()=>channel.connected();
     socket.onmessage=({data})=>{
       const m=JSON.parse(data);
       if (m.type==='signedOut') return clearSession();
+      if (m.type?.startsWith('cell')) return channel.receive(m);
       if (m.type!=='roster' || !Number.isSafeInteger(m.revision)) return;
       delay=1000;
       latest=Math.max(m.revision,latest);
       queue();
     };
     socket.onclose=event=>{
+      channel.disconnected();
       if (event.code===1008 || event.code===4001) return clearSession();
       clearTimeout(retry);
       retry=setTimeout(connect,delay+Math.random()*500);
       delay=Math.min(30000,delay*2);
     };
   }
-  ctx.checkRoster=()=>{ if (latest>ctx.revision) queue(); };
+  ctx.checkRoster=()=>{ if (force || latest>ctx.revision) queue(); };
   document.addEventListener('focusout',ctx.checkRoster);
   // Clearing selections, closing a row menu and returning from a subtab
   // need not move focus. Resume queued updates when the view is idle.

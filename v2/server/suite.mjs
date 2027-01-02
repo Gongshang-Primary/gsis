@@ -1,4 +1,5 @@
 import { checkDecision, decisionReceipt, visibleAction } from './roster-decision.mjs';
+import { requireCellLock,committedCell,guardLockedDraft } from './roster-cell-locks.mjs';
 import { manualCommit } from './roster-manual.mjs';
 import {inReview,validReview} from '../public/roster-review-scope.js';
 import { instructionReview } from './roster-instruction-review.mjs';
@@ -370,7 +371,7 @@ export class Suite {
     );
     sql.exec('CREATE INDEX IF NOT EXISTS suite_history_revisions ON suite_history(module,revision)');
   }
-  run(app, action, user, body) {
+  run(app, action, user, body, checkLock) {
     if (app==='roster') user=reportReader(this.sql,user);
     const directory = this.members.get(app),
       { role, email } = user;
@@ -408,7 +409,7 @@ export class Suite {
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
     const revision = doc?.revision || 0;
     if (app==='roster' && action==='save' && Object.hasOwn(body?.data || {},'manualCell'))
-      return manualCommit(this.sql,user,body,revision);
+      return manualCommit(this.sql,user,body,revision,Date.now(),checkLock);
     if (reviewDate && action==='review') return rosterStart(this.sql,user,revision,reviewDate,reviewUntil);
     if (app === 'roster' && action === 'start' && !body)
       return rosterStart(this.sql,user,revision);
@@ -783,9 +784,13 @@ export async function suiteRequest(school, request, identity, app, action) {
     // A client must explicitly support merging just one day's confirmation.
     if (app === 'roster' && action === 'save' && body?.data?.confirmRelief)
       body.confirmationPatch = body.confirmationPatch === true;
-    const result = school.ctx.storage.transactionSync(() =>
-      school.suite.run(app, action, user, body),
-    );
+    let cellSocket;
+    const result = school.ctx.storage.transactionSync(() => {
+      if (app==='roster' && action==='save') guardLockedDraft(school,body?.data?.days);
+      return school.suite.run(app,action,user,body,command=>{
+        cellSocket=requireCellLock(school,identity,command);
+      });
+    });
     // Recovery expires with this authenticated session. A tab never stores this
     // date-specific key, sign-in material, or an editing token in web storage.
     if (app==='roster' && action==='stapler' && sessionId && body?.tabRecovery===true &&
@@ -802,6 +807,10 @@ export async function suiteRequest(school, request, identity, app, action) {
       result.helperClientId = helperClientId(school.env);
     }
     if (app==='roster' && action==='save' && body?.data?.manualCell) {
+      if (cellSocket) {
+        try { committedCell(school,cellSocket,result.manualReceipt); }
+        catch { result.warning='Refresh to check live changes.'; }
+      }
       if (result.manualReceipt && !result.replay) {
         try { school.rosterChanged?.(result.revision); }
         catch { result.warning='Refresh to check live changes.'; }

@@ -43,7 +43,7 @@ function changesSince(sql,date,demandId,from,to) {
 
 // Called only inside the Suite transaction. No publication, recipient changes
 // or notification scheduling are part of a draft allocation decision.
-export function manualCommit(sql,user,body,revision,now=Date.now()) {
+export function manualCommit(sql,user,body,revision,now=Date.now(),checkLock) {
   const c=command(body,user);
   const {date,demandId,id,action,staffId}=c;
   const scoped=confirmationDay(sql,date);
@@ -60,6 +60,7 @@ export function manualCommit(sql,user,body,revision,now=Date.now()) {
       throw new Problem('Receipt belongs to another edit. Refresh Roster.',409);
     return {revision,replay:true,manualReceipt:JSON.parse(prior.receipt)};
   }
+  checkLock?.(c);
   const changes=changesSince(sql,date,demandId,body.revision,revision);
   if (date<new Date(now+28800000).toISOString().slice(0,10) || day.schoolDay===false)
     throw new Problem('Choose a current or future school day.',409);

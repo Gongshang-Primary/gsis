@@ -251,3 +251,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Manual allocation audit
 
 [Persist one manual relief decision per session with exact receipts and held blanks](v2-allocation-commit-500.md)
+
+### 3 January 2027 · Live duty locks and recovery
+
+[Coordinate authenticated duty editors and restore manual receipts](v2-duty-cell-locks-501.md)
