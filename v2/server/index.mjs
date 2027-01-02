@@ -9,6 +9,7 @@ import { relay } from './lord-outbox.mjs';
 import { webhook } from './wa-inbox.mjs';
 import { nextDraftAlarm, scheduledWake } from './suite-roster-scheduler.mjs';
 import { nextDispatch, dispatch, inboxAlert, rosterInbox } from './wa.mjs';
+import { reviewVenueTemplates } from './wa-venue-review.mjs';
 import { prepareWorkspace, saveEarlierPlans } from './uat.mjs';
 import { extra } from './recovery.mjs';
 import { Suite, isApp, suiteFetch, suiteRequest } from './suite.mjs';
@@ -593,6 +594,7 @@ export class School extends DurableObject {
         await dispatchLord(this);
         const closed = await eveningSweep(this);
         if (closed) await notifyEvening(this, closed);
+        await reviewVenueTemplates(this);
       }
     } finally {
       await this.scheduleExpiry();

@@ -1788,10 +1788,34 @@ test('Mobile WhatsApp settings distinguish Venue switch state from each approved
   },templates);
   await expect(page.getByText('Automatic dispatch off · Venue bookings on')).toBeVisible();
   await expect(page.locator('.wa-connection dl').last().locator('dd')).toHaveText([
-    'Approved','Approved','No approved template','No approved template',
+    'Approved','Approved','Pending in catalogue','No approved template',
   ]);
   await expect(page.getByText(/Missing approved templates for Venue bookings/)).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+});
+
+test('Venues distinguishes unchanged pending notices from a verified refresh',async({page})=>{
+  await page.setViewportSize({width:320,height:690});
+  await fixture(page,'admin');
+  const render=updatedAt=>page.evaluate(async updatedAt=>{
+    const {connectionPanel}=await import('/v2/venues/suite-whatsapp-settings.js');
+    const templates=['venue_approval','venue_cancellation'].map(key=>({
+      key,status:updatedAt===2?'APPROVED':'PENDING',preferred:updatedAt===2,
+    }));
+    document.body.replaceChildren(connectionPanel({
+      ready:true,enabled:true,templates,updatedAt,venueReview:{revision:1,at:2},
+      connection:{displayNumber:'Example',missing:[],checkedAt:1},
+      categories:[{key:'venue_booking',label:'Venue bookings',enabled:true}],
+    },true,()=>{throw Error('Read only')},()=> '11:35'));
+  },updatedAt);
+  await render(1);
+  await expect(page.getByText('Pending in catalogue',{exact:true})).toHaveCount(2);
+  await expect(page.getByText(/saved catalogue is unchanged/)).toBeVisible();
+  await render(2);
+  await expect(page.getByText('Approved',{exact:true})).toHaveCount(2);
+  await expect(page.getByText('Venues approvals refreshed from Meta at 11:35 SGT.')).toBeVisible();
+  await render(3);
+  await expect(page.getByText(/Venues approvals refreshed|saved catalogue is unchanged/)).toHaveCount(0);
 });
 
 for (const dialog of [false,true]) test('A pending link expires while '+(dialog?'confirming approval':'reading the request'),async({page})=>{

@@ -47,6 +47,7 @@ export function setupDispatch(sql) {
     'CREATE TABLE IF NOT EXISTS wa_settings(id INTEGER PRIMARY KEY,enabled INTEGER,updatedAt INTEGER,catalog TEXT)',
   );
   sql.exec('INSERT OR IGNORE INTO wa_settings VALUES(1,0,0,NULL)');
+  sql.exec('CREATE TABLE IF NOT EXISTS wa_venue_review(id INTEGER PRIMARY KEY,revision INTEGER,at INTEGER)');
   sql.exec(
     'CREATE TABLE IF NOT EXISTS wa_ack(publication TEXT,staff TEXT,at INTEGER,PRIMARY KEY(publication,staff))',
   );
@@ -186,6 +187,7 @@ function report(sql, env) {
     updatedAt,
     ready: ready(env),
     connection: connectionState(sql,env),
+    venueReview: first(sql, 'SELECT at,revision FROM wa_venue_review WHERE id=1') || null,
     webhookReady: !!(env.WHATSAPP_APP_SECRET?.trim() && env.WHATSAPP_VERIFY_TOKEN?.trim()),
     ...describe(sql),
     templates: catalogue(sql),

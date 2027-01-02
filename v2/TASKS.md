@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 285 and 286 · Venues WhatsApp approval check · 2 January 2027 SGT
+
+Model: Codex. [Check pending Venues templates](../docs/coordination/tasks/v2-venues-ready-423.md). Dot 420A confirmed the date filter fix, room policy choices and both switches. The saved catalogue was still pending. Verify the refreshed status of each notice separately from actual delivery. An assigned owner still needs to verify a genuine notice. Do not create a school booking for a test.
+
 ## SRC 275, 280 and 282 · Original STAPLER navigation and relief review · 2 January 2027 SGT
 
 Model: Codex. [STAPLER review](../docs/coordination/tasks/v2-stapler-navigation-422.md) covers small screens, slow preview downloads and officer checks when a restored lesson receives a new card link. Test with synthetic plans only. Legacy Roster remains official.

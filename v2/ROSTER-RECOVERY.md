@@ -1,5 +1,7 @@
 # Roster recovery and migration decision
 
+The optional WhatsApp Venues review record stays with the sealed original and its messaging settings. Count and verify it in the inventory when present. Never copy a pending check or its claim into the Roster rehearsal. Earlier backups do not require this record.
+
 **Current scope**  This is a local rehearsal for the V2 school SQLite Durable Object. The legacy Google service remains the production writer until a separate, witnessed handover. A code deployment, green test or successful rehearsal grants no change of authority.
 
 Use [Roster workflows](ROSTER-UI.md), [the earlier comparison](ROSTER-PARITY.md) and [the operations audit](ROSTER_AUDIT.md) alongside this procedure.
