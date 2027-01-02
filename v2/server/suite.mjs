@@ -473,10 +473,8 @@ export class Suite {
         json_extract(data,'$.venues') AS venues FROM publications ORDER BY rowid DESC LIMIT 1`);
       const source = snapshot?.venues && JSON.parse(snapshot.venues);
       previous = register(previous,source);
-      if (source) {
-        projection.deployedIds = source.map(r => r.id);
-        projection.venues = source.map(({id,unit,name,short}) => ({id,unit,name,short}));
-      }
+      projection.deployedIds = (source || []).map(r => r.id);
+      projection.venues = (source || []).map(({id,unit,name,short}) => ({id,unit,name,short}));
       context = { deployedIds:projection.deployedIds,
         powerUsers:directory.all().filter(m => m.role === 'power').map(m => m.email) };
       venueOccupancy = rooms => occupancy(this.sql,rooms,source,preferences(this.sql).timing.periodStarts,snapshot);

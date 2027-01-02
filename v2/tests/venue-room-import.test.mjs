@@ -71,11 +71,13 @@ test('Room templates retain forward references, omitted settings and existing ap
   const hall=room('B','Hall'), omitted=room('C','Other');
   const updated=row(studio,hall.unit);
   updated.push('Local','No','No','');
-  const plan=roomSettingsImport([studio,omitted],undefined,[updated,row(hall)]);
+  assert.throws(()=>roomSettingsImport([studio,omitted],undefined,[updated,row(hall)]),/Deploy/);
+  const published=[studio,omitted,hall];
+  const plan=roomSettingsImport(published,published.map(r=>r.id),[updated,row(hall)]);
   assert.deepEqual(plan.rooms[0],{...studio,link:plan.rooms[2].id,notes:'Updated'});
   assert.deepEqual(plan.rooms[1],omitted);
   assert.equal(plan.rooms[2].unit,'B');
-  assert.throws(()=>roomSettingsImport([studio],undefined,[row(studio),keyed(studio)]),/duplicate/i);
+  assert.throws(()=>roomSettingsImport([studio],[studio.id],[row(studio),keyed(studio)]),/duplicate/i);
   assert.throws(()=>roomSettingsImport([studio],[studio.id],[row(hall)]),/Deploy/);
 });
 

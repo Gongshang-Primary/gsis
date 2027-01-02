@@ -61,6 +61,7 @@ function fixture(t) {
     link: '',
     notes: '',
   }));
+  sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({venues:rooms.map(({id,unit,name})=>({id,unit,name}))}));
   rooms[1].link = rooms[0].id;
   return { admin, call, rooms };
 }
@@ -89,7 +90,7 @@ test('A rejected reorder writes no revision or decision and only a fresh explici
   const reviewed = await call(admin, 'state');
   assert.equal(reviewed.revision, 2);
   assert.deepEqual(reviewed.data.bookings, [first, later]);
-  const setup='Venue A ('+rooms[0].id+') new to notify, owners changed · Venue B ('+rooms[1].id+') new to free';
+  const setup='Venue A ('+rooms[0].id+') free to notify, owners changed';
   assert.deepEqual(reviewed.history.map(entry => entry.action), ['save', setup]);
   const amended = { ...later, purpose: 'Updated practice' };
   const change = await call(user, 'save', { revision: 2, data: { rooms:visible, bookings: [first, amended] } });

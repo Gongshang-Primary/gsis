@@ -53,7 +53,7 @@ async function fixture(page, role = 'user', extra = [], setup = {}) {
     revision = 7;
   const options = {
     powerUsers: [person('power').email],
-    deployedIds: setup.deployed ? [studio.id] : undefined,
+    deployedIds: setup.deployed ? [studio.id] : data.rooms.map(r=>r.id),
   };
   if (setup.reusedUnit) {
     const replacement = room(hall.unit, 'Replacement');
@@ -311,7 +311,7 @@ test('A reassigned holder can amend an approved later occurrence without seeing 
   expect(read()).not.toHaveProperty('approvalOnAmend');
 });
 
-test('Admin can remove a closed local room but cannot delete a room with active bookings or a deployed venue', async ({
+test('Admin can review historical rooms but cannot delete any physical room', async ({
   page,
 }) => {
   const { read, hall, other, closed } = await fixture(page, 'admin', [], { deployed: true });
@@ -319,23 +319,15 @@ test('Admin can remove a closed local room but cannot delete a room with active 
   const row = (name) => page.getByRole('row').filter({ hasText: name });
   await expect(button(row('Hall'), 'Delete')).toHaveCount(0);
   await expect(button(row('Studio'), 'Delete')).toHaveCount(0);
-  await button(row('Lab'), 'Delete').click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('C1 · Lab');
-  await button(dialog, 'Cancel').click();
-  expect(read().rooms).toContainEqual(closed);
+  await expect(button(row('Lab'), 'Delete')).toHaveCount(0);
   await button(row('Lab'), 'Edit').click();
-  const edit = page.getByRole('dialog', { name: 'Edit venue' });
-  await button(edit, 'Delete venue').click();
-  const confirm = page.getByRole('dialog', { name: 'Delete venue?' });
-  await button(confirm, 'Cancel').click();
-  await expect(edit).toBeVisible();
-  await button(edit, 'Delete venue').click();
-  await button(confirm, 'Delete permanently').click();
-  await expect(dialog).toHaveCount(0);
-  await page.reload();
-  await button(page, 'Room settings').click();
-  await expect(row('Lab')).toHaveCount(0);
+  const edit=page.getByRole('dialog',{name:'Edit venue'});
+  await expect(edit.getByLabel('Unit number')).toBeDisabled();
+  await expect(edit.getByLabel('Venue name')).toBeDisabled();
+  await expect(button(edit,'Save changes')).toHaveCount(0);
+  await expect(button(edit,'Delete venue')).toHaveCount(0);
+  await button(edit,'Cancel').click();
+  expect(read().rooms).toContainEqual(closed);
   expect(read().rooms[0]).toEqual(hall);
   expect(read().bookings).toEqual([other]);
 });
@@ -388,11 +380,11 @@ test('A stale room edit keeps the input open and cannot overwrite a later save',
   await button(page, 'Room settings').click();
   await button(page.getByRole('row').filter({ hasText: 'Hall' }), 'Edit').click();
   const modal = page.getByRole('dialog');
-  await modal.getByLabel('Venue name').fill('Renamed hall');
+  await modal.getByLabel('Booking conditions').fill('Wear court shoes');
   concurrentSave();
   await button(modal, 'Save changes').click();
   await expect(modal.getByRole('alert')).toContainText('Stale booking');
-  await expect(modal.getByLabel('Venue name')).toHaveValue('Renamed hall');
+  await expect(modal.getByLabel('Booking conditions')).toHaveValue('Wear court shoes');
   expect(read().rooms[0]).toEqual(hall);
 });
 
@@ -423,7 +415,7 @@ test('A large register filters by room and catches a clash in a later week befor
   expect(read().bookings).toHaveLength(1);
 });
 
-test('UAT 20. Empty register explains how to add rooms without a published Deploy list', async ({ page }) => {
+test('UAT 20. Empty register directs all roles to the Deploy planner', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   const { read, as } = await fixture(page, 'admin', [], { empty: true, venues: [] });
   const view = page.locator('.venue-board');
@@ -431,16 +423,12 @@ test('UAT 20. Empty register explains how to add rooms without a published Deplo
     await button(page, tab).click();
     await expect(view).toContainText('No rooms are published in Deploy.');
     await expect(button(page, 'Copy from Deploy')).toHaveCount(0);
-    await expect(button(page, 'Add venue')).toBeVisible();
+    await expect(button(page, 'Add venue')).toHaveCount(0);
   }
-  await button(page, 'Add venue').click();
-  const modal = page.getByRole('dialog');
-  await expect(modal.getByLabel('Open for bookings')).toHaveValue('No');
-  await button(modal, 'Cancel').click();
   expect(read().rooms).toHaveLength(0);
   for (const role of ['power', 'user']) {
     await as(role);
-    await expect(view).toContainText('Ask a Venues administrator to add rooms.');
+    await expect(view).toContainText('Ask the Deploy planner to publish the room list.');
     for (const action of ['Add venue', 'Copy from Deploy', 'Room settings'])
       await expect(button(page, action)).toHaveCount(0);
   }
@@ -774,8 +762,7 @@ test('Retired local rooms keep a label on cancelled history and do not block fut
   read().bookings.push({ ...other, id: randomUUID(), room: closed.id, status: 'Cancelled' });
   await page.reload();
   await button(page, 'Room settings').click();
-  await button(page.getByRole('row').filter({ hasText: closed.name }), 'Delete').click();
-  await button(page.getByRole('dialog'), 'Delete permanently').click();
+  await expect(button(page.getByRole('row').filter({ hasText: closed.name }), 'Delete')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.reload();
   await button(page, 'My bookings').click();
@@ -1136,7 +1123,7 @@ test('A pending timetable clash blocks approval on the signed link and in Approv
   expect(writes).toHaveLength(1);
 });
 
-test('An Admin can permanently remove disabled UAT18 while keeping its cancelled booking after Deploy publication', async ({page}) => {
+test('Disabled UAT18 stays read only with its cancelled booking after Deploy publication', async ({page}) => {
   await page.setViewportSize({width:320,height:700});
   const { read, other, closed, as } = await fixture(page,'admin',[],{deployed:true});
   Object.assign(closed,{unit:'UAT18',name:'UAT 18 test only'});
@@ -1147,15 +1134,12 @@ test('An Admin can permanently remove disabled UAT18 while keeping its cancelled
   const row = page.getByRole('row').filter({hasText:'UAT18'});
   await button(row,'Edit').click();
   const dialog = page.getByRole('dialog');
-  await button(dialog,'Delete venue').click();
-  const confirm = page.getByRole('dialog',{name:'Delete venue?'});
-  await expect(confirm).toContainText('UAT18 · UAT 18 test only');
-  await expect(confirm).toContainText('Cancelled and declined bookings keep this room name.');
-  await button(confirm,'Delete permanently').click();
-  await expect(dialog).toHaveCount(0);
-  await expect(row).toHaveCount(0);
-  expect(read().rooms.some(r=>r.id===closed.id)).toBe(false);
-  expect(read().bookings.find(b=>b.id===history.id)).toEqual({...history,roomLabel:'UAT18 · UAT 18 test only'});
+  await expect(button(dialog,'Delete venue')).toHaveCount(0);
+  await expect(dialog.getByLabel('Venue name')).toBeDisabled();
+  await button(dialog,'Cancel').click();
+  await expect(row).toBeVisible();
+  expect(read().rooms.some(r=>r.id===closed.id)).toBe(true);
+  expect(read().bookings.find(b=>b.id===history.id)).toEqual(history);
   await as('user');
   await button(page,'My bookings').click();
   await expect(row).toContainText('Cancelled');
@@ -1543,7 +1527,7 @@ function syntheticVenueNotices(previous, data) {
 }
 
 for (const deployed of [false, true])
-  test('Admin assigns and removes an ordinary room owner in ' + (deployed ? 'Deploy' : 'local') + ' rooms', async ({page})=>{
+  test('Admin assigns and removes a room owner in a ' + (deployed ? 'partial' : 'complete') + ' Deploy register', async ({page})=>{
     const {read,studio}=await fixture(page,'admin',[],{
       deployed, studio:{owners:[],restricted:false},
     });

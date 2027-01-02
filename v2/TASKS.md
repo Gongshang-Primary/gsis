@@ -1,5 +1,11 @@
 # GSiS V2 task register
 
+## 3 January 2027 · Published rooms and Roster checks
+
+Model: Codex. Drafts only. The [published directory](SUITE.md#room-owners-in-venues) supersedes the local room creation and deletion steps in SRC 215 and 244. [Review](RECOVERY-UAT.md#venues-review) includes retired and missing rooms. Reviewed publication impact and notifications remain open.
+
+[Colleague cover](ROSTER-WORKFLOWS.md#part-of-a-grouped-lesson-still-needs-cover) keeps grouped instructions and offers open periods. [Daily logs](ROSTER-WORKFLOWS.md#daily-text-and-pending-uploads) distinguish exemptions and held periods on new entries. Check the previous file before retrying an upload. Live acceptance and cutover remain separate.
+
 ## SRC 275 and 280 to 289 · Release 217 · 2 January 2027 Singapore
 
 Model: Codex. [Release evidence](../docs/coordination/tasks/v2-release-evidence-462.md) covers the verified V2 release and remaining checks. The original Roster is still official. Keep the uploaded timetable and all published records.

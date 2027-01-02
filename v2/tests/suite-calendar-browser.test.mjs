@@ -31,7 +31,7 @@ const boot = async (app, t, initial = {}, role = 'admin', now, hasTouch = false,
         contentType: 'text/html',
         body: `<meta charset="utf-8"><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/table.css"><main></main><span id="status"></span><script type="module">
    import {mount} from './suite-${app}.js';
-   const ctx={data:${JSON.stringify(initial)},user:{email:'test@gsps.edu.sg',role:${JSON.stringify(role)}},venues:${JSON.stringify(venues)},
+   const ctx={deployedIds:${JSON.stringify(venues.map(r=>r.id))},data:${JSON.stringify(initial)},user:{email:'test@gsps.edu.sg',role:${JSON.stringify(role)}},venues:${JSON.stringify(venues)},
      save:async data=>{ctx.data=data.publishYear?await window.publish(data,ctx.data):await window.saveDraft(data)},
      status:text=>document.querySelector('#status').textContent=text};
    window.calendar = mount(document.querySelector('main'),ctx);
@@ -204,12 +204,13 @@ test('Calendar repeats on selected days and edits one occurrence or the whole se
   assert.equal(await page.locator('.cal-event').count(), 0);
   assert.deepEqual(errors, []);
 });
-test('Venues adds room and books, amends and cancels a weekly series', async (t) => {
-  const { page, click, field, fill, errors } = await boot('venues', t);
+test('Venues opens a published room and books, amends and cancels a weekly series', async (t) => {
+  const room={id:crypto.randomUUID(),unit:'A1',name:'Gym',capacity:0,link:'',enabled:false,notes:'',buffer:0,owners:[]};
+  const { page, click, field, fill, errors } = await boot('venues',t,{rooms:[room],bookings:[]},'admin',undefined,false,[room]);
   await click('Room settings');
-  await click('Add venue');
-  await fill('Unit number', 'A1');
-  await fill('Venue name', 'Gym');
+  await click('Edit');
+  assert.equal(await field('Unit number').isEditable(),false);
+  assert.equal(await field('Venue name').isEditable(),false);
   await field('Open for bookings').selectOption('Yes');
   await click('Save changes');
   await click('Room dashboard');

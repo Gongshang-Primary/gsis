@@ -70,7 +70,8 @@ test('Restoring a retired Deploy room keeps its cancelled history separate and o
   publish([hall]);
   const remove=state();
   remove.data.rooms=remove.data.rooms.filter(r=>r.id!==lab.id);
-  save(admin,remove);
+  assert.throws(()=>save(admin,remove),/Deploy/);
+  save(admin,state());
   const history=state().data.bookings[0];
   assert.equal(history.roomLabel,'B1-01 · Laboratory');
 
@@ -752,7 +753,7 @@ test('Empty published register after unit reuse permits cancellation but no reop
   assert.equal(state().data.bookings.length, 1);
 });
 
-test('Cancelled history keeps the original deleted room label across a later unit collision', t => {
+test('Cancelled history keeps the original retired room label across a later unit collision', t => {
   const {state, publish, save} = fixture(t);
   const opened = state();
   for (const room of opened.data.rooms) room.enabled = true;
@@ -766,7 +767,8 @@ test('Cancelled history keeps the original deleted room label across a later uni
   publish([hall]);
   const retired = state();
   retired.data.rooms = retired.data.rooms.filter(r => r.id !== lab.id);
-  save(admin, retired);
+  assert.throws(()=>save(admin,retired),/Deploy/);
+  save(admin,state());
   const history = state(staff).data.bookings[0];
   assert.equal(history.roomLabel, lab.unit + ' · ' + lab.name);
   publish([{...hall, unit:lab.unit}]);
@@ -782,9 +784,9 @@ test('A legacy snapshot with no published register still rejects duplicate local
   save(admin, settings);
   publish(undefined);
   const local = state();
-  assert.equal(local.deployedIds, undefined);
+  assert.deepEqual(local.deployedIds, []);
   local.data.rooms.find(r => r.id === hall.id).unit = lab.unit;
-  assert.throws(() => save(admin, local), /Duplicate venue unit/);
+  assert.throws(() => save(admin, local), /Duplicate venue unit|Deploy/);
   assert.equal(state().data.rooms.find(r => r.id === hall.id).unit, hall.unit);
 });
 
@@ -901,4 +903,76 @@ test('Room policy and owner changes identify one exact unit in the audit without
   assert.match(change([second.email],true),/owners changed/);
   assert.match(change([],false),/approval to free/);
   assert.equal(change([],false),'save');
+});
+for (const empty of [false,true]) test('A missing or empty publication cannot hand physical authority to Venues · empty '+empty,t=>{
+  const {state,save,publish,sql}=fixture(t);
+  const ready=state();
+  ready.data.rooms[0].enabled=true;
+  save(admin,ready);
+  if(empty) publish([]);
+  else sql.exec('DELETE FROM publications');
+  const projected=state();
+  assert.deepEqual(projected.deployedIds,[]);
+  assert.ok(projected.data.rooms.every(r=>!r.enabled));
+  for(const change of [
+    rooms=>rooms.push({...rooms[0],unit:'X',id:crypto.randomUUID()}),
+    rooms=>rooms.pop(),
+    rooms=>rooms[0].unit='New',
+    rooms=>rooms[0].name='New',
+    rooms=>rooms[0].notes='Changed',
+    rooms=>rooms[0].enabled=true,
+  ]) {
+    const tab=state();
+    change(tab.data.rooms);
+    assert.throws(()=>save(admin,tab),/Deploy|published/);
+  }
+  assert.deepEqual(state().data,projected.data);
+  assert.equal(JSON.parse(sql.exec("SELECT data FROM suite_documents WHERE module='venues'")[0].data).rooms[0].enabled,true);
+});
+
+test('Only published identities can receive new shared space links',t=>{
+  const {state,save,publish}=fixture(t);
+  save(admin,state());
+  publish([lab]);
+  const tab=state();
+  tab.data.rooms[0].link=hall.id;
+  assert.throws(()=>save(admin,tab),/closed|retired|Deploy/);
+});
+for(const kind of ['Closure','Timetable']) test('A new '+kind+' cannot target a retired room',t=>{
+  const {state,save,publish}=fixture(t);
+  save(admin,state());
+  publish([hall]);
+  const stale=state();
+  stale.data.bookings.push({...request(lab.id),owner:admin.email,size:0,kind});
+  assert.throws(()=>save(admin,stale),/published|Deploy/);
+});
+
+test('Retired room links can be reviewed separately without deleting either room',t=>{
+  const {state,save,publish}=fixture(t);
+  const paired=state();
+  paired.data.rooms[0].link=hall.id;
+  paired.data.rooms[1].link=lab.id;
+  save(admin,paired);
+  publish([]);
+  for(const id of [lab.id,hall.id]){
+    const review=state();
+    review.data.rooms.find(room=>room.id===id).link='';
+    save(admin,review);
+  }
+  assert.deepEqual(state().data.rooms.map(r=>[r.enabled,r.link]),[[false,''],[false,'']]);
+});
+test('A retired closure accepts a reason correction in any property order but never a time extension',t=>{
+  const {state,save,publish}=fixture(t);
+  const initial=state();
+  const block={...request(lab.id),owner:admin.email,kind:'Closure',size:0};
+  initial.data.bookings.push(block);
+  save(admin,initial);
+  publish([hall]);
+  const change=state();
+  change.data.bookings[0]={...Object.fromEntries(Object.entries(block).reverse()),purpose:'Repair'};
+  save(admin,change);
+  const extend=state();
+  extend.data.bookings[0].to='10:00';
+  assert.throws(()=>save(admin,extend),/published|Deploy/);
+  assert.equal(state().data.bookings[0].purpose,'Repair');
 });
