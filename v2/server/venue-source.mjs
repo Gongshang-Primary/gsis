@@ -235,14 +235,14 @@ export function venueAudit(previous, next, actor) {
   return actions.length ? actions.join(' · ') : 'save';
 }
 
-// Run inside the Roster save transaction. Compare applied days only, so a
-// refresh, draft, unrelated edit or old conflict cannot cancel a reservation.
-export function cancelTimetableConflicts(sql, before, after, starts, actor, now, notify) {
+// The draft review and final transaction must use identical room aliases,
+// booking windows, linked spaces and turnaround rules.
+function timetableConflicts(sql, before, after, starts, now) {
   const [doc] = sql.exec("SELECT revision,data FROM suite_documents WHERE module='venues'");
   if (!doc) return;
   const saved = JSON.parse(doc.data);
   const localNow = now + 8 * 3600000;
-  const candidates = saved.bookings.filter(b => b.kind === 'Booking' && b.status === 'Confirmed' &&
+  const candidates = saved.bookings.filter(b => after.days?.[b.date] && b.kind === 'Booking' && b.status === 'Confirmed' &&
     Date.parse(b.date) + minute(b.to)*60000 > localNow);
   if (!candidates.length) return;
   const changed = Object.entries(after.days || {}).filter(([date,day]) => {
@@ -276,11 +276,33 @@ export function cancelTimetableConflicts(sql, before, after, starts, actor, now,
     cancelled.set(id,{...b,status:'Cancelled',timetableConflict:hit.timetableSource});
   }
   if (!cancelled.size) return;
+  return {previous,cancelled,revision:doc.revision,edition:snapshot?.edition || 0};
+}
+
+// Return counts only. Never transfer booking details into Roster.
+export function venueImpact(sql,day,proposed,starts,now) {
+  const date=proposed.date;
+  const result=timetableConflicts(sql,{days:{[date]:day}},{days:{[date]:proposed}},starts,now);
+  return result ? {count:result.cancelled.size,revision:result.revision,edition:result.edition} : {count:0};
+}
+
+// Run inside the Roster save transaction. A stale preview must roll back
+// the whole Apply, including its timetable snapshot and editing lease.
+export function cancelTimetableConflicts(sql, before, after, starts, actor, now, notify, apply) {
+  const result=timetableConflicts(sql,before,after,starts,now);
+  if (apply && (result || apply.venueReview?.count)) {
+    const review=apply.venueReview;
+    if (!result || review?.count!==result.cancelled.size || review.revision!==result.revision ||
+        review.edition!==result.edition || review.version!==apply.version || review.date!==apply.date)
+      throw new Problem('Venue bookings changed or need review. Refresh the plan and check the cancellations before applying.',409);
+  }
+  if (!result) return;
+  const {previous,cancelled,revision}=result;
   const data = {...previous,bookings:previous.bookings.map(b=>cancelled.get(b.id) || b)};
   const raw = JSON.stringify(data);
   if (new TextEncoder().encode(raw).length > 1800000) throw new Problem('Venue history exceeds storage capacity.');
   sql.exec("UPDATE suite_documents SET data=?,revision=revision+1 WHERE module='venues'",raw);
-  sql.exec("INSERT INTO suite_history VALUES ('venues',?,?,?,?)",doc.revision+1,actor,now,
+  sql.exec("INSERT INTO suite_history VALUES ('venues',?,?,?,?)",revision+1,actor,now,
     'Timetable change cancelled ' + cancelled.size + ' booking(s)');
-  notify(data,previous,doc.revision+1);
+  notify(data,previous,revision+1);
 }

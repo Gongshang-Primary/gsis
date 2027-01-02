@@ -598,7 +598,7 @@ export class Suite {
           writeRoster(this.sql, data, stored);
           const now = Date.now();
           cancelTimetableConflicts(this.sql,previous,data,preferences(this.sql).timing.periodStarts,email,now,
-            (next,prior,rev)=>changeNotices(this.sql,'venues',next,prior,email,rev,now,this.env));
+            (next,prior,rev)=>changeNotices(this.sql,'venues',next,prior,email,rev,now,this.env),body.data.applyStapler);
         }
       }
       changeNotices(this.sql, app, data, previous, email, revision + 1, Date.now(), this.env);

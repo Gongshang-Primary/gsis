@@ -267,3 +267,9 @@ Subtract teacher periods without a class from Teacher POV. Add the extra appeara
 Check the day note count, duty instructions and covered teacher periods separately. Open **Planning notes** to search all the text. A team of two teachers with one instruction for three periods contributes six teacher periods. Instructions awaiting review do not count towards coverage.
 
 Check **Teaching groups without a class**, **Other duties without a class** and **Lessons in several classes**. A classless duty can be correct. Keep the original group label and verify its classes against the source before assigning membership. Never create a class to make the totals agree.
+
+### Check bookings before applying a saved STAPLER version
+
+Open the saved version in plan management as the administrator or officer on duty. Review the count beside the plan stages before confirming, even if a staff link still needs work. The count is for new conflicts with confirmed bookings on that date. It uses the same room aliases, linked spaces, buffers and bell times as Apply. It excludes the Pit, suspension markers and breaks. Save any local edits and review again.
+
+Check affected bookings in Venues. Confirm records agreement only. In Apply to Roster, recheck the count and date and approve cancellations only with authority. If a booking or room change invalidates that review, refresh the plan. A failed Apply preserves the timetable, bookings and editing lease. A successful Apply can cancel conflicting bookings and trigger the normal Venues notices. Daily Notify remains separate.

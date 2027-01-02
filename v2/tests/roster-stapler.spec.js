@@ -133,7 +133,8 @@ async function open(page,model,user,day=date,fromHome=false) {
   if (fromHome) {
     await page.getByRole('button',{name:'Shared STAPLER',exact:true}).click();
     await expect(page.getByRole('button',{name:'Refresh dates'})).toBeEnabled();
-  } else await expect(page.getByRole('button',{name:'Refresh plan'})).toBeVisible();
+  } else await expect(page.getByRole('button',{name:'Refresh plan'}).or(
+    page.locator('summary').filter({hasText:/^Plan tools$/})).first()).toBeVisible();
   const click = name=>page.locator('main').getByRole('button',{name,exact:true}).click();
   const accept = async name=>{
     const dialog = page.getByRole('dialog');
@@ -187,7 +188,7 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     await officer.click('Start editing');
     await officer.click('Apply to Roster');
     await expect(other.getByRole('dialog')).toContainText('All Roster users will see it immediately');
-    await expect(other.locator('dialog[open]').getByText(/can cancel confirmed venue bookings/)).toBeVisible();
+    await expect(other.locator('dialog[open]')).toContainText('No confirmed venue bookings would be cancelled for version 2');
     await officer.accept('Apply to Roster');
     await expect(other.locator('main')).toContainText('Applied v2');
     await expect(other.getByRole('list',{name:'Plan stages for '+date})).toContainText('Visible v2');
@@ -333,6 +334,42 @@ test('Standalone STAPLER starts blank, exports one full day, then copies a confi
     await expect(second.locator('main')).toContainText('Coding');
     await expect(second.locator('main')).not.toContainText('Confirmed v2');
     expect(Object.keys(model.read().days)).toEqual([date]);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('A phone shows booking impact on the saved draft and requires a deliberate cancellation review',async ({page})=>{
+  const model=school();
+  try {
+    const room={id:crypto.randomUUID(),unit:'B1-01',name:'Lab',enabled:true,owners:[]};
+    const booking={id:crypto.randomUUID(),kind:'Booking',date,room:room.id,from:'08:00',to:'08:30',
+      owner:'holder@gsps.edu.sg',purpose:'Private booking',size:2,status:'Confirmed'};
+    model.sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({venues:[room]}));
+    model.sql.exec("INSERT INTO suite_documents VALUES('venues',1,?)",JSON.stringify({rooms:[room],bookings:[booking]}));
+    const status=()=>JSON.parse(model.sql.exec("SELECT data FROM suite_documents WHERE module='venues'")[0].data).bookings[0].status;
+    const plan=model.request(admin,'stapler',{date,action:'acquire',revision:0,version:0,copyLessons:true});
+    const saved=model.request(admin,'stapler',{date,action:'save',token:plan.token,version:0,
+      lessons:[{...plan.lessons[0],venue:'Lab',periods:'2'}]});
+    expect(saved.venueImpact.count).toBe(1);
+    model.request(admin,'stapler',{date,action:'release',token:plan.token,version:1});
+    await page.setViewportSize({width:390,height:844});
+    const editor=await open(page,model,duty);
+    await expect(page.locator('main')).toContainText('Applying version 1 will cancel 1 confirmed venue booking');
+    await expect(page.locator('main')).not.toContainText(/Private booking|holder@/);
+    expect(model.sql.exec('SELECT * FROM stapler_locks')).toHaveLength(0);
+    await editor.click('Start editing');
+    await editor.click('Confirm plan');
+    await editor.accept('Confirm plan');
+    await editor.click('Apply to Roster');
+    const panel=page.getByRole('dialog');
+    await expect(panel).toContainText('Applying version 2 will cancel 1 confirmed venue booking');
+    await panel.getByRole('button',{name:'Apply to Roster'}).click();
+    await expect(panel).toBeVisible();
+    expect(status()).toBe('Confirmed');
+    await panel.getByRole('checkbox',{name:/I reviewed the bookings/}).check();
+    await editor.accept('Apply to Roster');
+    await expect(page.locator('main')).toContainText('Applied v2');
+    expect(status()).toBe('Cancelled');
     expect(model.errors).toEqual([]);
   } finally { model.db.close(); }
 });

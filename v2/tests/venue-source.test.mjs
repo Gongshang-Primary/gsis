@@ -572,6 +572,13 @@ test('A confirmed suspension keeps the existing room and booking until Apply mov
   const opened=run('stapler',{date,action:'acquire',version:0,revision:0,copyLessons:true});
   const command=plan=>({date,version:plan.version,revision:plan.revision,token:opened.token});
   const edited=run('stapler',{...command(opened),action:'save',lessons:[{...opened.lessons[0],venue:'Lab'}]});
+  assert.equal(opened.venueImpact,undefined); // The starting point is not a saved draft.
+  const before=sql.exec('SELECT total_changes() AS n')[0].n;
+  const preview=run('stapler',{date,action:'read'});
+  assert.equal(sql.exec('SELECT total_changes() AS n')[0].n,before);
+  assert.equal(preview.venueImpact.count,1);
+  assert.deepEqual(Object.keys(preview.venueImpact).sort(),['count','date','edition','revision','version']);
+  assert.deepEqual(preview.venueImpact,edited.venueImpact);
   const confirmed=run('stapler',{...command(edited),action:'confirm'});
   const check=(room,source,expected)=>{
     const view=state(staff);
@@ -581,7 +588,19 @@ test('A confirmed suspension keeps the existing room and booking until Apply mov
     assert.doesNotMatch(JSON.stringify(view),/Private teacher|Private subject/);
   };
   check(hall.id,'baseline',booking);
-  run('save',{revision:0,data:{applyStapler:{...command(confirmed),reviewedStarts:confirmed.schoolPeriodStarts}}});
+  const apply=venueReview=>run('save',{revision:0,data:{applyStapler:{...command(confirmed),
+    reviewedStarts:confirmed.schoolPeriodStarts,venueReview}}});
+  const current=confirmed.venueImpact;
+  for (const stale of [undefined,edited.venueImpact,{...current,count:0},{...current,edition:current.edition+1},
+    {...current,revision:current.revision+1},{...current,date:'2099-01-06'}]) {
+    sql.exec('BEGIN');
+    try { assert.throws(()=>apply(stale),/Venue bookings changed or need review/); }
+    finally { sql.exec('ROLLBACK'); }
+    check(hall.id,'baseline',booking);
+    assert.equal(run('stapler',{date,action:'read'}).appliedVersion,null);
+    assert.equal(sql.exec('SELECT count(*) AS n FROM stapler_applied')[0].n,0);
+  }
+  apply(current);
   check(lab.id,'suspended',{...booking,status:'Cancelled',timetableConflict:'suspended'});
 });
 

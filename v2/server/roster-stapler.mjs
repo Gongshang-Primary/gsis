@@ -4,6 +4,7 @@ import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,checkMoveBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
 import {plannerOrder} from './stapler-order.mjs';
+import {venueImpact} from './venue-source.mjs';
 import {mySuspensions,saveAppliedTimetable,teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
@@ -1109,6 +1110,15 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     const operational=day ? source(sql,date,day,false,plan.members) : {lessons:[],staff:[]};
     output.operational=operational.lessons;
     output.operationalStaff=operational.staff;
+    if (initial && state.version && state.appliedVersion!==state.version && !body.snapshot) {
+      // Saved versions only. A missing staff link can block Apply but does
+      // not affect the lesson periods and rooms that need review.
+      const proposed={...day,date,staplerDate:date,lessons:operationalLessons(plan.lessons)};
+      try {
+        output.venueImpact={date,version:state.version,
+          ...venueImpact(sql,day,proposed,output.schoolPeriodStarts,now)};
+      } catch { output.venueImpact=null; }
+    }
     // An unavailable reporting source must not discard a planning edit.
     try { output.currentAbsences=currentAbsences(sql,date,revision,state.version,now,plan,day); }
     catch { output.currentAbsences=null; }
