@@ -1734,6 +1734,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       date,version,dialog,staff,lessons,count,starts,ends,knownClasses:[...knownClasses,...(formLevels || []).map(f=>f.name)],
       startLessons:state.startLinksVerified && state.fromDayTimetable ? state.startLessons : null,
       worksheet:!conflict && pending?.worksheet || state.worksheet,
+      verifyNotes:()=>verifyDownload(pending,version),
       editing,dirty:!!pending,
       current:()=>live() && state?.version===version && cache.get(key)===pending && current()===lessons && mine() && !busy,
       accept:(rows,worksheet)=>edit(rows,classImport,worksheet),

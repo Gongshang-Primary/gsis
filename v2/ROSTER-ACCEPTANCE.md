@@ -671,6 +671,12 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 2. Repeat with the other teacher. Try a new destination, reversed saved row order and a third period still parked. Check the same original links in both views.
 3. In a fresh copy change only one venue after the first save. After reopening the changed duty cannot claim unchanged content. The three other links and all four original comparison cells survive.
 
+## Private notes recovery
+
+1. Save one day note and one multilingual instruction for two teachers across two periods. Download the timetable and private notes separately. Only the private file should contain those texts and the relevant dated planning aliases.
+2. Change the notes. Check the review of both copies. Select a file for another date and verify the previous consent clears. Reject a renamed or relinked guest, unknown teacher, duplicate reference, changed bell or changed duty. Do not attach private instructions to linked relief.
+3. Restore a compatible copy locally. Undo, redo, save and reopen. Check both teachers and all four covered periods. The timetable, Pit, working day, confirmation and uploaded source must stay unchanged.
+
 ## Reconciling worksheet instructions and period counts
 
 1. Review a synthetic date with two teachers sharing two classes in two periods. Add a classless duty for one period and an unverified group for two. Check seven teacher periods, three without classes, four shared and four extra appearances. Class POV has eight.

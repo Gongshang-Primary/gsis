@@ -4095,6 +4095,82 @@ test('Excel authoritative review parks the whole dated grid and retains the orig
   } finally {model.db.close();}
 });
 
+test('Private planning notes restore only the matching dated instructions and leave timetable recovery clean',async({page})=>{
+  const model=school([],true);
+  try {
+    const before=model.read(),{click,accept}=await open(page,model,admin);
+    await startInManagement(page);
+    const main=page.locator('main'),dialog=page.getByRole('dialog');
+    async function files(name) {
+      const control=main.getByRole('button',{name,exact:true});
+      if(!await control.isVisible())await page.getByText('Files',{exact:true}).click();
+      await control.click();
+    }
+    const payload={format:'gsis-stapler-rows-v1',date,mode:'authoritative',notes:['Private gate note'],rows:[
+      {ref:'T1',subject:'Welcome',teachers:['Alex','Beta'],classes:['4A'],periods:[2,3],venue:'Hall',instruction:'Prepare forms\n准备材料'},
+    ]};
+    await files('Import timetable rows');
+    await dialog.getByLabel('Dated timetable JSON',{exact:true}).fill(JSON.stringify(payload));
+    await dialog.getByRole('button',{name:'Review rows'}).click();
+    await dialog.getByRole('checkbox').check();
+    await accept('Use rows in local draft');
+    const save=async version=>{
+      await click('Preview draft');
+      await click('Save draft');
+      await expect(main).toContainText('Saved draft · Version '+version);
+    };
+    await save(1);
+    const read=()=>model.request(admin,'stapler',{date,action:'read'});
+    const first=read();
+    async function download(title,action) {
+      await files(title);
+      const pending=page.waitForEvent('download');
+      await dialog.getByRole('button',{name:action,exact:true}).click();
+      const file=await pending;
+      return readFile(await file.path());
+    }
+    const timetable=await download('Download recovery JSON','Download JSON');
+    expect(String(timetable)).not.toMatch(/Private gate note|Prepare forms|准备材料/);
+    const backup=await download('Download private planning notes','Download private JSON');
+    expect(String(backup)).not.toMatch(/private_|@gsps|absences|members|token|lessons|tabKey/);
+    const file=JSON.parse(String(backup));
+    expect(file).toMatchObject({date,local:false,version:1,notes:payload.notes});
+    await files('Write planning notes');
+    await dialog.getByLabel('Planner instruction').fill('Different date note');
+    await accept('Keep in local draft');
+    await save(2);
+    await files('Restore private planning notes');
+    const input=dialog.getByLabel('Private planning notes file');
+    const load=object=>input.setInputFiles({name:'notes.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(object))});
+    const replace=dialog.getByRole('button',{name:'Replace notes in local draft'});
+    await load(file);
+    await expect(dialog).toContainText('Teacher periods with instructions 4');
+    await expect(dialog).toContainText('Different date note');
+    await expect(dialog).toContainText('准备材料');
+    await dialog.getByRole('checkbox').check();
+    await expect(replace).toBeEnabled();
+    await load({...file,date:'2099-01-06'});
+    await expect(replace).toBeDisabled();
+    await expect(dialog).toContainText('Choose the private notes for '+date);
+    await load(file);
+    await expect(replace).toBeDisabled();
+    await dialog.getByRole('checkbox').check();
+    await accept('Replace notes in local draft');
+    await expect(main).not.toContainText('Different date note');
+    await click('Undo');
+    await expect(main).toContainText('Different date note');
+    await click('Redo');
+    expect(read().version).toBe(2);
+    await save(3);
+    const final=read();
+    expect(final.worksheet).toEqual(first.worksheet);
+    expect(final.lessons).toEqual(first.lessons);
+    expect(final.confirmedVersion).toBeFalsy();
+    expect(model.read()).toEqual(before);
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});
+
 test('A grid move on a saved instruction requires review before another save',async({page})=>{
   const model=school([],true);
   try {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareRows,checkWorksheet,gridTotals,instructionStatus} from '../public/stapler-dated-rows.js';
+import {prepareRows,checkWorksheet,gridTotals,instructionStatus,notesBackup,restoreNotes} from '../public/stapler-dated-rows.js';
 const date='2027-01-04';
 const plan={
   date,count:17,knownClasses:['1A','1B','4Rp'],
@@ -20,6 +20,49 @@ const input=()=>({
     {ref:'F4',recess:true,classes:['1A'],periods:[6]},
   ]
 });
+test('Private dated notes keep only the relevant planning aliases and exact duties',()=>{
+  const source=input();
+  source.rows[1].instruction='Line one\n准备材料';
+  const result=prepareRows(source,plan);
+  const p={...structuredClone(plan),...result,version:4,starts:Array.from({length:17},(_,i)=>String(7+Math.floor(i/2)).padStart(2,'0')+(i%2?':30':':00'))};
+  p.staff[1].guest=true;
+  p.staff[0].email='private@example.test';
+  const file=notesBackup(p);
+  assert.doesNotMatch(JSON.stringify(file),/private@example|Example Three|lessons|recess|\.xlsx/);
+  assert.equal(file.version,4);
+  const read=(file,overrides)=>restoreNotes(JSON.parse(JSON.stringify(file)),{...p,version:6,...overrides});
+  assert.deepEqual(read(file),p.worksheet);
+  const rows=p.lessons.flatMap(row=>row.periods==='4,5' ? ['4','5'].map(periods=>({...row,periods,id:'split'+periods})):[row]);
+  assert.deepEqual(read(file,{lessons:rows}),p.worksheet);
+  for(const change of [
+    f=>f.date='2027-01-05',f=>f.format='gsis-stapler-rows-v1',f=>f.version=-1,
+    f=>f.notes.push({}),f=>f.entries.push(f.entries[0]),f=>f.entries[0].instruction='',
+    f=>f.entries[0].teachers[0].alias='c',f=>f.entries[0].teachers[0].name='Example Two',
+    f=>f.entries[1].teachers[1].guest=false,f=>f.entries[1].teachers.reverse().pop(),
+    f=>f.entries[0].times[0][1]='09:42',f=>f.entries[1].venue='Gym',f=>f.entries[1].className='1B',
+    f=>f.entries[0].groupOnly=true,f=>f.entries[1].periods='4',f=>f.entries[0].id='wrong',
+    f=>f.entries[0].teachers[0].email='unrelated',f=>{f.notes=[];f.entries=[];},
+  ]) {
+    const bad=structuredClone(file);
+    change(bad);
+    assert.throws(()=>read(bad));
+  }
+  for(const change of [
+    s=>s.staff[1].guest=false,s=>s.staff[0].name='Different',s=>s.staff.push({id:'d',name:s.staff[0].name}),
+    s=>s.starts[5]='09:32',s=>s.lessons.find(row=>row.subject==='Intro').pit=true,
+    s=>s.lessons.find(row=>row.subject==='Intro').coverFor=['c'],
+    s=>s.lessons.find(row=>row.subject==='Intro').coverRefs=[{}],
+    s=>s.lessons.find(row=>row.subject==='Intro').periods='6,7'
+  ]) {
+    const other=structuredClone(p);
+    change(other);
+    assert.throws(()=>read(file,other));
+  }
+  assert.deepEqual(read(file),p.worksheet);
+  const day={date,notes:['Only the morning'],entries:[]};
+  assert.deepEqual(read(notesBackup({...p,worksheet:day})),day);
+});
+
 test('Grid totals distinguish team cards, multiple classes, classless duties and unverified groups',()=>{
   const file=input();
   file.rows.push({ref:'B9',subject:'Read',classes:[],group:'Blue, Green',teachers:['Example Three'],periods:[1,2]});
