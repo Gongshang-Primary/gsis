@@ -147,3 +147,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Compare worksheet totals
 
 [Teacher and class appearances](v2-stapler-grid-reconciliation-473.md) separates classless instructions and group gaps from lessons appearing in several classes.
+
+### 2 January 2027 · Editing a reopened teaching team
+
+[Subsequent edits](v2-stapler-reopened-teams-474.md) covers a second placement onto another original period, preserving an unchanged teammate and handling corrected venue details independently.

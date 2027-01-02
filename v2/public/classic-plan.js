@@ -23,7 +23,8 @@ function namesIn(row,classes) {
 const active=row=>!row.pit && !row.mat && !row.recess && !row.suspended;
 const splitId=(date,index,member,period)=>'classic_split_'+date+'_'+index+'_'+member+'_'+period;
 
-const slot=t=>t.teacherId+'|'+t.period;
+const slotKey=(teacherId,period)=>teacherId+'|'+period;
+const slot=t=>slotKey(t.teacherId,t.period);
 
 // An untouched parked block must include its own anchor. Never infer
 // membership from a matching subject or a teacher name alone.
@@ -44,6 +45,44 @@ function parkedPeers(row,index,slots,date,groups,tiles,initialIds) {
   return parked;
 }
 
+// A second edit can split one member from a team that has already moved.
+// Resolve the complete set of identified periods before looking at current
+// grid positions. A matching destination may be another card's source.
+function placedTeam(row,index,slots,date,cards,groups,tiles,initialIds) {
+  const available=new Map(), assigned=new Map();
+  for (const teacher of row.teachers) for (const p of slots) available.set(slotKey(teacher,p),p);
+  const placed=t=>t.location==='grid' && !t.v2CoverFor && !t.v2CoverRef;
+  function assign(source,tile) {
+    if (!available.delete(source)) return false;
+    assigned.set(source,tile);
+    return true;
+  }
+  for (const [member,teacher] of row.teachers.entries()) for (const p of slots) {
+    const id=splitId(date,index,member,p), split=groups.get(id);
+    if (!split || initialIds.has(id)) continue;
+    const team=split.map(id=>tiles.get(id));
+    if (!team.every(placed)) return;
+    if (team.length===1) {
+      if (!assign(slotKey(teacher,p),team[0])) return;
+    } else {
+      if (!team.some(t=>t.teacherId===teacher) || !team.every(t=>t.period===team[0].period)) return;
+      for (const t of team) if (!assign(slotKey(t.teacherId,p),t)) return;
+    }
+  }
+  if (!assigned.size || available.size!==cards.length) return;
+  if (cards.every(t=>t.location==='pit' && !t.v2CoverFor && !t.v2CoverRef)) {
+    for (const t of cards) if (!assign(slot(t.source),t)) return;
+    return assigned;
+  }
+  if (!cards.every(placed)) return;
+  // The original block ID must account for exactly the remaining period.
+  const [[source,period]]=available;
+  if (!cards.every(t=>t.period===cards[0].period)) return;
+  if (cards.length===1) assign(source,cards[0]);
+  else for (const t of cards) if (!assign(slotKey(t.teacherId,period),t)) return;
+  return assigned;
+}
+
 // A lesson removed from V2 has no Classic tile to retain in the Pit.
 // Keep its original cell for comparison without inventing an assignment.
 function reference(plan,groups,data) {
@@ -55,7 +94,8 @@ function reference(plan,groups,data) {
   const activeSlots=new Map(plan.tiles.filter(t=>t.kind==='lesson' && t.location==='grid').map(t=>[slot(t),t]));
   const retained=[], comparison=[], used=new Set(), pending=[];
   const verified=data.startLinksVerified===true;
-  const hasParkedSplits=verified && data.lessons.some(r=>r.pit && r.id.startsWith('classic_split_'));
+  const hasSplits=verified && data.lessons.some(r=>r.id.startsWith('classic_split_'));
+  const hasParkedSplits=hasSplits && data.lessons.some(r=>r.pit && r.id.startsWith('classic_split_'));
   const initialIds=new Set(starts.map(r=>r.id)), splitIds=new Map();
   const matches=(a,b)=>a.subject===b.subject && a.group===b.group && a.venue===b.venue && same(a.classIds,b.classIds);
   let missing=false, clockChanged=false;
@@ -77,13 +117,17 @@ function reference(plan,groups,data) {
     const exact=new Map(cards.map(t=>[slot(t.source),t]));
     const classIds=namesIn(row,classes).map(classId);
     const unmatched=[], slots=periods(row.periods);
-    const peers=hasParkedSplits && cards.length && !row.coverFor && slots.length*row.teachers.length>1
+    const fields={classIds,subject:row.subject,venue:row.venue || '',group:membership(row)[1]};
+    const team=hasSplits && cards.length && !row.coverFor && row.teachers.length>1 &&
+      cards.every(t=>matches(t,fields))
+      ? placedTeam(row,index,slots,data.date,cards,groups,tiles,initialIds) : null;
+    const peers=!team && hasParkedSplits && cards.length && !row.coverFor && slots.length*row.teachers.length>1
       ? parkedPeers(row,index,slots,data.date,groups,tiles,initialIds) : null;
     let unchanged=0, retainedHere=0;
     for (const [member,teacherId] of row.teachers.entries()) for (const period of slots) {
       const current=plan.periods[period], prior=initial[period];
       if (!staff.has(teacherId) || !current) {missing=true;continue;}
-      const source={teacherId,classIds,period,subject:row.subject,venue:row.venue || '',group:membership(row)[1]};
+      const source={teacherId,period,...fields};
       const original={...source,id:'start:'+comparison.length,kind:'lesson',
         location:'grid',baselineId:plan.baselineId,source};
       comparison.push(original);
@@ -98,6 +142,11 @@ function reference(plan,groups,data) {
       // Never persist a private staff ID, or trust the ID without the
       // unchanged remainder and matching lesson content on both sides.
       if (verified && !row.coverFor) splitIds.set(original,splitId(data.date,index,member,period));
+      if (team) {
+        const tile=team.get(key);
+        if (!used.has(tile.id) && matches(tile,source)) link(original,tile);
+        continue;
+      }
       const intact=placed && matches(placed,source);
       const sameRow=exact.get(key), peer=peers?.get(key);
       const match=intact ? placed : sameRow ?? (peer && matches(peer,source) ? peer : null);
@@ -133,7 +182,7 @@ function reference(plan,groups,data) {
       }
       // A placed team shares one original period and one destination.
       // Every member must still own its exact slot, with no competing ID.
-      const sources=free.map(t=>bySlot.get(t.teacherId+'|'+original.period));
+      const sources=free.map(t=>bySlot.get(slotKey(t.teacherId,original.period)));
       if (sources.includes(original) && free.every(t=>t.period===free[0].period) &&
           sources.every(o=>o && (o===original || !groups.has(splitIds.get(o))))) {
         if (sources.some(o=>transfers.has(o))) ambiguous=true;
@@ -444,7 +493,9 @@ function rebuild(row,ids,before,after,classes,nextId,splitIds) {
   const retained=blocks.find(b=>splitIds.get(b.anchor)===row.id) || blocks.find(b=>!b.changed.length) || blocks[0];
   return blocks.map(b=>{
     const parked=row.pit || (!b.changed.length && b.fields.pit);
-    const anchor=b.changed.length===1 ? b.changed[0] : parked ? b.anchor : null;
+    // When the anchor moves, the teammate staying behind still owns
+    // its original slot. Give that single period its own source ID.
+    const anchor=b.changed.length===1 ? b.changed[0] : (parked || b.slots.length===1) ? b.anchor : null;
     return {id:b===retained ? row.id : nextId(anchor),...b.fields,
       periods:same(b.slots.sort((a,c)=>a-c),slots) ? row.periods : b.slots.join(',')};
   });

@@ -664,3 +664,9 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 
 1. Review one classless duty, one group with no verified class and a lesson shared by two teachers across two classes. Check Active lessons in the review and after reopening. Expand each exception list. A two period team lesson contributes four teacher cards and eight class appearances.
 2. Confirm the Card Pit, suspended lessons, grey originals and recess are excluded. Preserve explicitly registered class names containing a slash. A group name containing a comma does not create class membership.
+
+## Editing a team after reopening
+
+1. Park a shared two period lesson. Place P1 and P2 for both teachers at P8 and P9. Save once, reopen and return the first teacher's P8 card to P2. Save and reopen. Its source remains P1. The P9 source is P2. Both teammates retain their original cells.
+2. Repeat with the other teacher. Try a new destination, reversed saved row order and a third period still parked. Check the same original links in both views.
+3. In a fresh copy change only one venue after the first save. After reopening the changed duty cannot claim unchanged content. The three other links and all four original comparison cells survive.
