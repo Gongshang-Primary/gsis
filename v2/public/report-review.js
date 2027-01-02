@@ -126,7 +126,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     // to this whole report until the author explicitly switches it off.
     if (memory.scope !== scope) {
       if (memory.general?.trim()) memory.generalCleared=true;
-      Object.assign(memory,{scope,general:'',generalTeachers:new Map()});
+      Object.assign(memory,{scope,general:'',generalTeachers:new Map(),noteReview:undefined});
     }
     const generalTeachers = memory.generalTeachers ??= new Map();
     const included = (day,address) => dates.includes(day) && addresses.includes(address);
@@ -212,8 +212,9 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
     return load();
 
     async function preview(day, address) {
-      const result = await ctx.arrangementPreview({date:day, email:address, periods:input.periods,
-        ...(people.length>1 ? {batch:addresses} : {})});
+      const result = await ctx.arrangementPreview({date:day, email:address,
+        periods:input.reliefRequired===false ? [] : input.periods || [],
+        ...(people.length>1 ? {batch:addresses,noteDates:dates} : {})});
       if (people.length === 1) return result;
       // Keep local unsaved choices distinct even when both teachers are
       // entering instructions for the same shared lesson.
@@ -307,6 +308,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       const day = date.value;
       const key = day + '|' + address;
       active = undefined;
+      general.disabled=people.length>1;
       individual.disabled = true;
       individual.value = '';
       individualCount.update();
@@ -322,10 +324,11 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       describe();
       status.textContent = 'Checking lessons…';
       let result = {};
-      if (input.reliefRequired === false) result.message = 'Relief is not required for this absence.';
-      else if (input.periods?.length && ctx.arrangementPreview) {
+      const lessons=input.reliefRequired!==false && input.periods?.length;
+      if ((lessons || people.length>1) && ctx.arrangementPreview) {
         try {
           result = await preview(day, address);
+          if (!lessons) result={noteReview:result.noteReview};
         } catch {
           if (ticket !== current) return;
           drafts.delete(key);
@@ -333,21 +336,28 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
           individual.value = personal.get(key)?.reviewedStaff ? '' : personal.get(key)?.text || '';
           individualCount.update();
           describe();
-          status.textContent = 'Lessons unavailable. You can still submit the absence without instructions.';
+          status.textContent = people.length>1
+            ? 'Cannot check the selected teachers. Try again before adding a general note, or use No relief instructions to submit without notes.'
+            : 'Lessons unavailable. You can still submit the absence without instructions.';
           content.append(button('Try again', load));
           submit.disabled = false;
           return;
         }
       }
       if (ticket !== current) return;
+      general.disabled=false;
       // An unchanged email address can now refer to another teacher. Track
       // each date separately because a STAPLER day can use a local ID.
-      if (generalTeachers.has(key) && generalTeachers.get(key).staffId !== result.staffId && general.value.trim()) {
+      if (input.reliefRequired === false) result.message = 'Relief is not required for this absence.';
+      const changedBatch=memory.noteReview && memory.noteReview!==result.noteReview;
+      if ((changedBatch || (generalTeachers.has(key) && generalTeachers.get(key).staffId !== result.staffId)) && general.value.trim()) {
         memory.general = general.value = '';
         memory.generalCleared = true;
         generalCount.update();
         note.append(cleared);
       }
+      if (changedBatch) generalTeachers.clear();
+      memory.noteReview=result.noteReview;
       if (result.staffId) generalTeachers.set(key,{date:day,email:address,staffId:result.staffId});
       else generalTeachers.delete(key);
       const previous = personal.get(key);
@@ -430,6 +440,10 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
       }
       const plan = planRows(drafts,memory.omit);
       const generalNote = !memory.omit && general.value.trim();
+      if (generalNote && general.disabled) {
+        status.textContent='Try again to verify the teachers for the general note, or select No relief instructions.';
+        return;
+      }
       const generalNotes = [];
       if (!memory.omit) for (const row of personal.values()) {
         if (!included(row.date,row.email)) continue;
@@ -443,6 +457,7 @@ export function reportReview(ctx, starts, dateText, memory = {}) {
         await commit({...input, ...(memory.omit ? {instructionsNA:true} : {}),
           ...(plan.length ? {plan} : {}), ...(generalNote ? {generalNote} : {}),
           ...(generalNote && generalTeachers.size ? {generalTeachers:[...generalTeachers.values()]} : {}),
+          ...(generalNote && memory.noteReview ? {noteReview:memory.noteReview} : {}),
           ...(generalNotes.length ? {generalNotes} : {})});
       } catch (error) {
         status.textContent = error.message;

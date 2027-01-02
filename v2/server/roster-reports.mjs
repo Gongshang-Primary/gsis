@@ -1,7 +1,7 @@
 import { affectedPeers, peerUpdates, changedPeers } from './roster-peer-refresh.mjs';
 import { retainReview, saveArrangementLinks } from './roster-arrangement-links.mjs';
 import {validReportNote,editsGeneralNote,reportPayload,reportReceipt,reportSizeWarning} from '../public/roster-report-size.js';
-import {arrangementPreview,arrangementBatch,checkPlan} from './roster-arrangements.mjs';
+import {arrangementPreview,arrangementBatch,checkPlan,noteReview} from './roster-arrangements.mjs';
 import { combinationDetails, canKeepArrangement, sameSavedLesson, sameProposal } from '../public/roster-arrangements.js';
 import { Problem, uuid } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
@@ -148,9 +148,9 @@ export function reportReceipts(sql, user, {pending}) {
 
 function prepareReports(sql,user,input,previous,reviewedHours) {
   const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], generalTeachers=[],
-    reliefRequired=true, instructionsNA, ...base}=input;
+    reliefRequired=true, instructionsNA, noteReview:review, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
-  if(editing && ['aliases','plan','generalNote','generalNotes','generalTeachers','instructionsNA'].some(k=>Object.hasOwn(input,k)))
+  if(editing && ['aliases','plan','generalNote','generalNotes','generalTeachers','instructionsNA','noteReview'].some(k=>Object.hasOwn(input,k)))
     throw new Problem('Review this report separately before editing.');
   if (editing && Object.hasOwn(input,'reliefRequired')) base.reliefRequired=input.reliefRequired;
   if(!Array.isArray(aliases) || !aliases.length || aliases.length>366 ||
@@ -197,6 +197,11 @@ function prepareReports(sql,user,input,previous,reviewedHours) {
   }
   const requests=new Set(), sharedRequests=new Set();
   const batch=[...new Set(rows.map(row=>row.email))];
+  if (batch.length>1 && generalNote.trim()) {
+    const dates=new Set(rows.map(row=>row.date));
+    if (review!==noteReview(sql,user,batch,dates))
+      throw new Problem('The teachers or dates for the general note need review. Refresh before submitting.',409);
+  } else if (review!==undefined) throw new Problem('Check the general note selection.');
   let used=0, projected, date;
   // Process one date at a time. Do not retain 366 full timetable projections
   // or alter the committed order of the calendar rows.

@@ -1,5 +1,11 @@
 # Roster release acceptance
 
+## General notes for several teachers · 2 January 2027 SGT
+
+1. Report two teachers in a synthetic school. Open only the first teacher and enter a common note. Change the second teacher's Contacts address to another teacher before submitting. Check that neither report is saved. If the second teacher is opened before submission, the common note must clear with a warning.
+2. Repeat with an unrelated Contacts edit. Both reports should retain the note. Lesson instructions stay with the intended teacher. No relief instructions must omit both general and personal notes.
+3. Check the same selection across dates with no relief lessons. Review the selected teachers and dates again after a school service restart. A retry of a recorded submission must reuse the original receipt.
+
 ## Parked breaks and unequal periods · 2 January 2027 SGT
 
 1. In the [original planner](tests/roster-stapler.spec.js) use two adjacent 15 minute periods as the recess default. Park the break. Move it to one 30 minute period containing a lesson. Check the Card Pit for the displaced lesson. Save and verify that the working day still has its lesson.

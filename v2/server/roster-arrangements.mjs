@@ -32,9 +32,28 @@ function draftReference(sql, scope) {
   return ref;
 }
 
+// A common note can cover teachers whose lesson tabs were never opened.
+// Bind the whole selection without disclosing extra Contacts identifiers
+// or loading a timetable for each day of a long absence.
+export function noteReview(sql,user,emails,dates) {
+  const targets=new Map(emails.map(email=>[email.toLowerCase(),[]]));
+  for (const person of contacts(sql))
+    targets.get(person.email?.trim().toLowerCase())?.push(person.id);
+  const people=[...targets.keys()].sort().map(email=>[email,targets.get(email).sort()]);
+  return draftReference(sql,['common note',user.email,people,[...dates].sort()]);
+}
+
 export function arrangementPreview(sql,user,input) {
   if (input.editProposals && !input.reportId) throw new Problem('Choose a saved report first.');
-  return arrangementBatch(sql,user,input).review(input.email.toLowerCase(),input.editProposals===true);
+  const result=arrangementBatch(sql,user,input).review(input.email.toLowerCase(),input.editProposals===true);
+  if (!input.reportId && input.batch?.length>1) {
+    const dates=input.noteDates ?? [input.date];
+    if (!Array.isArray(dates) || !dates.includes(input.date) || dates.length*input.batch.length>366 ||
+        !dates.every(d=>typeof d==='string' && /^20\d\d-\d\d-\d\d$/.test(d)) || new Set(dates).size!==dates.length)
+      throw new Problem('Check the dates for the general note.');
+    result.noteReview=noteReview(sql,user,input.batch,dates);
+  }
+  return result;
 }
 
 // A saved editor cannot supply its own batch. Reconstruct only the shared
