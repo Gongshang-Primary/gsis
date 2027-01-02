@@ -85,7 +85,7 @@ export function releaseSnapshot(sql,data,date,now) {
   return {record, times:storedTimes(sql,record.id,false)};
 }
 
-function issuedClock(sql,data,date) {
+export function issuedClock(sql,data,date) {
   const previous = data.archive?.findLast(r => r.date === date);
   const rows = data.published?.[date];
   if (!previous || !rows?.length) return;

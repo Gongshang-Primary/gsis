@@ -534,8 +534,7 @@ export class Suite {
           data = {runs:[],published:{},...effective};
           // Only the server rebuild above can authorise this date. No
           // browser supplied roster, editor role or publishing right.
-          roster.validate(data,previous,user,preferences(this.sql).timing.periodStarts,project,undefined,
-            data.days[body.data.applyStapler.date].date);
+          roster.validate(data,previous,user,preferences(this.sql).timing.periodStarts,project,planningClock(this.sql,previous),date);
         } else if (app === 'roster' && Object.hasOwn(data, 'importBaseline')) {
           data = importBaseline(this.sql, previous, user, data);
           rememberBaseline(this.sql, user, body.data.importBaseline, data.days);

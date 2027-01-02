@@ -377,3 +377,8 @@ A deliberate manual blank still counts as unfilled. Auto leaves it alone. No rel
 If a colleague accepted P2 to P4 and now teaches P3, the P2 and P4 agreements remain. The request shows the remaining periods. Only P3 needs a new decision. A room move alone keeps valid cover. Check the current room in the released duties. The request keeps the original agreement.
 
 An unanswered offer expires if its periods, lesson or recipient availability change. The teacher can send a new offer. A matching pending offer keeps its original deadline. Notes stay with the same confirmed absence and teaching periods. Bringing back a removed lesson does not restore a retired offer or note.
+### Revise a date after Daily Notify
+
+Check the affected periods before Apply. Each earlier duty keeps its issued record and charge. A duty that has started cannot be changed. Check the school clock and the earlier timetable if you see a warning about different times.
+
+The applied timetable becomes visible immediately. Released relief stays on the last Daily Notify record. Check the number of changed duties, resolve open periods and review Daily Notify before affected staff are due to teach. Apply alone leaves a hidden release hidden.

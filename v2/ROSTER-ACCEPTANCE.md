@@ -793,3 +793,8 @@ Use an ordinary approved planner and a separate officer. Have each apply a teach
 1. Accept P2 through P4. Give the provider a lesson in P3 and Apply. Verify P2 and P4 only in both accounts. Change another period, then return the cards to their original places. Retired periods must stay retired. Ensure Fill gaps uses only vacancies and the next publication attributes each actual provider.
 2. Move the room for an accepted duty. Check the receipt, lesson instructions and both school accounts. Repeat at zero R and after a changed recipient login.
 3. Keep a pending request across an unrelated revision. Verify its deadline. For a conflicting revision expire the whole offer and reject a stale acceptance. Remove a lesson and restore it. Do not restore previous agreements or instructions.
+### Check the release boundary
+
+1. Release automatic and peer cover with fake providers. Test a visible release and a hidden release. Reapply before school. Confirm the previous snapshot, visibility and charges remain unchanged until another Daily Notify.
+2. Review at 7:59 am and Apply at 8:00 am for P2. Reject a changed room or newly occupied slot. Verify an edit to a later period still works. Check the earlier issued and applied clocks after a bell change.
+3. Report a later absence for a teacher with a started duty. Verify the original assignment and published charge survive an unrelated edit. Check the warning in the duty officer view and its absence from the sponsor view.

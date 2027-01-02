@@ -1,4 +1,5 @@
 import { planExchange,verifiedPeerRows } from './roster-exchange.mjs';
+import { fixedPeriods,checkReliefHistory } from './stapler-started.mjs';
 import { Problem } from './classes.mjs';
 import { providerAvailability } from './roster-availability.mjs';
 import { dutyIdentities } from './roster-duty-identity.mjs';
@@ -13,7 +14,7 @@ function sameBase(before,after,id,period) {
     a.className===b.className && !!a.groupOnly===!!b.groupOnly;
 }
 
-export function reconcileRelief(sql,before,proposed,members,data={},starts,now) {
+export function reconcileRelief(sql,before,proposed,members,data={},starts,now,locked=new Set()) {
   // A new plan can repair an invalid recess on an unallocated day.
   // Do not require a valid old schedule when it has no decisions to match.
   const related=['requests','proposals','notes'].some(k=>data.exchange?.[k]?.some(r=>r.date===before.date));
@@ -38,6 +39,7 @@ export function reconcileRelief(sql,before,proposed,members,data={},starts,now) 
   const demands=new Map(candidate.demands.map(d=>[d.id,d]));
   const assignments=before.assignments.filter(a=>{
     const id=a.staffId, person=people.get(id), duty=demands.get(a.demandId), period=duty?.period;
+    if (locked.has(period)) return matches(a.demandId);
     if (a.origin==='peer' && !verified.has(a.demandId)) return false;
     if (!matches(a.demandId) || !person?.active || person.employment==='Excluded' ||
         reportedConflict(view,id,period) ||
@@ -66,8 +68,14 @@ export function reconcileRelief(sql,before,proposed,members,data={},starts,now) 
 }
 
 export function reliefReview(sql,before,proposed,members,data,starts,now) {
-  try { return reconcileRelief(sql,before,proposed,members,data,starts,now); }
+  try {
+    const locked=fixedPeriods(sql,data,before,proposed,starts,now);
+    const result=reconcileRelief(sql,before,proposed,members,data,starts,now,locked);
+    checkReliefHistory(data,before,result.day,locked,result.impact);
+    return result;
+  }
   catch (error) {
+    if (error instanceof Problem) throw error;
     throw new Problem('Check existing relief before applying this timetable. '+error.message,409);
   }
 }
@@ -76,5 +84,6 @@ export function reliefAudit(impact) {
   if (!impact) return '';
   const {kept,reopened,ended,removedHolds,unfilled}=impact;
   return ' · Relief kept '+kept+' · Reopened '+reopened+' · Ended '+ended+
-    ' · Holds removed '+removedHolds+' · Unfilled '+unfilled;
+    ' · Holds removed '+removedHolds+' · Unfilled '+unfilled+
+    (impact.releasedChanges ? ' · Changed since release '+impact.releasedChanges : '');
 }

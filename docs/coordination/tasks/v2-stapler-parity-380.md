@@ -295,3 +295,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Colleague agreements
 
 [Preserve surviving peer agreements and retire obsolete requests on Apply](v2-stapler-peer-reconciliation-511.md)
+
+### 3 January 2027 · Started and issued duties
+
+[Keep started periods and issued duties fixed across STAPLER changes](v2-stapler-issued-periods-512.md)

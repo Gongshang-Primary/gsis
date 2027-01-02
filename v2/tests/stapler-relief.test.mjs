@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultSchool,date,admin,duty,provider,absent,colleague} from './roster-default-school.mjs';
 import {reconcileRelief} from '../server/stapler-relief.mjs';
+import {preferences,savePreferences} from '../server/wa-settings.mjs';
 import {schedule,display} from '../public/suite-roster-policy.js';
 const sender={role:'user',email:'absent@gsps.edu.sg'};
 function fixture(t,options) {
@@ -302,4 +303,112 @@ test('Keeping an accepted period does not require positive weekly R',t=>{
   f.allocate();
   assert.deepEqual(f.day().assignments,before);
   assert.equal(f.day().staff.find(p=>p.id===provider).quota,'0');
+});
+const clock=(t,time)=>t.mock.timers.setTime(Date.parse(date+'T'+time+':00+08:00'));
+
+for (const visible of [true,false]) test('Apply keeps '+(visible?'visible':'hidden')+' releases separate until the next Daily Notify',t=>{
+  const f=fixture(t);
+  f.allocate();
+  f.publish();
+  if (!visible) f.edit((_,data)=>data.visibility[date]=false);
+  const before=f.read(), release=before.archive.at(-1);
+  const {confirmed,apply}=f.draft(rows=>rows[1].periods='2');
+  assert.equal(confirmed.blocked,'');
+  assert.equal(confirmed.reliefImpact.reopened,1);
+  assert.equal(confirmed.reliefImpact.releasedChanges,1);
+  apply();
+  const current=f.read();
+  assert.deepEqual(current.published,before.published);
+  assert.deepEqual(current.visibility,before.visibility);
+  assert.deepEqual(current.archive,before.archive);
+  assert.deepEqual(current.days[date].assignments,[]);
+  assert.equal(current.published[date][0].coverStaffId,provider);
+  assert.equal(current.published[date][0].origin,'automatic');
+  f.publish();
+  const updated=f.read();
+  assert.deepEqual(updated.archive[0],release);
+  assert.equal(updated.archive.length,2);
+  assert.equal(updated.published[date][0].coverStaffId,null);
+});
+
+test('An earlier bell does not close later lessons or release an unrelated started duty',t=>{
+  const f=fixture(t,{required:'2-4',busy:5});
+  f.peer();
+  f.publish();
+  const before=f.read();
+  clock(t,'08:01');
+  const {apply,confirmed}=f.draft(rows=>rows[1].periods='4');
+  assert.equal(confirmed.blocked,'');
+  assert.equal(confirmed.reliefImpact.reopened,1);
+  apply();
+  assert.deepEqual(f.day().assignments,before.days[date].assignments.slice(0,2));
+  assert.deepEqual(f.read().archive,before.archive);
+  assert.deepEqual(f.read().published,before.published);
+  assert.deepEqual(f.read().exchange.requests[0].retainedRows,f.ids().slice(0,2));
+  f.publish();
+  assert.deepEqual(f.read().published[date][0],before.published[date][0]);
+});
+
+test('A plan reviewed before the bell cannot change a room once that period starts',t=>{
+  const f=fixture(t);
+  f.allocate();
+  f.publish();
+  clock(t,'07:59');
+  const {confirmed,apply}=f.draft(rows=>rows[0].venue='Outdoor court');
+  assert.equal(confirmed.blocked,'');
+  assert.equal(confirmed.reliefImpact.releasedChanges,1);
+  const before=f.read();
+  clock(t,'08:00');
+  assert.match(f.call('read').blocked,/P2.*started/);
+  assert.throws(apply,/P2.*started/);
+  assert.deepEqual(f.read(),before);
+});
+
+test('A later edit can preserve the started half of an ordinary teaching block',t=>{
+  const f=fixture(t,{required:5,busy:'2-3'});
+  clock(t,'08:01');
+  const {apply,confirmed}=f.draft(rows=>rows[1].periods='2');
+  assert.equal(confirmed.blocked,'');
+  apply();
+  assert.equal(f.day().lessons[1].periods,'2');
+  const bad=f.draft(rows=>rows[1].periods='3');
+  assert.match(bad.confirmed.blocked,/P2.*started/);
+  assert.throws(bad.apply,/P2.*started/);
+});
+test('Revised bells cannot retime an earlier issued teacher duty through Apply',t=>{
+  const f=fixture(t);
+  f.allocate();
+  f.publish();
+  const settings=preferences(f.sql);
+  settings.timing.periodStarts[2]='08:05';
+  savePreferences(f.sql,settings);
+  const {confirmed,apply}=f.draft();
+  assert.match(confirmed.blocked,/P2.*published duty times/);
+  assert.throws(apply,/P2.*published duty times/);
+});
+
+test('A started period stays fixed on the earlier applied bell without a release',t=>{
+  const f=fixture(t,{stapler:true});
+  const settings=preferences(f.sql);
+  settings.timing.periodStarts[2]='08:05';
+  savePreferences(f.sql,settings);
+  clock(t,'08:01');
+  const {confirmed,apply}=f.draft(rows=>rows[0].venue='Changed room');
+  assert.match(confirmed.blocked,/P[12].*started/);
+  assert.throws(apply,/P[12].*started/);
+});
+
+test('The unchanged duty keeps its issued charge when a later availability report arrives',t=>{
+  const f=fixture(t);
+  f.allocate();
+  f.publish();
+  const previous=f.read();
+  f.report();
+  clock(t,'08:01');
+  const {confirmed,apply}=f.draft(rows=>rows[1].venue='Updated room');
+  assert.equal(confirmed.blocked,'');
+  apply();
+  assert.deepEqual(f.day().assignments,previous.days[date].assignments);
+  assert.deepEqual(f.read().published,previous.published);
+  assert.equal(f.day().lessons[1].venue,'Updated room');
 });
