@@ -32,6 +32,60 @@ async function open(page,file,options=context) {
   await page.getByLabel('Recovery JSON').setInputFiles({name:'day.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(file))});
 }
 
+for (const pit of [false,true]) test('Import shows changed reset periods even when the recess position is unchanged · '+pit,async({page})=>{
+  const recess={id:'r',recess:true,periods:'6',defaultPeriods:'5',subject:'Recess',
+    className:'4A',venue:'',teachers:[],suspended:false,...(pit?{pit:true}:{})};
+  const current={...context,lessons:[...context.lessons,recess],canConfigure:true};
+  const file=nativePlan({...current,lessons:[...context.lessons,{...recess,defaultPeriods:'7'}]});
+  await open(page,file,current);
+  await expect(page.getByText('4A · Reset recesses · P5 → P7',{exact:true})).toBeVisible();
+  await page.getByText('Review incoming lessons').click();
+  const row=page.locator('ol li').filter({hasText:'Recess'});
+  await expect(row).toContainText('Reset to P7');
+  if (pit) await expect(row).toContainText('Card Pit');
+  await page.getByRole('button',{name:'Cancel'}).click();
+  await expect(page.locator('output')).toBeEmpty();
+});
+
+test('Import distinguishes a lost displaced lesson link from changed file identifiers',async({page})=>{
+  const cover={...context.lessons[0],periods:'1',teachers:['p1'],coverFor:['p0'],
+    coverRefs:[{period:1,displaced:'pit'}]};
+  const parked={...context.lessons[0],id:'pit',periods:'1',subject:'Art',className:'4B',teachers:['p1'],pit:true};
+  const current={...context,lessons:[cover,parked],canConfigure:true};
+  const file=ref=>nativePlan({...current,lessons:[{...cover,id:'next',
+    coverRefs:ref?[{period:1,displaced:'renumbered'}]:undefined},{...parked,id:'renumbered'}]});
+  await open(page,file(true),current);
+  await expect(page.getByText('Review incoming lessons')).toBeVisible();
+  await expect(page.getByText('Relief links and recess defaults')).toHaveCount(0);
+  await page.getByLabel('Recovery JSON').setInputFiles({name:'unlinked.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify(file(false)))});
+  await expect(page.getByText('Relief links and recess defaults')).toBeVisible();
+  const warning=page.getByText(/Removed link · Two covering One/);
+  await expect(warning).toContainText('P1');
+  await expect(warning).toContainText('Math · 4A');
+  await expect(warning).toContainText('Card Pit · Art · 4B');
+  await expect(page.getByText(/without its link stays in Card Pit/)).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('renumbered');
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button',{name:'Replace draft'}).click();
+  const rows=JSON.parse(await page.locator('output').textContent());
+  expect(rows.find(r=>r.coverFor).coverRefs).toBeUndefined();
+  expect(rows.find(r=>r.subject==='Art').pit).toBe(true);
+});
+
+test('Import describes a new link to the original period without exposing file keys',async({page})=>{
+  const original={...context.lessons[0],id:'private_key',periods:'1'};
+  const cover={...original,id:'cover',periods:'4',teachers:['p1'],coverFor:['p0']};
+  const current={...context,lessons:[original,cover],canConfigure:true};
+  const linked={...cover,coverRefs:[{period:1,original:original.id}]};
+  await open(page,nativePlan({...current,lessons:[original,linked]}),current);
+  const addition=page.getByText(/New link · Two covering One/);
+  await expect(addition).toContainText('P4 · Math · 4A');
+  await expect(addition).toContainText('Original lesson · Math · 4A · Hall · P1');
+  await expect(page.locator('body')).not.toContainText('private_key');
+  await expect(page.getByRole('button',{name:'Replace draft'})).toBeDisabled();
+});
+
 test('Review relief locally, invalidate previous consent and reassign one period',async({page})=>{
   const file=classicPlan(context);
   file.reliefAbsences=[{teacher:'One',periods:[1],reason:'Private medical text',assignments:{1:'Two'}}];

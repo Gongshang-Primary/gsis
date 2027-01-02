@@ -184,3 +184,7 @@ Save the HTML copy or the local JSON to keep this information. The file cannot c
 ## Check current absences while planning
 
 A plan manager can select **Refresh absences** for the open date. If you edit while the check runs, check again when prompted. **Reported absent** marks the verified school period. Moving a lesson or using Undo does not move the absence. The latest check follows you between the grids and Plan management. If verification fails, select **Retry absences**. An unverified period gives no evidence of availability.
+
+## Before replacing a plan from JSON
+
+Check **Relief links and recess defaults**. A recess can stay at the same time but reset to a different period later. Check the period on each side of the arrow. When you remove a relief link, restoring the original teacher may leave a displaced lesson in Card Pit. Check the cover and the linked lesson. Cancel if the proposed changes are unintended.
