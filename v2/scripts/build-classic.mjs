@@ -95,7 +95,7 @@ function workspace(source,bridge) {
     "+(individual.get(key)||'')+cards.map(t=>tileHtml(s,t)).join('')+old.map(t=>tileHtml(s,t,true)).join('')");
   // Row order belongs to the view. The editor model and its tile IDs stay unchanged.
   replace("const rows=type==='teacher'?people(s):s.plan.classes.map((row,index)=>({row,index})).sort((a,b)=>(a.row.level||7)-(b.row.level||7)||(groupByClass.get(a.row.id)?.order??groups.length)-(groupByClass.get(b.row.id)?.order??groups.length)||a.index-b.index).map(x=>x.row).filter",
-    "const rows=type==='teacher'?s.ctx.displayRows(type,people(s)):s.ctx.displayRows(type,s.plan.classes).filter");
+    "const rows=type==='teacher'?s.ctx.displayRows(type,people(s)):s.ctx.displayRows(type,s.plan.classes,s.plan.tiles).filter");
   replace("for(const group of groups)group.visibleRows=rows.filter(row=>group.classIds.includes(idOf(row)));",
     "const tgRows=displayGroups(rows,groups,idOf);");
   replace("ids=t=>type==='teacher'?[t.teacherId]:t.classIds;",
