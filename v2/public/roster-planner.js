@@ -112,6 +112,25 @@ function confirmCover(row, staff, assign) {
   dialog.show();
 }
 
+function candidateStrip(person,times) {
+  const slots = el('div', null, 'ops-candidate-day');
+  slots.style.setProperty('--ops-periods', times.length);
+  for (const p of times) {
+    const slot = el('div', null, 'ops-candidate-period');
+    slot.append(el('b', p));
+    if (person.absent.has(p)) {
+      slot.classList.add('absent');
+      slot.append(el('span', 'Absent', 'ops-cell-absence'));
+    }
+    const lesson = person.relief.get(p) || person.lessons.get(p);
+    lessonText(slot, lesson);
+    if (person.relief.has(p)) slot.append(el('small', 'Relief'));
+    else if (lesson?.suspended) slot.append(el('small', 'Suspended'));
+    slots.append(slot);
+  }
+  return slots;
+}
+
 function candidateCard(person, row, times, balance, tier, eligible, assign, rank) {
   const card = el('article', null, 'ops-work-card');
   const head = el('div', null, 'ops-work-head');
@@ -122,7 +141,7 @@ function candidateCard(person, row, times, balance, tier, eligible, assign, rank
     el('strong', person.name),
     el(
       'span',
-      rank ? loadText(rank.before,rank.daily) : count +
+      rank ? 'Before · '+loadText(rank.before,rank.daily) : count +
         relief +
         ' periods today · ' +
         relief +
@@ -137,47 +156,40 @@ function candidateCard(person, row, times, balance, tier, eligible, assign, rank
       [rank.why,'After choice',loadText(rank.after,rank.daily),warning].filter(Boolean).join(' · ');
     head.append(el('span',forecast,rank.unavailable?'ops-blocked':warning?'ops-limit':'ops-forecast'));
   }
-  const slots = el('div', null, 'ops-candidate-day');
-  slots.style.setProperty('--ops-periods', times.length);
-  for (const p of times) {
-    const slot = el('div', null, 'ops-candidate-period');
-    slot.append(el('b', p));
-    if (person.absent.has(p)) {
-      slot.classList.add('absent');
-      slot.append(el('span', 'Absent', 'ops-cell-absence'));
-    }
-    const lesson = person.relief.get(p) || person.lessons.get(p);
-    lessonText(slot, lesson);
-    if (person.relief.has(p)) slot.append(el('small', 'Relief'));
-    else if (lesson?.suspended) slot.append(el('small', 'Suspended'));
-    if (p === row.period) {
-      slot.classList.add('target');
-      const action = button(
-        eligible ? 'Assign' : 'Unavailable',
-        () => confirmCover(row, person, assign),
-        'ops-assign-button',
-      );
-      const combine = rank ? rank.combine : !eligible && lesson && !lesson.suspended && !person.absent.has(p) &&
-        !person.relief.has(p) && person.eligiblePeriods.includes(p) &&
-        combinableLesson(lesson);
-      if (combine) {
-        action.textContent = 'Combine';
-        action.onclick = () => decision(row, person, assign, 'combine', 'Combine',
-          'Teach both together with ' + (lesson.className || lesson.subject) + '. No extra relief period is charged.');
-      }
-      if (rank) {
-        const choice=combine?'combine':'assign';
-        if (!rank.unavailable) action.dataset.pick=choice+':'+person.id;
-        action.onclick=()=>assign.direct(row,choice,person,rank);
-      }
-      action.disabled = !eligible && !combine;
-      action.setAttribute('aria-label', action.textContent + ' ' + person.name + ' for P' + p);
-      slot.append(action);
-    }
-    slots.append(slot);
+  // The dated model owns each teacher's lesson strip. On a period switch
+  // move only the action and target highlight. A receipt replaces the model.
+  const slots=rank ? (person.strip ??= candidateStrip(person,times)) : candidateStrip(person,times);
+  const previous=slots.querySelector('.target');
+  if (previous) {
+    previous.classList.remove('target');
+    previous.querySelector('button')?.remove();
   }
+  const p=row.period,slot=slots.children[times.indexOf(p)];
+  const lesson=person.relief.get(p) || person.lessons.get(p);
+  slot.classList.add('target');
+  const action = button(
+    eligible ? 'Assign' : 'Unavailable',
+    () => confirmCover(row, person, assign),
+    'ops-assign-button',
+  );
+  const combine = rank ? rank.combine : !eligible && lesson && !lesson.suspended && !person.absent.has(p) &&
+    !person.relief.has(p) && person.eligiblePeriods.includes(p) &&
+    combinableLesson(lesson);
+  if (combine) {
+    action.textContent = 'Combine';
+    action.onclick = () => decision(row, person, assign, 'combine', 'Combine',
+      'Teach both together with ' + (lesson.className || lesson.subject) + '. No extra relief period is charged.');
+  }
+  if (rank) {
+    const choice=combine?'combine':'assign';
+    if (!rank.unavailable) action.dataset.pick=choice+':'+person.id;
+    action.onclick=()=>assign.direct(row,choice,person,rank);
+  }
+  action.disabled = !eligible && !combine;
+  action.setAttribute('aria-label', action.textContent + ' ' + person.name + ' for P' + p);
+  slot.append(action);
   card.append(head, slots);
-  installTableScroll(card, slots, null);
+  if (!rank) installTableScroll(card, slots, null);
   return card;
 }
 
@@ -191,6 +203,12 @@ function candidates(day, schedule, model, row, assign) {
   label.append(search);
   header.append(el('h3', 'Assign Teacher · P' + row.period), label);
   const list = el('div', null, 'ops-candidate-scroll');
+  const grid=assign.direct ? el('div',null,'ops-candidate-grid') : list;
+  if (grid!==list) {
+    list.classList.add('shared-periods');
+    grid.style.setProperty('--ops-periods',model.times.length);
+    list.append(grid);
+  }
   const quick = el('div', null, 'ops-top-candidates');
   const picks = el('div');
   quick.append(el('strong', assign.direct?'Top available choices':'Available by tier'), picks);
@@ -203,7 +221,7 @@ function candidates(day, schedule, model, row, assign) {
     const count = el('small');
     heading.append(count);
     section.append(heading);
-    list.append(section);
+    grid.append(section);
     const entry={ section,count,cards:[],layer,title };
     groups.push(entry);
     return entry;
@@ -272,10 +290,28 @@ function candidates(day, schedule, model, row, assign) {
     quick.hidden = !picks.childElementCount;
     empty.hidden = total > 0;
   }
+  // One horizontal viewport keeps every row on the same period, even
+  // after rotating a phone or clearing a search with no matches.
+  function align() {
+    const first=grid.querySelector('.ops-work-card:not([hidden]) .target');
+    if (!first || list.scrollWidth<=list.clientWidth) return;
+    const slot=first.getBoundingClientRect(),box=list.getBoundingClientRect();
+    list.scrollLeft+=slot.left-box.left-(list.clientWidth-slot.width)/2;
+  }
+  if (assign.direct) {
+    installTableScroll(list,grid,null);
+    const resize=new ResizeObserver(()=>{
+      if (!list.isConnected) return resize.disconnect();
+      align();
+    });
+    resize.observe(list);
+    resize.observe(grid);
+  }
   search.oninput = () => {
     filter();
     assign.repaint?.();
     list.scrollTop = 0;
+    if (assign.direct) align();
   };
   filter();
   return panel;
@@ -634,7 +670,7 @@ export function planner({ ui, day, rows, reportColumns, schedule, state = {}, as
       // Every candidate has the same timetable grid. Read its geometry once,
       // then bring the target slot into view without moving the page.
       const first = detail.querySelector('.ops-work-card');
-      if (first && first.scrollWidth > first.clientWidth) {
+      if (first && !live && first.scrollWidth > first.clientWidth) {
         const slot = first.querySelector('.target');
         const offset = slot.offsetLeft - first.offsetLeft - (first.clientWidth - slot.offsetWidth) / 2;
         for (const card of detail.querySelectorAll('.ops-work-card')) card.scrollLeft = offset;

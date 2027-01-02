@@ -160,8 +160,16 @@ test('Duty edits share a lock across teacher and class views and save only the f
     await pick('B').click();
     await expect(a.locator('.roster-cell-status')).toContainText('R -1 below zero');
     expect(writes).toEqual([]);
-    await a.locator('.ops-day-period').filter({hasText:'P2'}).click();
+    const next=a.locator('.ops-day-period').filter({hasText:'P2'});
+    await next.scrollIntoViewIfNeeded();
+    const bounds=await next.boundingBox();
+    await a.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+    await a.mouse.down();
+    await expect(next).toBeFocused();
+    expect(writes).toHaveLength(0);
+    await a.mouse.up();
     await expect(card).toContainText('Teacher B');
+    await expect(next).toHaveAttribute('aria-pressed','true');
     await expect(card).not.toHaveAttribute('data-editor');
     await expect(a.locator('.roster-cell-status')).toContainText('Duty saved');
     expect(writes).toHaveLength(1);

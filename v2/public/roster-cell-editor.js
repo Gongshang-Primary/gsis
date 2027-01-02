@@ -127,16 +127,31 @@ export function cellEditor(cells,date,root,area,changed) {
   function unload(event) {
     if (active || writing || cells.uncertain()) event.preventDefault();
   }
-  document.addEventListener('pointerdown',leave,true);
-  document.addEventListener('focusin',leave,true);
+  // A press can last longer than a round trip. Finishing on pointerdown
+  // or its focus event could remove the next button before its click.
+  let pointer;
+  function press(event) { if (event.isPrimary) pointer=event.pointerId; }
+  function lift(event) { if (pointer===event.pointerId) pointer=undefined; }
+  function focus(event) {
+    // A tap can generate the compatibility mouse focus after pointerup.
+    if (pointer===undefined && !event.sourceCapabilities?.firesTouchEvents) leave(event);
+  }
+  document.addEventListener('pointerdown',press,true);
+  document.addEventListener('pointerup',lift,true);
+  document.addEventListener('pointercancel',lift,true);
+  document.addEventListener('click',leave);
+  document.addEventListener('focusin',focus,true);
   document.addEventListener('keydown',key,true);
   window.addEventListener('beforeunload',unload);
   tell(cells.uncertain()?'Check the last decision before continuing.':'');
   function close() {
     closed=true;
     observer.close();
-    document.removeEventListener('pointerdown',leave,true);
-    document.removeEventListener('focusin',leave,true);
+    document.removeEventListener('pointerdown',press,true);
+    document.removeEventListener('pointerup',lift,true);
+    document.removeEventListener('pointercancel',lift,true);
+    document.removeEventListener('click',leave);
+    document.removeEventListener('focusin',focus,true);
     document.removeEventListener('keydown',key,true);
     window.removeEventListener('beforeunload',unload);
   }
