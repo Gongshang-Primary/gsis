@@ -2,6 +2,32 @@
 main { padding:8px 14px; }
 .planner-grid .planner-tile strong { overflow-wrap:anywhere; }
 [data-stapler-app] { min-width:0; }
+.planner-jumps { display:none; }
+@media (max-width:760px), (max-height:540px) {
+  .planner-jumps {
+    position:sticky;
+    top:0;
+    z-index:20;
+    display:flex;
+    gap:1px;
+    padding:3px;
+    background:#25394b;
+  }
+  .planner-jumps button {
+    flex:1 1 auto;
+    min-height:42px;
+    padding:5px 4px;
+    font-size:13px;
+    color:#fff;
+    background:#33536e;
+    border:0;
+    border-radius:3px;
+  }
+  .planner-jumps button:enabled:hover { background:#1e609f; }
+  .planner-jumps button:focus-visible { outline:2px solid white; outline-offset:-4px; }
+  [data-pane] { scroll-margin-top:51px; }
+  [data-pane]:focus-visible { outline:2px solid #116ac4; outline-offset:-2px; }
+}
 [data-selected-card] { font-weight:600; color:#234862; overflow-wrap:anywhere; }
 [data-stapler-message]:empty { display:none; }
 [data-stapler-message]:not(:empty) { margin:5px 0; }

@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 275, 280 and 282 · Original STAPLER navigation and relief review · 2 January 2027 SGT
+
+Model: Codex. [STAPLER review](../docs/coordination/tasks/v2-stapler-navigation-422.md) covers small screens, slow preview downloads and officer checks when a restored lesson receives a new card link. Test with synthetic plans only. Legacy Roster remains official.
+
 ## SRC 271, 275 and 282 · Calendar week and Statistics · 2 January 2027 SGT
 
 Model: Codex. [Weekly and historical review](../docs/coordination/tasks/v2-roster-week-421.md) preserves an authorised Monday to Friday view under an applied STAPLER comparison without a linked import. Record numbers distinguish teachers in one report. Unknown periods count separately, including in Excel. Synthetic evidence covers the original Classic outputs. Official archive checks and signed in examples of a populated plan are still open.

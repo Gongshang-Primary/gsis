@@ -109,6 +109,10 @@ Each link leads to the implementation at the inspected revision. Dynamic control
 
 ## Reviewing an original STAPLER plan
 
+On small screens, Teachers, Classes and Pit jump to the corresponding original pane. Controls returns to the heading. These shortcuts do not change visible views or move cards. Use Cancel loading to leave a stalled editor download.
+
+In the officer comparison, a uniquely matched replacement with identical lesson details and identical teacher identities appears under Changed card links. Check existing relief before applying. Ambiguous matches remain under Changes to Roster. The preview keeps the actual card identities and does not alter history.
+
 1. From Shared STAPLER, select **Preview STAPLER** on a saved date. Inspect both grids, the Card Pit, filters, period headings, starting day differences and any permitted absence markers. Refresh online records and close the preview. Preview excludes unsaved cards and takes no editing lock.
 2. For a synthetic editing date, choose **Open STAPLER**. Check the date and lock. A changed school clock requires a fresh review. Move a card by keyboard, click or drag. Compare its original period, undo, redo, leave for Plan management and reopen the local draft.
 3. Apply a change to a period. Class POV includes cards with a class. Teacher POV also includes classless lessons and standalone groups. Search does not limit the operation. Check the scope and select **Preview changes** before applying. Inspect the new and unchanged counts.
