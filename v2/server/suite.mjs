@@ -403,7 +403,8 @@ export class Suite {
     if (app === 'roster' && action === 'timetable' && body?.daily===true && body.type==='mine')
       return dailyTimetable(this.sql,user,body.date,body.teacher,revision);
     if (app === 'roster' && action === 'timetable' && body)
-      return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) : operationalTimetable(this.sql,body.date);
+      return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) :
+        operationalTimetable(this.sql,body.date,body.meeting===true);
     if (app === 'roster' && action === 'stapler' && body)
       return stapler(this.sql,user,body,revision);
     if (app === 'roster' && action === 'personal-history')

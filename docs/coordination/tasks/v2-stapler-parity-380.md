@@ -223,3 +223,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · STAPLER choice evidence
 
 [Check STAPLER contacts independently from lock timestamps](v2-stapler-contact-evidence-493.md)
+
+### 2 January 2027 · Check availability
+
+[Restore common meeting periods for staff and duty officers](v2-common-free-494.md)

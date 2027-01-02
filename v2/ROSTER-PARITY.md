@@ -1,5 +1,9 @@
 # Roster feature comparison
 
+## Meeting or lunch · Q226 and SRC 311 to 313
+
+Classic's common period check is the default for all staff. V2 checks the dated timetable, absences, pending colleague commitments, working and issued cover and explicit restrictions in one service. It returns only period status by visible timetable alias. A blue gap requires confirmation. The separate duty view handles allocation rules. See [service checks](tests/roster-meeting.test.mjs) and [role checks](tests/roster-staff-baseline.spec.js). Live verification remains open.
+
 ## Applied day visibility · SRC 296 and 298
 
 Apply stores an immutable dated view in the same transaction as the working timetable and venue checks. Every authorised Roster user can see that view immediately. Personal comparisons also require the verified account link from Apply. A subsequent draft or confirmation cannot replace the view. Daily Notify controls relief separately. Older dates without an applied snapshot retain their existing publication rules. No backfill or retroactive release.

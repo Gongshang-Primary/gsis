@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {appliedFixture} from './roster-personal-applied.mjs';
 import {monday,user} from './roster-personal-fixture.mjs';
-import {publishedTimetable,saveTimetable} from '../server/roster-public-timetable.mjs';
+import {operationalTimetable,publishedTimetable,saveAppliedTimetable,saveTimetable} from '../server/roster-public-timetable.mjs';
+import {defaultPeriodStarts} from '../server/wa-roster.mjs';
 import {writeRoster} from '../server/suite-roster-storage.mjs';
 
 // Keep the original publication-only regression cases for installations
@@ -11,10 +12,37 @@ function school(t,options,legacy=true) {
   const f=appliedFixture();
   t.after(()=>f.db.close());
   const result={...f,...f.publish(options)};
-  if (legacy) f.db.exec('DROP TABLE stapler_grid_accounts; DROP TABLE stapler_grid');
+  if (legacy) f.db.exec('DROP TABLE stapler_grid_accounts; DROP TABLE stapler_grid; DROP TABLE stapler_grid_required');
   return result;
 }
 const subjects=row=>row.cells.slice(0,6).map(c=>c[0]);
+
+for (const releaseRelief of [true,false]) test('Older Apply stays independent of a new date with release '+releaseRelief,t=>{
+  const {sql,read,data}=school(t,{starter:'working',releaseRelief});
+  function check(){
+    const general=operationalTimetable(sql,monday,true);
+    assert.deepEqual(general.day,publishedTimetable(sql,monday).day);
+    assert.equal(read().daily.linked,releaseRelief);
+    if (!releaseRelief) return assert.equal(general.day,null);
+    const lesson=general.day.lessons.find(row=>row.periods==='3');
+    assert.equal(lesson.subject,'Drama');
+    assert.equal(read().daily.modified.cells[3][0],'Drama');
+    assert.deepEqual(general.meeting[lesson.teachers[0]].free,[4,5,6,7,8,9,10,11,12,13,14,15,16]);
+  }
+  check();
+  const date='2027-01-05';
+  saveAppliedTimetable(sql,{...data.days[monday],date,staplerDate:date},3,
+    Array.from({length:17},(_,p)=>defaultPeriodStarts[p]));
+  check();
+});
+
+test('A missing modern Apply snapshot cannot reopen an earlier release or import',t=>{
+  const {sql,read,db}=school(t,{starter:'working'},false);
+  db.exec('DELETE FROM stapler_grid; DELETE FROM stapler_grid_accounts');
+  assert.equal(operationalTimetable(sql,monday,true).day,null);
+  assert.equal(publishedTimetable(sql,monday).day,null);
+  assert.equal(read().daily.linked,false);
+});
 
 for(const mode of ['end and start','whole period','after publication']) test('Apply freezes its own timetable before the release clock changes · '+mode,t=>{
   const {read,db,data,sql}=school(t,{mode,move:false,starter:'working'},false);
@@ -168,4 +196,18 @@ for (const path of ['$.baseline.lessons','$.baseline.lessons[0].teachers']) test
   assert.equal(daily.baselineSource,undefined);
   assert.equal(daily.baselineKnown,false);
   assert.deepEqual(daily.modified,before.modified);
+});
+test('meeting hours use frozen bells and block overlap with a later absence',t=>{
+  const {sql,data}=school(t,{mode:'whole period',move:false},false);
+  const day=data.days[monday];
+  const person=day.staff[1];
+  // P5 now starts at the former P6 bell. An absence for P5 blocks both.
+  day.absences=[{id:'away',staff:day.staff[0].id,periods:'5',note:'private'}];
+  writeRoster(sql,data);
+  const {meeting,periodTimes,day:grid}=operationalTimetable(sql,monday,true);
+  assert.equal(periodTimes[1],'07:30 to 08:00');
+  const match=grid.staff.find(row=>row.name===day.staff[0].name);
+  assert.deepEqual(meeting[match.id].busy,[5,6]);
+  assert.deepEqual(meeting[match.id].free,[]);
+  assert.deepEqual(meeting[grid.staff.find(row=>row.name===person.name).id].free,[]);
 });

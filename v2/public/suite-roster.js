@@ -137,7 +137,7 @@ export function mount(root, ctx) {
   }
   const plannerState = {};
   const statisticsState = {};
-  let meetingMode=false;
+  let meetingMode=true;
   let ui = panel(root, ctx.user.email);
   const data = () => {
     const { absenceCalendar: ignored, ...roster } = ctx.data;
@@ -1133,7 +1133,7 @@ export function mount(root, ctx) {
     target.tools.append(status);
     ctx.status('Checking the timetable · '+requested);
     try {
-      const result=await ctx.readTimetable(requested);
+      const result=await ctx.readTimetable(requested,screen==='Capacity');
       if (destroyed || target!==ui || date!==requested || tab!==screen || !status.isConnected) return;
       if (!result.day || result.day.date!==requested || (!result.day.lessons?.length &&
           (screen==='Capacity' || !ctx.teacherPattern))) {
@@ -1146,11 +1146,10 @@ export function mount(root, ctx) {
       status.textContent=result.appliedVersion ? 'Applied suspended timetable · v'+result.appliedVersion+' · '+requested :
         baseline ? 'Baseline timetable · '+requested :
         (result.day.lessons?.length ? 'Published lessons · ' : 'Published timetable · No lessons on ')+requested;
-      const reader=result.appliedVersion ? {...ctx,selectionOwner:ctx,appliedVersion:result.appliedVersion,
-        periodStarts:result.periodTimes.map(time=>time.split(' to ')[0])} : baseline ?
-        {...ctx,selectionOwner:ctx,baselineTimetable:true} : ctx;
+      const reader={...ctx,selectionOwner:ctx,appliedVersion:result.appliedVersion,baselineTimetable:baseline,
+        periodStarts:result.periodTimes?.map(time=>time.split(' to ')[0]) ?? ctx.periodStarts};
       ctx.status(status.textContent);
-      if (screen==='Capacity') meetingAvailability(target,result.day,{ctx:reader,refresh:()=>render()});
+      if (screen==='Capacity') meetingAvailability(target,result.day,{ctx:reader,meeting:result.meeting,refresh:()=>render()});
       else timetable({ui:target,day:result.day,ctx:reader,go,readOnly:true});
     } catch (e) {
       if (!status.isConnected) return;
@@ -1238,6 +1237,7 @@ export function mount(root, ctx) {
   }
   async function go(key) {
     if (!leaveReport()) return;
+    if (key==='Capacity') meetingMode=true;
     ctx.cancelRosterOpen?.();
     if (ctx.brief && (!(await prepare(key,date)) || destroyed)) return;
     if (key === 'Download') return downloadStapler(ctx, dayAt(), canPublish());
@@ -1379,7 +1379,14 @@ export function mount(root, ctx) {
       }).catch(error=>{ if (!destroyed && ui === host) ctx.status(error.message); });
       return;
     }
-    if (!offline && viewer && ['Timetable','Capacity'].includes(tab)) return staffTimetable(ui,date,tab);
+    if (tab==='Capacity' && !viewer) {
+      ui.tools.append(button(meetingMode?'Check relief eligibility':'Find meeting time',()=>{
+        meetingMode=!meetingMode;
+        render();
+      }));
+    }
+    if (!offline && ((viewer && tab==='Timetable') || (tab==='Capacity' && (viewer || meetingMode))))
+      return staffTimetable(ui,date,tab);
     if (!offline && tab === 'Timetable') return timetable({ ui, day, ctx, go });
     if (tab === 'Lessons') return editRows('lessons');
     if (!offline && tab === 'Lesson cover')
@@ -1754,10 +1761,6 @@ export function mount(root, ctx) {
       return;
     }
     if (tab === 'Capacity') {
-      ui.tools.append(button(meetingMode?'Check relief eligibility':'Find meeting time',()=>{
-        meetingMode=!meetingMode;
-        render();
-      }));
       const options = {ctx, refresh: () => render()};
       if (meetingMode) return meetingAvailability(ui, planning, {...options, snapshot:s});
       const cap = inspectCapacity(s, day.policy, availabilityPeriods(planning, ctx.periodStarts));

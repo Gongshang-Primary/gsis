@@ -1,5 +1,12 @@
 # Roster release acceptance
 
+## Common meeting and lunch periods · SRC 311 to 313
+
+1. Use the same date and three teachers as a teacher, administrator and duty officer. Check identical rows and CSV with blank R and no saved hours. A common gap needs confirmation. Only explicit hours without conflicts permit All free.
+2. Report one absence, reserve a second teacher for a colleague, and assign the third cover. Confirm each period shows unavailable without any reason or private identifier. Withdraw the request and refresh. Check expired results, date changes, different school bells and a full day off.
+3. Open a date applied before independent snapshots. Only the visible suspended publication can supply its lessons. Apply a separate date and repeat. Remove a modern grid and its links in a disposable backup. Verify readers and recovery reject the missing grid.
+4. On duty, choose **Check relief eligibility** for allocation checks. Test procedures below that start in relief mode refer to this explicit choice.
+
 ## Applied timetable and relief release · SRC 296 and 298
 
 1. Save a private plan as version 1. Confirm as version 2. Verify the working day and normal teacher timetable stay unchanged. A sponsored planner cannot apply.
@@ -17,8 +24,8 @@
 
 ## Missing relief inputs · 2 January 2027 SGT
 
-1. Import a synthetic baseline with no authorised working periods and blank weekly R. Check availability must identify both counts. Teaching gaps alone are insufficient. Confirm a verified zero never appears as missing.
-2. In Find meeting time select two teachers and compare the full check with Show lesson gaps only. A shared lesson gap can overlap an absence. Check all conflicts must restore the full check. On expiry, discard working eligibility and hide the input summary.
+1. Import a synthetic baseline with no authorised working periods and blank weekly R. Check relief eligibility must identify both counts. Teaching gaps alone are insufficient. Confirm a verified zero never appears as missing.
+2. In Find meeting time select two teachers and verify a reported absence rules out a common period. On expiry, discard working eligibility and hide the input summary.
 3. Use Review staff periods and Review relief calculations without applying changes. Verify the selected date stays fixed. Public timetable readers must not see working inputs. Own arrangements use separate rules and Contacts links.
 
 ## Find a suspension date · 2 January 2027 SGT
