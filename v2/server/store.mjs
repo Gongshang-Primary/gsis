@@ -1,4 +1,4 @@
-import { startContacts, setupPull, pullStatus, pullReview, pullReplay, preparePull } from './contact-pull.mjs';
+import { linkedStaff, startContacts, setupPull, pullStatus, pullReview, pullReplay, preparePull } from './contact-pull.mjs';
 import { setupContactsSource } from './contacts-source.mjs';
 import { readerState } from './deploy-reader.mjs';
 import { setupPublications, publicationRequest, checkPublication, recordPublication } from './publication.mjs';
@@ -533,6 +533,7 @@ export class Store {
       }
       case 'link-teacher':
         detail = linkTeacher(this.sql, plan, published, body);
+        linkedStaff(this.sql,[plan.teachers.at(-1).staffId]);
         refreshTeachers(plan, true);
         break;
       case 'pull-contacts': {

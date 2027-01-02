@@ -164,3 +164,33 @@ test('Only an administrator with a saved draft can start a complete pull',async(
   await page.evaluate(()=>{window.ctx.user.role='power'; window.sheetView.update();});
   await expect(pull).toHaveCount(0);
 });
+test('The admin sees a promotion, preferred name history and the new teacher before saving',async({page})=>{
+  await loadTeachers(page);
+  await page.evaluate(()=>{
+    window.ctx.request=async()=>({source:{epoch:'source',revision:3},revision:1,draftOnly:1,unlinked:0,rows:[
+      {id:'Alpha',name:'Alpha',sourceName:'Alpha',preferred:'New',previous:'Earlier',incoming:'New',
+        fields:[{key:'appointmentId',saved:'SH',incoming:'HOD',manual:false,choice:''}]},
+      {id:'Beta',name:'Beta',sourceName:'Beta',preferred:'',incoming:'',newTeacher:true,fields:[]}
+    ]});
+    window.ctx.mutate=async(op,body)=>{
+      window.calls.push([op,body]);
+      return {pullReceipt:{plan:'plan',source:3,revision:2,matched:1,draftOnly:1,saved:Date.now()}};
+    };
+  });
+  await page.getByRole('button',{name:'Pull latest Contacts'}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toContainText('1 matched');
+  await expect(dialog).toContainText('1 only in draft');
+  await expect(dialog).toContainText('Previous preferred name · Earlier');
+  const select=dialog.getByLabel('Alpha · Appointment');
+  await expect(select).toContainText('Keep draft · SH');
+  await expect(select).toContainText('Use Contacts · HOD');
+  await select.selectOption('contacts');
+  await dialog.getByLabel('Beta · Preferred Name').fill('New teacher');
+  await dialog.getByRole('button',{name:'Save pull to draft'}).click();
+  await expect(dialog).toHaveCount(0);
+  const [[op,{decisions}]]=await page.evaluate(()=>window.calls);
+  expect(op).toBe('pull-contacts');
+  expect(decisions[0].fields).toEqual({appointmentId:'contacts'});
+  expect(decisions[1].preferred).toBe('New teacher');
+});

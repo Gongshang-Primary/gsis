@@ -367,3 +367,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Contacts publication
 
 [Require a verified Contacts comparison before publishing a plan or edition](v2-deploy-contacts-gate-529.md)
+
+### 3 January 2027 · Directory identity
+
+[Keep inactive Contacts out of messages and compare appointments in Deploy](v2-deploy-contacts-identity-530.md)
