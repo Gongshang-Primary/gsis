@@ -1597,7 +1597,9 @@ export function mount(root, ctx) {
       if (people.length) {
         const notice=el('details');
         notice.append(el('summary','Unavailable for new relief ('+people.length+')'),
-          el('p','Check the published staff classification and current Contacts status. Changing weekly R or available hours does not change this rule.'),
+          el('p',offline ?
+            'This file keeps the staff restrictions from download. For current eligibility, download a fresh copy from Roster.' :
+            'Check the published staff classification and current Contacts status. Changing weekly R or available hours does not change this rule.'),
           el('p',people.map(p=>p.name).join(', ')));
         ui.tools.append(notice);
       }

@@ -174,3 +174,9 @@ Keep the Google archive, newer official Roster dates and V2 publications separat
 Use **Undo** or **Redo** for each change while the grids are open. If Undo returns to the saved revision, you can review a published link again without saving a duplicate. On a new plan, save the first revision before confirming.
 
 If you opened a local draft, Undo keeps the changes you brought into the planner. On returning to **Plan management**, you can undo the unsaved changes from one visit together. A new edit replaces any earlier Redo choice. Saving online starts a fresh history.
+
+## Staff eligibility in Roster V2 offline
+
+Choose **Download STAPLER**, then **Roster V2 offline**. Include the selected roster only on an authorised device. In **Staff**, open **Unavailable for new relief** to check any restrictions from the download. The dated exception for a daily teacher applies only for the available periods.
+
+Save the HTML copy or the local JSON to keep this information. The file cannot check later changes in Contacts. Use a fresh download if eligibility changed or if you started with a file from before this correction. Keep any unsaved work as a separate copy. A staff spreadsheet or a new aSc timetable alone cannot establish eligibility.

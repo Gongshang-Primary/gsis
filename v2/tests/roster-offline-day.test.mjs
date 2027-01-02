@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ascDay, standaloneDay } from '../offline/day.js';
-import { emptyDay, display, schedule } from '../public/suite-roster-policy.js';
+import { emptyDay, display, schedule, run, snapshot, withReliefExclusions } from '../public/suite-roster-policy.js';
 import { staplerSnapshot } from '../public/suite-stapler.js';
 import { staplerSheets, reliefSheets } from '../public/roster-day-excel.js';
 
@@ -87,6 +87,48 @@ test('A STAPLER lesson without a baseline stays eligible in the downloaded copy 
   assert.equal(other.staplerDate,undefined);
   assert.deepEqual(display(other),[]);
   assert.equal(staplerSnapshot({...day,date:next}).data.days[next].staplerDate,undefined);
+});
+
+test('Downloaded and reopened allocation keeps Contacts exclusions and inactive staff under local IDs',()=>{
+  const day=emptyDay(date);
+  day.staff=['One','Two','Three'].map((name,i)=>({
+    id:'private'+i,name,group:'EO',available:'0-16',quota:'3',...(i===2?{active:false}:{}),
+  }));
+  day.lessons=[{id:'privateLesson',className:'1A',subject:'EL',periods:'1',teachers:['private0']}];
+  day.absences=[{id:'a',staff:'private0',periods:'1'}];
+  const ctx={reliefExclusions:['private1','anotherDate'],datedReliefOnly:[]};
+  const online=()=>withReliefExclusions(day,{blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly)});
+  const allocate=d=>run(d,'test','auto','06:00').day.assignments;
+  const copy=staplerSnapshot(day,ctx).data.days[date];
+  assert.doesNotMatch(JSON.stringify(copy),/private|anotherDate/);
+  assert.deepEqual(copy.reliefExclusions,['s0002']);
+  assert.equal(copy.staff[2].active,false);
+  const reopened=standaloneDay(JSON.parse(JSON.stringify(copy)));
+  for (const plan of [online(),copy,reopened,staplerSnapshot(reopened).data.days[date]]) {
+    assert.deepEqual(snapshot(plan).staff.map(p=>p.active),[true,false,false]);
+    assert.deepEqual(allocate(plan),[]);
+  }
+  assert.equal(day.reliefExclusions,undefined);
+  assert.equal(day.staff[1].group,'EO');
+  ctx.datedReliefOnly.push('private1');
+  Object.assign(day.staff[1],{group:'Daily ad hoc',baseline:false,available:'1',quota:''});
+  for (const plan of [online(),standaloneDay(staplerSnapshot(day,ctx).data.days[date])]) {
+    assert.deepEqual(snapshot(plan).staff.map(p=>p.active),[true,true,false]);
+    assert.deepEqual(allocate(plan).map(a=>a.staffId),[plan.staff[1].id]);
+  }
+  assert.deepEqual(allocate(reopened),[]);
+});
+
+test('Offline eligibility rejects malformed fields and ignores deleted staff when reopening a saved file',()=>{
+  const day=emptyDay(date);
+  day.staff=[{id:'s1',name:'Teacher',group:'EO',quota:'3',available:'1'}];
+  for (const reliefExclusions of ['s1',[{id:'s1'}],null]) {
+    assert.throws(()=>standaloneDay({...day,reliefExclusions}),/staff eligibility/);
+  }
+  assert.throws(()=>standaloneDay({...day,staff:[{...day.staff[0],active:'false'}]}),/staff eligibility/);
+  const reopened=standaloneDay({...day,reliefExclusions:['s1','s2','s1']});
+  assert.deepEqual(reopened.reliefExclusions,['s1']);
+  assert.equal(snapshot(reopened).staff[0].active,false);
 });
 
 test('offline relief preserves reported free periods without names of reporters, accounts or new lessons',()=>{

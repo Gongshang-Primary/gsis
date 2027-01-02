@@ -115,6 +115,8 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   const online = await browser.newPage();
   const html = await staplerTemplate();
   const ctx = fixture();
+  ctx.data.days[date].staff.push({...ctx.data.days[date].staff[1],name:'Delta',id:'secretPerson_3'});
+  ctx.reliefExclusions=['secretPerson_3'];
   ctx.data.days[date].lessons[0].venue = '</script><script>window.injected=true</script>';
   await online.route('https://roster.test/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -173,7 +175,8 @@ test('Download through Roster then edit, allocate, export and reopen without a n
       raw.match(/<script id="stapler-data" type="application\/json">(.+?)<\/script>/)[1],
     );
     assert.doesNotMatch(JSON.stringify(snapshot), /secret/);
-    assert.equal(snapshot.data.days[date].staff.length, allowed ? 3 : 0);
+    assert.equal(snapshot.data.days[date].staff.length, allowed ? 4 : 0);
+    assert.deepEqual(snapshot.data.days[date].reliefExclusions,allowed ? ['s0004'] : undefined);
   }
   const offline = await browser.newContext({ offline: true, acceptDownloads: true });
   const page = await offline.newPage();
@@ -216,7 +219,13 @@ test('Download through Roster then edit, allocate, export and reopen without a n
     assert.equal(plan.getWorksheet('Plan').getCell('C3').text, '4A · G1');
     assert.equal(plan.getWorksheet('Plan').getCell('D3').text, 'Math');
   }
+  const checkExcluded=async()=>{
+    await press(page,'Staff');
+    await page.getByText('Unavailable for new relief (1)',{exact:true}).click();
+    assert.match(await page.locator('details[open]').filter({hasText:'Unavailable for new relief'}).innerText(),/Delta/);
+  };
   await open('selected.html');
+  await checkExcluded();
   await press(page, 'Relief calculations');
   assert.match(await page.locator('tbody').innerText(), /Alpha/);
   await press(page, 'Relief');
@@ -244,6 +253,7 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   assert.equal((await readFile(await excel.path())).slice(0, 2).toString(), 'PK');
   await download(page, 'Export JSON', 'local.json');
   const savedRoster = JSON.parse(await readFile(join(dir, 'local.json'), 'utf8'));
+  assert.deepEqual(savedRoster.data.days[date].reliefExclusions,['s0004']);
   for (const days of [123, [], {}]) {
     await press(page, 'Open JSON');
     await dialog.getByLabel('Choose a local backup').setInputFiles({
@@ -301,6 +311,7 @@ test('Download through Roster then edit, allocate, export and reopen without a n
   await dialog.getByLabel('Choose a local backup').setInputFiles(join(dir, 'local.json'));
   await confirm('Open backup');
   assert.match(await page.locator('tbody tr').first().innerText(), /Gamma/);
+  await checkExcluded();
   const original = await readFile(join(dir, 'original.html'), 'utf8');
   assert.doesNotMatch(original, /secretPerson|secretDuty/);
   const wb = new ExcelJS.Workbook();
