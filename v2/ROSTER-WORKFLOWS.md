@@ -279,3 +279,9 @@ Check affected bookings in Venues. Confirm records agreement only. In Apply to R
 The V2 allocation engine version 8 takes open lessons in period and demand order, including during backfill. Changing the order of lessons in a file must not decide which class loses cover. An exchange can move a sequence of new automatic choices when each displaced period can be covered. Check the movement in Allocation log. A manual, peer, published, started or otherwise protected duty stays in place. If the check cannot complete, the exchange does not take effect.
 
 The calculation requires actual working periods and verified or estimated remaining R for regular teachers. Blank periods do not mean available. A completed search does not prove every possible combination was tried. Review remaining gaps and capacity before any release.
+
+### Duty summaries and publication
+
+Check the actual duty roster, configured school day, current templates and dispatch settings. The first evening summary for a saved teaching day can be planned at 16:00 Singapore time. The next stored day used by messaging can differ from the calendar day checked by the scheduler. A successful check can have no gaps and no automatic run. The duty summary, publication and any notices to covering teachers are separate operations.
+
+Review later changes per recipient and roster date. A new officer gets a first status. Replacing the absent teacher, accepting peer cover or moving a duty can require an update even when totals stay constant. A private note edit or a sort does not. Compare the latest recorded submission across routine evening and morning checks. An unresolved outcome stops another automatic summary for that date and recipient. The 06:29 final allocation and 06:30 outcome are separate. Check receipts before relying on delivery.

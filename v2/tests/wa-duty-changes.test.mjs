@@ -1,0 +1,358 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { Suite } from '../server/suite.mjs';
+import { emptyDay, schedule, display } from '../public/suite-roster-policy.js';
+import { rosterNotices } from '../server/wa-roster.mjs';
+import { dispatch } from '../server/wa.mjs';
+import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
+const date = '2027-01-04',
+  sunday = '2027-01-03';
+const at = (time, d = time < '12:00' ? date : sunday) => Date.parse(d + 'T' + time + ':00+08:00');
+const email = (id) => id.toLowerCase() + '@gsps.edu.sg';
+const contact = (id, i, extra = {}) => ({
+  id,
+  name: 'Test ' + id,
+  email: email(id),
+  mobile: '8000000' + i,
+  ...extra,
+});
+function setup(t) {
+  t.mock.timers.enable({ apis: ['Date'], now: at('15:59') });
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const sql = {
+    exec(q, ...args) {
+      const rows = db.prepare(q).all(...args);
+      rows.toArray = () => rows.slice();
+      return rows;
+    },
+  };
+  const env = { ADMIN_EMAILS: email('admin') + ',' + email('second'), WHATSAPP_ACCESS_TOKEN: 'synthetic' };
+  const suite = new Suite(sql, env);
+  db.exec(
+    'CREATE TABLE publications(data TEXT);CREATE TABLE contact_profiles(staff TEXT,data TEXT);UPDATE wa_settings SET enabled=1;',
+  );
+  const school = {
+    sql,
+    env,
+    suite,
+    ctx: { storage: { transactionSync: (f) => f() } },
+    async scheduleExpiry() {},
+  };
+  const contacts = ['A', 'B', 'C', 'S', 'T', 'admin', 'U'].map((id, i) => contact(id, i));
+  const sync = () => {
+    db.exec('DELETE FROM contact_profiles');
+    for (const c of contacts)
+      sql.exec(
+        'INSERT INTO contact_profiles VALUES(?,?)',
+        c.id,
+        JSON.stringify({ ...c, directoryName: c.name }),
+      );
+  };
+  sync();
+  const day = emptyDay(date);
+  day.staff = contacts
+    .slice(0, 3)
+    .map(({ id, name }) => ({ id, name, group: 'EO', available: '0-16', quota: '4' }));
+  day.lessons = [
+    { id: 'math', subject: 'Math', venue: 'Hall', className: '4A', teachers: ['A'], periods: '2-3' },
+  ];
+  day.absences = [{ id: 'away', staff: 'A', periods: '2-3', note: 'PRIVATE' }];
+  const data = {
+    days: { [date]: day },
+    published: {},
+    archive: [],
+    runs: [],
+    onDuty: { [date]: [email('S')], [sunday]: [email('T')] },
+  };
+  const save = () => writeRoster(sql, data);
+  const assign = (id, origin) => {
+    day.assignments = id ? schedule(day).demands.map((d) => ({ demandId: d.id, staffId: id, origin })) : [];
+    save();
+  };
+  assign('B', 'automatic');
+  const history = () =>
+    sql.exec('SELECT id,status,name,recipient,detail FROM wa_jobs ORDER BY rowid').slice();
+  async function tick(time, fail = false) {
+    const now = at(time);
+    t.mock.timers.setTime(now);
+    const blocked = [];
+    const jobs = rosterNotices({
+      now,
+      date,
+      contacts,
+      mode: 'scheduled',
+      nextSchoolDay: date,
+      data: readRoster(sql),
+      onBlocked: (b) => blocked.push(b),
+    });
+    const actual = [];
+    await dispatch(
+      school,
+      async (_, opts) => {
+        const m = JSON.parse(opts.body);
+        actual.push({
+          to: m.to,
+          name: m.template.name,
+          body: m.template.components[0].parameters.map((p) => p.text),
+        });
+        if (fail) throw Error('interrupted');
+        return Response.json({ messages: [{ id: crypto.randomUUID() }] });
+      },
+      now,
+    );
+    const result = {
+      time,
+      absent: day.absences.map((a) => a.staff),
+      cover: display(readRoster(sql).days[date]).map((r) => r.coverStaffId + ' ' + r.origin),
+      keys: jobs.map((j) => j.key),
+      templates: jobs.map((j) => j.templateKey),
+      actual,
+      blocked,
+      history: history().map((h) => h.status),
+    };
+    assert.doesNotMatch(JSON.stringify(actual), /PRIVATE/);
+    return result;
+  }
+  return { sql, contacts, sync, day, data, assign, tick, save, history, school };
+}
+test('Sunday handover and equal totals after peer then manual', async (t) => {
+  const f = setup(t);
+  let rows = [];
+  for (const [time, id, origin] of [
+    ['15:59'],
+    ['16:00'],
+    ['16:30'],
+    ['17:00', 'C', 'peer'],
+    ['17:30', 'B', 'manual'],
+    ['18:00'],
+  ]) {
+    if (id) f.assign(id, origin);
+    rows.push(await f.tick(time));
+  }
+  assert.deepEqual(
+    rows.map((r) => r.actual.length),
+    [0, 1, 0, 1, 1, 0],
+  );
+});
+const targets = (result) => result.actual.map((m) => m.to).sort();
+test('Recipient eligibility and duty substitution', async (t) => {
+  const f = setup(t);
+  const valid = () => assert.equal(f.data.onDuty[sunday][0], email('T'));
+  valid();
+  f.data.onDuty[date] = [email('S'), email('S'), email('missing')];
+  f.save();
+  assert.deepEqual(targets(await f.tick('16:00')), ['6580000003']);
+  f.data.onDuty[date] = [email('S'), email('T')];
+  f.save();
+  assert.deepEqual(targets(await f.tick('16:30')), ['6580000004']);
+  f.data.onDuty[date] = [];
+  f.save();
+  assert.deepEqual(targets(await f.tick('17:00')), []);
+});
+for (const why of [
+  'ambiguous mobile',
+  'ambiguous email',
+  'inactive',
+  'invalid mobile',
+  'closed',
+  'suspended',
+  'empty',
+]) {
+  test('Eligibility: ' + why, async (t) => {
+    const f = setup(t),
+      s = f.contacts[3],
+      u = f.contacts[6];
+    if (why === 'ambiguous mobile') u.mobile = s.mobile;
+    if (why === 'ambiguous email') u.email = s.email;
+    if (why === 'inactive') {
+      s.directoryStatus = 'Inactive';
+      s.status = 'Inactive';
+    }
+    if (why === 'invalid mobile') s.mobile = '00000000';
+    if (why === 'closed') f.day.schoolDay = false;
+    if (why === 'suspended') {
+      f.day.assignments = [];
+      f.day.lessons[0].suspended = true;
+    }
+    if (why === 'empty') {
+      f.day.assignments = [];
+      f.day.absences = [];
+      f.day.lessons = [];
+    }
+    f.sync();
+    f.save();
+    assert.deepEqual(targets(await f.tick('16:00')), []);
+  });
+}
+test('First morning and handover checks, actual slot sequence', async (t) => {
+  const f = setup(t);
+  const rows = [];
+  for (const time of ['05:30', '05:45', '06:00', '06:15', '06:29', '06:30', '06:31'])
+    rows.push(await f.tick(time));
+  assert.deepEqual(
+    rows.map((r) => r.actual.length),
+    [0, 1, 0, 0, 0, 1, 0],
+  );
+  assert.deepEqual(rows[5].templates, ['smc_attention']);
+});
+for (const outcome of ['final', 'gaps', 'late']) {
+  test('06:29 versus 06:30 ' + outcome, async (t) => {
+    const f = setup(t);
+    if (outcome === 'gaps') f.assign(null);
+    f.data.runs.push({
+      id: 'final',
+      date,
+      at: new Date(at(outcome === 'late' ? '06:30' : '06:29')).toISOString(),
+    });
+    f.save();
+    const before = await f.tick('06:29');
+    assert.deepEqual(targets(before), []);
+    const after = await f.tick('06:30');
+    assert.deepEqual(targets(after), ['6580000003']);
+    assert.deepEqual(after.templates, [
+      { final: 'relief_final', gaps: 'relief_manual_review', late: 'smc_attention' }[outcome],
+    ]);
+    delete f.school.lastNoticeTick;
+    assert.deepEqual(targets(await f.tick('06:30')), []);
+  });
+}
+test('Accepted then changed absent identity alone with equal totals', async (t) => {
+  const f = setup(t);
+  const rows = [await f.tick('16:00')];
+  for (const [time, id] of [
+    ['16:30', 'C'],
+    ['17:00', 'A'],
+  ]) {
+    f.day.absences[0].staff = id;
+    f.day.lessons[0].teachers = [id];
+    f.day.assignments = [];
+    f.assign('B', 'automatic');
+    rows.push(await f.tick(time));
+  }
+  assert.deepEqual(
+    rows.map((r) => r.actual.length),
+    [1, 1, 1],
+  );
+});
+test('A to B to A, coverage count changes then reverts', async (t) => {
+  const f = setup(t);
+  const rows = [await f.tick('16:00')];
+  f.day.absences = [];
+  f.assign(null);
+  rows.push(await f.tick('16:30'));
+  f.day.absences = [{ id: 'away', staff: 'A', periods: '2-3', note: 'PRIVATE' }];
+  f.assign('B', 'automatic');
+  rows.push(await f.tick('17:00'));
+  assert.deepEqual(
+    rows.map((r) => r.actual.length),
+    [1, 1, 1],
+  );
+});
+test('No replay on restart after an uncertain submission', async (t) => {
+  const f = setup(t);
+  assert.deepEqual(targets(await f.tick('16:00', true)), ['6580000003']);
+  delete f.school.lastNoticeTick;
+  assert.deepEqual(targets(await f.tick('16:00')), []);
+  assert.deepEqual(targets(await f.tick('16:30')), []);
+  assert.deepEqual(
+    f.history().map((x) => x.status),
+    ['uncertain'],
+  );
+});
+import { runScheduledDraft } from '../server/suite-roster-scheduler.mjs';
+test('Real scheduler once at 06:29 then one 06:30 final', async (t) => {
+  const f = setup(t);
+  f.sql.exec("INSERT OR IGNORE INTO suite_documents(module,revision,data) VALUES('roster', 8, '{}')");
+  t.mock.timers.setTime(at('06:29'));
+  assert.equal(runScheduledDraft(f.sql, at('06:29')), true);
+  assert.equal(runScheduledDraft(f.sql, at('06:29')), false);
+  assert.equal(readRoster(f.sql).runs.length, 1);
+  assert.deepEqual(targets(await f.tick('06:29')), []);
+  const r = await f.tick('06:30');
+  assert.deepEqual(r.templates, ['relief_final']);
+  assert.deepEqual(targets(r), ['6580000003']);
+});
+for (const why of ['duty substitution', 'changed absent identity', 'changed peer']) {
+  test('Queued summary revalidation: ' + why, async (t) => {
+    const f = setup(t);
+    const [job] = rosterNotices({
+      date,
+      now: at('16:00'),
+      contacts: f.contacts,
+      mode: 'scheduled',
+      nextSchoolDay: date,
+      data: f.data,
+    });
+    f.sql.exec(
+      "INSERT INTO wa_jobs(id, name, status, due, payload) VALUES (?, ?, 'queued', ?, ?)",
+      job.key,
+      job.templateKey,
+      job.dueAt,
+      JSON.stringify(job),
+    );
+    if (why === 'duty substitution') {
+      f.data.onDuty[date] = [email('T')];
+      f.save();
+    }
+    if (why === 'changed absent identity') {
+      f.day.absences[0].staff = 'C';
+      f.day.lessons[0].teachers = ['C'];
+      f.day.assignments = [];
+      f.assign('B', 'automatic');
+    }
+    if (why === 'changed peer') f.assign('C', 'peer');
+    assert.deepEqual(targets(await f.tick('16:01')), []);
+    assert.equal(f.history()[0].status, 'cancelled');
+  });
+}
+test('Morning equal totals after peer change', async (t) => {
+  const f = setup(t);
+  const rows = [await f.tick('05:45')];
+  f.assign('C', 'peer');
+  rows.push(await f.tick('06:00'));
+  rows.push(await f.tick('06:15'));
+  assert.deepEqual(
+    rows.map((r) => r.actual.length),
+    [1, 1, 0],
+  );
+});
+
+test('Private notes, input order, and a new clock slot alone do not send updates', async (t) => {
+  const f = setup(t);
+  const first = await f.tick('16:00');
+  assert.equal(first.actual.length, 1);
+  assert.match(first.actual[0].body.join(' '), /Draft at 16:00 SGT/);
+  f.day.absences[0].note = 'PRIVATE changed';
+  f.day.assignments.reverse();
+  f.save();
+  assert.deepEqual(targets(await f.tick('16:30')), []);
+  assert.deepEqual(targets(await f.tick('05:45')), []);
+  f.assign('B', 'peer');
+  const peer = await f.tick('06:00');
+  assert.match(peer.actual[0].body.join(' '), /Peer cover 2/);
+  assert.doesNotMatch(peer.actual[0].body.join(' '), /PRIVATE|@gsps|Test B/);
+  assert.deepEqual(targets(await f.tick('06:15')), []);
+});
+test('Visibility and an unpublished edit are separate states', async (t) => {
+  const f = setup(t);
+  await f.tick('16:00');
+  f.data.visibility = { [date]: true };
+  f.data.published[date] = display(f.day);
+  f.save();
+  assert.match((await f.tick('16:30')).actual[0].body.join(' '), /Published cover/);
+  f.assign('C', 'manual');
+  assert.match((await f.tick('17:00')).actual[0].body.join(' '), /Draft changes.*Manual cover 2/);
+  assert.deepEqual(targets(await f.tick('17:30')), []);
+});
+test('A different assignment still waits for an uncertain submission to be resolved', async (t) => {
+  const f = setup(t);
+  await f.tick('16:00', true);
+  f.assign('C', 'peer');
+  assert.deepEqual(targets(await f.tick('16:30')), []);
+  assert.deepEqual(
+    f.history().map((x) => x.status),
+    ['uncertain'],
+  );
+});

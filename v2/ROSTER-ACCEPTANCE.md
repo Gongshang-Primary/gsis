@@ -709,3 +709,7 @@ Using synthetic records, move a lesson into a booked room. Verify the saved draf
 ### Deterministic automatic cover
 
 Reverse lesson order on two competing P2 lessons. Check the same teacher and class remain paired. Then give A availability P1 and P2, B availability P2 and P3, C availability P1 only and each R of one. Expect C, A and B in period order. Reserve C, protect an assignment or interrupt the search before an exchange completes. The engine must leave affected decisions intact. Test a FORM pair followed by an independent singleton and a later layer where moving that singleton would split an anchored block. Review intermediate moves together in the log. Never use school data to force these cases.
+
+### Duty summary changes
+
+Use a synthetic Monday with different Sunday and Monday officers and a recording transport. Verify no early dispatch and one Monday officer submission at 16:00. At the next three checks leave duties unchanged, substitute a peer, then make a manual change with equal totals. Expect zero, one and one. Check a return to an earlier plan, receiver substitution, private note changes, ambiguous numbers, withdrawal, clock boundaries, uncertain outcomes and changed queued items before dispatch. Check a single final allocation at 06:29 and the separate outcome at 06:30. Never send school notices for rehearsal.

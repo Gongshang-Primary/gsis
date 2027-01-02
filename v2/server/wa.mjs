@@ -361,7 +361,7 @@ function enqueue(sql, jobs, data, actor) {
     }
     const inserted = log(
       sql,
-      key,
+      job.summaryId || key,
       actor,
       templateKey,
       masked(recipient.mobile),
@@ -468,7 +468,26 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
     }
   }
 }
-function timedNotices(sql, now) {
+// Compare with the most recent notice for this duty officer and school
+// date. A return to an earlier state is a change after an intervening send.
+// Only a fingerprint survives in the job ID after the payload is cleared.
+function stageSummary(sql,job,digest) {
+  const prefix='duty-summary:'+job.date+':'+encodeURIComponent(job.recipient.id)+':';
+  const prior=first(sql,`SELECT id,status FROM wa_jobs WHERE id>=? AND id<?
+    AND status NOT IN ('queued','cancelled','blocked') ORDER BY rowid DESC LIMIT 1`,prefix,prefix+'~');
+  const state=prefix+digest+':';
+  job.summaryId=state+job.dueAt;
+  sql.exec(`UPDATE wa_jobs SET status='cancelled',payload=NULL,detail='Summary superseded.'
+    WHERE id>=? AND id<? AND id<>? AND status='queued'`,prefix,prefix+'~',job.summaryId);
+  if (prior?.status==='sending' || prior?.status==='uncertain' || prior?.id.startsWith(state)) return false;
+  // Older deployments keyed summaries by totals. Their payload has already
+  // been cleared. Do not resend the same summary on a version change.
+  if (!prior && first(sql,`SELECT 1 FROM wa_jobs WHERE id=? AND status NOT IN ('cancelled','blocked')`,job.key))
+    return false;
+  return true;
+}
+
+async function timedNotices(sql, now) {
   const today = singapore(now);
   const data = noticeRoster(sql, today, singapore(now + 7 * day));
   const nextSchoolDay = Object.keys(data.days || {})
@@ -496,7 +515,14 @@ function timedNotices(sql, now) {
       audience: id && dutyAudience(sql,directory,id),
       onBlocked: blocked(sql, 'Roster'),
     });
-    enqueue(sql, jobs, data, 'Roster');
+    const state=jobs.find(job=>job.summaryState)?.summaryState;
+    if (!state) {
+      enqueue(sql,jobs,data,'Roster');
+      continue;
+    }
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(state));
+    const digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+    enqueue(sql,jobs.filter(job=>!job.summaryState || stageSummary(sql,job,digest)),data,'Roster');
   }
 }
 function valid(sql, job, now) {
@@ -567,7 +593,7 @@ function valid(sql, job, now) {
     // stale success, gap or missed-run warning even on an open school day.
     const currentReport = rosterNotices({...prefs.timing,date,data,now:job.dueAt,
       mode:'scheduled',nextSchoolDay:date,contacts:directory}).find(r=>r.key===job.key);
-    if (currentReport?.templateKey !== job.templateKey ||
+    if (currentReport?.templateKey !== job.templateKey || currentReport.summaryState!==job.summaryState ||
         JSON.stringify(currentReport.fields) !== JSON.stringify(job.fields)) return false;
   }
   if (job.templateKey === 'lse_notice') {
@@ -658,7 +684,7 @@ export async function dispatch(school, send = fetch, now = Date.now()) {
     school.lastNoticeTick = tick;
     if (tick % 60 === 0) recover(sql, now);
     else sql.exec('DELETE FROM wa_retry WHERE expires<=?', now);
-    timedNotices(sql, now);
+    await timedNotices(sql, now);
   }
   const rows = [
     ...sql.exec(

@@ -179,3 +179,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Automatic cover and deterministic backfill
 
 [Stabilise relief choices and exchange new automatic duties without splitting blocks](v2-relief-order-482.md)
+
+### 2 January 2027 · Duty notice changes
+
+[Recheck dated duty summaries and report material cover changes only](v2-duty-summary-483.md)
