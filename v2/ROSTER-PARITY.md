@@ -1,5 +1,15 @@
 # Roster feature comparison
 
+## Evidence as of 2 January 2027 at 16:43 Singapore
+
+The [release record](../docs/coordination/tasks/v2-release-evidence-462.md) covers [V2 release 217](https://github.com/Gongshang-Primary/gsis/pull/462). The historical baseline below describes older revisions. The original Roster remains official.
+
+1. **Shared STAPLER** uses the original editor from `roster-update` with V2 access, locking, recovery and publication. The [workflow guide](ROSTER-WORKFLOWS.md) and [acceptance cases](ROSTER-ACCEPTANCE.md) cover the date list, SMC sponsorship, saved revisions, simultaneous grids, Card Pit, bulk edits, suspensions, recess, guests, JSON exchange and existing relief. Live tests used previews. All changes to plans were tested with synthetic records.
+2. **My Relief Duties** keeps Singapore today above the usual baseline, including when the working date differs. Both school scale rehearsals moved one Form lesson from P0 to P9 and matched all 17 period pairs. The school account check saw the empty Saturday comparison. It did not verify a real published cover change.
+3. **Report Absence** groups adjacent matching lessons. The review supports multiple teachers, period choices, optional instructions, colleague arrangements and an explicit choice to continue with unaffected teachers after an overlap. Synthetic checks followed shared lessons through approval, quiet publication and acknowledgement.
+4. **Availability** needs working periods and R. Dot 453A saw 96 matched staff IDs, 37 positive R proposals and 59 zero proposals for 4 January. All 96 saved working schedules and R values remained blank. An empty timetable cell cannot establish availability. Applying R alone leaves working periods unchanged.
+5. **Earlier history** opens the official Google archive in a separate tab on My relief history. Choose My Calculations or Statistics in that tab. The earlier archive does not accept a starting view. The link does not transfer figures to V2. Keep published, acknowledged and completed work separate. No historical migration or cutover was performed.
+
 ## Acceptance map · 2 January 2027 SGT
 
 Use the [legacy inventory](ROSTER-WORKFLOWS.md) for the full sequence. The links below identify reproducible checks in V2. A passing fixture proves only the exercised path. Record the actual serving commit, account role, date, viewport and observed result separately in Dot 381A. Legacy Roster remains official.

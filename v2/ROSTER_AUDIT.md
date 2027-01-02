@@ -7,7 +7,7 @@
 * Retain resolved and archived conversations until an Admin confirms removal. This increases storage and privacy exposure. Restrict access to legitimate cases. Removal cannot recall copies already delivered to phones or held by Meta.
 * WhatsApp testing permits Admin and Power Users to send to a manually entered number. A direct reply or test can send even when automatic dispatch is off. Confirm the recipient and use synthetic details.
 * The original interactive menu uses Report Absence, Urgent Message, School Layout, Collect / Return ICT and Call General Office. Report Absence opens https://roster.gsps.edu.sg/ until the school changes that setting. The urgent path requires a unique verified contact. Link an engaged relief teacher through the Contacts picker and enter availability for the day. A free typed name cannot verify identity.
-* The saved template catalogue contains 55 entries. Some approved wording still names older services. The peer request action links to V2. Review fixed wording and button destinations before activation.
+* The bundled template snapshot has 55 entries. On 2 January 2027 Dot verified 57 usable entries in the live Gongshang Primary catalogue. Recheck the live list before testing. Some approved wording still names older services. The peer request action links to V2. Review fixed wording and button destinations before activation.
 
 ## Daily checks
 
@@ -24,7 +24,8 @@
 * Follow [WhatsApp in Roster](SUITE.md#whatsapp-in-roster) to configure secrets and refresh approved templates. Verify a signed inbound event, duplicate suppression, the 24 hour reply boundary, a consenting test recipient and delivery receipts. A provider acceptance alone does not confirm delivery.
 * Use the Admin switch to stop queued automatic sends. Restore the prior callback if a later cutover fails. Preserve the database and audit evidence. Keep the legacy services independent.
 * Google Drive text exports require an authorised browser session. The scheduled draft stores its report in Roster before any export. Check the school folder after publication.
-* The venue template needs provider approval. Separate absence approval by proxy, Contacts review alerts, STAPLER decision notices and LORD dispatch have no automatic V2 trigger in this release. Offline STAPLER stays offline.
+* Dot 424A confirmed the Venues approval request and timetable cancellation templates in the live catalogue. Owner confirmations and general teacher updates still lack approved WhatsApp templates. See [Venues messaging](SUITE.md#messaging-release-and-recovery) for scope and receipts. Offline STAPLER stays offline.
+* Check separate triggers for absence approval by proxy, Contacts review alerts, STAPLER decisions and LORD dispatch before relying on delivery. Enabling Venue bookings does not activate any of them.
 
 ## WhatsApp sender check on Cloudflare
 

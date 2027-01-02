@@ -116,7 +116,7 @@ Check the chosen calendar, dates and selected events before confirming. The pare
 
 ## WhatsApp in Roster
 
-1. Open WhatsApp testing as Roster Admin or Power User. Review the 55 saved Gongshang Primary templates, including the older button variants. Select a language and enter the fields and recipient. Contacts opens separately. Confirm the preview and full number before each real test. Use a consenting recipient and synthetic data. Some approved templates contain fixed links to older services.
+1. Open WhatsApp testing as Roster Admin or Power User. Review the live Gongshang Primary catalogue, including the older button variants. Select a language and enter the fields and recipient. Contacts opens separately. Confirm the preview and full number before each real test. Use a consenting recipient and synthetic data. Some approved templates contain fixed links to older services.
 2. Reuse the existing school number and existing encrypted credentials. An authorised administrator must enter the saved values in [V2 Worker settings](https://dash.cloudflare.com/803fa9573f2829233f03e0c0290803d9/workers/services/view/gsis-v2-deploy/production/settings). If the access token is lost, consult [Meta System Users](https://business.facebook.com/latest/settings/system_users/?business_id=1367896852088548) and the [Meta setup guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started#step-5-create-a-system-user-and-generate-a-permanent-access-token). The existing school app needs business_management, whatsapp_business_management and whatsapp_business_messaging. Store WHATSAPP_ACCESS_TOKEN as an encrypted secret on gsis-v2-deploy. Keep it out of chat, source and documents.
 3. In **WhatsApp settings**, Admin can run **Check connection**. This reads the school number and templates without sending. The last sender check, callback verification and last signed event each have separate timestamps in Singapore time. A saved preview cannot verify sending access. Only approved templates with supported fields can send. A manual test works independently of automatic dispatch. Provider acceptance does not prove delivery. Check uncertain outcomes in Meta before repeating a send. Ten manual attempts per account per minute are allowed.
 4. Only Roster Admin can enable automatic dispatch. **Connect and enable** in Settings checks the school sender and live templates, then enables dispatch and the school menu together. It preserves your category choices and requires all three secrets. This action does not change the Meta callback. For outgoing messages only, use **WhatsApp dispatch**. Default is off. Switching off cancels pending sends. It cannot recall a request already sent. Inspect the latest 100 entries. The service masks numbers and removes message payloads on claim or cancellation. Job history expires after 90 days. Switch changes remain recorded.
@@ -126,7 +126,19 @@ Check the chosen calendar, dates and selected events before confirming. The pare
 8. On days with an active lesson, the Singapore 06:29 run fills remaining gaps privately. The 06:30 check reports the result when automatic dispatch is enabled. Review the allocation log and publish separately. Acknowledgement covers all duties for one teacher and date. Only changes to that person's duties restart it. Default reminders go to the teacher 20 minutes before class and to duty SMC at 10 minutes. Hiding stops reminders silently. SMC schedule changes and standalone calendar absences send no messages.
 9. In **Lesson cover**, choose an available colleague or enter instructions for a lesson block. Acceptance records peer cover and protects it from automatic replacement. Duty SMC can reassign before visibility. Instructions appear in **My Relief Duties** for the assigned teacher after release. Keep private student information out of instructions. Use **Shorten or cancel** on timetable absences to release affected future duties. Check [Roster audit](ROSTER_AUDIT.md) for verification steps and limits.
 
+## Room owners in Venues
+
+Each room can use any of these options for teacher bookings. Existing approval requests remain pending when a room changes policy. Only a current assigned owner or an administrator can decide a pending request. Check the booking date and any timetable conflicts before confirming a request.
+
+| Room setting | First date in a new booking, if available | Later dates in the series |
+| --- | --- | --- |
+| No owner | Confirm immediately | Confirm each available date |
+| Confirm and notify owners | Confirm the first date and show it in Owner notices | Require approval |
+| Require owner approval | Wait for an owner | Require approval |
+
 ## Messaging release and recovery
+
+On 2 January 2027, Dot 424A verified automatic dispatch and Venue bookings were both on. The live catalogue showed 57 usable templates. An assigned owner can receive an approval request using `gsis_venue_approval_v1`. A booking cancelled by a timetable change can notify the booker using `gsis_venue_cancellation_v1`. Both were approved in British English. A confirmed booking appears in Owner notices. Owner confirmations and general teacher updates had no approved WhatsApp template. This check established readiness only. Verify delivery separately.
 
 **Venues WhatsApp** shows the switch settings and each notice separately. Pending in catalogue describes the last saved provider result. A template can be approved at Meta while the saved list is still pending.
 
@@ -134,7 +146,9 @@ When both switches are on, the V2 alarm checks a saved pending catalogue once af
 
 Check the four labels under WhatsApp settings. If the check leaves the catalogue unchanged, review all affected categories before using Refresh from Meta in WhatsApp testing. That manual operation can change eligibility across the suite. A verified template still requires a real booking event, an eligible recipient and a delivery receipt. A code rollback leaves a successful refresh in place. Disable Venue bookings in Notice categories to stop future Venues sends.
 
-V2 uses a single Graph client for templates, contact cards, menus and text. It reads the complete school catalogue using opaque cursors. A failed connection check preserves saved settings and the catalogue. Saved previews use local V2 data. The server keeps the connection check outcome and callback times in `wa_connection`. It stores no credentials there. A timeout or contradictory response stays uncertain. Check Meta before acting. A quality hold still awaits delivery. For recovery, disable dispatch and restore Worker version `a5da973a-7e93-4a44-aec1-f57d9671126e` if needed. Preserve the school storage, current secrets, history and receipts. Check the callback separately if it has moved.
+V2 uses a single Graph client for templates, contact cards, menus and text. It reads the complete school catalogue using opaque cursors. A failed connection check preserves saved settings and the catalogue. Saved previews use local V2 data. The server keeps the connection check outcome and callback times in `wa_connection`. It stores no credentials there. A timeout or contradictory response stays uncertain. Check Meta before acting. A quality hold still awaits delivery.
+
+For recovery, review the affected dispatch category and the [deployment record](../docs/coordination/DEPLOYMENTS.md). Restoring an older Worker affects the whole suite. Verify compatibility with saved STAPLER recess spans and the current Contacts columns first. Preserve school storage, current secrets, history and receipts. Check the callback separately if it has moved.
 
 ### LORD Telegram reference
 
