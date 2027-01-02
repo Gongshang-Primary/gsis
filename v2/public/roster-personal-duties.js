@@ -57,7 +57,9 @@ export function personalDutyTable(title, days, personalDuties) {
       tr.insertCell().append(day);
       periodCell(tr.insertCell(), row);
       lessonCell(tr.insertCell(), row);
-      tr.insertCell().append(assignmentDetails(row));
+      const assigned=tr.insertCell();
+      if (row.decision) assigned.append(assignmentDetails(row));
+      else assigned.textContent=row.author || row.assignedBy || '';
       const text = tr.insertCell();
       text.className = 'ops-text';
       if (row.instruction) text.textContent = row.instruction;
