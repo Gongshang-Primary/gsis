@@ -215,6 +215,9 @@ function plannerNavigation(s) {
   heading.after(nav);
 }
 
+function minimumWorkspaceHeight(workspace) {
+  return Number.parseFloat(getComputedStyle(workspace).minHeight)||460;
+}
 function install(s,data) {
   s.data=data;
   s.plan=data.plan;
@@ -268,7 +271,12 @@ function install(s,data) {
   workspace.style.setProperty('--slots',s.plan.periods.length);
   function fit() {
     const top=workspace.getBoundingClientRect().top+window.scrollY;
-    workspace.style.setProperty('--editor-fit',Math.max(460,window.innerHeight-top-32)+'px');
+    // CSS sets the minimum for each layout. Allow a short window to
+    // use its compact minimum without overriding a manual resize.
+    workspace.style.setProperty('--editor-fit',Math.max(0,window.innerHeight-top-32)+'px');
+    const bar=s.ctx.container.querySelector('.planner-resizer');
+    bar.setAttribute('aria-valuemin',String(minimumWorkspaceHeight(workspace)));
+    bar.setAttribute('aria-valuenow',String(Math.round(workspace.getBoundingClientRect().height)));
     s.fitDivider();
   }
   s.resize?.disconnect();

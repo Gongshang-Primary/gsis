@@ -128,6 +128,8 @@ function workspace(source,bridge) {
   replace("root.querySelector('[data-add-class]').onclick=()=>addClass(s);",
     "root.querySelector('[data-add-class]').disabled=!d.canApply;root.querySelector('[data-add-class]').onclick=()=>addClass(s);");
   replace('drawRequests(s);drawAbsences(s);','drawAbsences(s);');
+  replace('Math.max(460,height)','Math.max(minimumWorkspaceHeight(workspace),height)');
+  replace("bar.setAttribute('aria-valuemin','460')","bar.setAttribute('aria-valuemin',String(minimumWorkspaceHeight(workspace)))");
   replace('drawLease(s);scheduleLease(s);','drawLease(s);');
   replace('Confirmed · ready for allocation','Confirmed · Check Apply in plan management');
   replace('Published revision ','Applied revision ');

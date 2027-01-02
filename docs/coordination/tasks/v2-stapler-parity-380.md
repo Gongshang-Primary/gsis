@@ -69,3 +69,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 13:33 Singapore. [Open date in the original planner](v2-stapler-context-436.md) follows PR 436. Verify the weekday and written month regardless of browser settings.
 
 2 January 2027 at 13:48 Singapore. [Find a suspension date](v2-stapler-date-review-438.md) follows PR 438. Separate viewing, planning access, editing and earlier revisions.
+
+2 January 2027 at 13:59 Singapore. [Fit the original workspace](v2-stapler-window-440.md) follows PR 440. Keep the date visible, the two grids aligned and custom recess drop targets in reach on laptops.
