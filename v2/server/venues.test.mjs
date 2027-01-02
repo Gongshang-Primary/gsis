@@ -47,7 +47,7 @@ test('old plans initialise once and preserve edits when defaults refresh', () =>
 
 test('a lock on one venue prevents a partial save of the submitted batch', () => {
   const rows = defaultVenues();
-  const edits = rows.slice(0, 2).map((row) => ({ id: row.id, values: { notes: 'edited' } }));
+  const edits = rows.slice(0, 2).map((row) => ({ id: row.id, original: {notes:row.notes}, values: { notes: 'edited' } }));
   assert.throws(
     () =>
       mergeVenues(rows, edits, (id, field) => {

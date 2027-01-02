@@ -200,13 +200,17 @@ test('Venue snapshot is independent, editable by planners and rejects invalid or
   const plan = (await api('create', { name: 'Venue test' })).plans.at(-1);
   const id = plan.id,
     first = plan.venues[0].id;
-  const edit = (values, status = 200) => api('venues', { id, edits: [{ id: first, values }] }, status, true);
+  const edit = (values, status = 200) => api('venues', { id, revision:plan.revision, edits: [{
+    id: first, values, original:Object.fromEntries(Object.keys(values).map(key=>[key,plan.venues[0][key]])),
+  }] }, status, true);
   assert.equal(new Set(plan.venues.map((v) => v.unit)).size, 143);
   assert.equal(plan.venues.filter((v) => v.name === 'Utility Room').length, 6);
   await edit({ unit: '  a1 -24a' }, 400);
   await edit({ capacity: 'thirty' }, 400);
   await edit({ palFormTeachers: true }, 400);
   await edit({ name: 'Changed' });
+  await edit({ name: 'Stale change' },409);
+  await api('venues',{id,edits:[{id:first,values:{name:'No original'}}]},409,true);
   const current = (await edit({ capacity: '40' })).plans.at(-1);
   assert.equal(current.venues[0].name, 'Changed');
   assert.equal(current.venues[0].capacity, '40');
@@ -216,7 +220,10 @@ test('Venue snapshot is independent, editable by planners and rejects invalid or
     -1,
   );
   assert.deepEqual(copied.venues, current.venues);
-  const after = await edit({ name: 'New name' });
+  const after = await api('venues', { id, revision: refreshed.revision, edits: [{
+    id: first, values: { name: 'New name' }, original: { name: refreshed.venues[0].name },
+  }] }, 200, true);
+  assert.equal(after.plans.at(-2).venues[0].name, 'New name');
   assert.equal(after.plans.at(-1).venues[0].name, 'Changed');
   assert.equal(after.plans.at(-2).audit[0].actor, kp);
 });
