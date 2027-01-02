@@ -53,7 +53,7 @@ test('all school accounts can read Contacts, but a profile edit requires a uniqu
   assert.throws(() => save([edit('GSPS email', 'other@gsps.edu.sg')], reader), /cannot edit/);
   assert.throws(() => save([edit('Mobile No', '123')], reader), /eight digit/);
   const receipt = id();
-  const changes = [edit('Statutory Name', 'Jane'), edit('Mobile No', '8123 4567')];
+  const changes = [edit('Preferred Name', 'Jane'), edit('Mobile No', '8123 4567')];
   save(changes, reader, receipt);
   assert.equal(save(changes, reader, receipt).saved, true);
   assert.equal(request(reader, 'save-receipt', { requestId: receipt }).saved, true);
@@ -62,7 +62,7 @@ test('all school accounts can read Contacts, but a profile edit requires a uniqu
   assert.throws(() => save(changes, reader), /changed/);
   assert.throws(() => request(reader, 'save-diy', { expectedActor: admin.email }), /Account changed/);
   publish([{ ...rows[0], id: id(), ttbName: 'Changed' }]);
-  assert.equal(request(reader, 'bootstrap').people[0].statutoryName, 'Jane');
+  assert.equal(request(reader, 'bootstrap').people[0].preferredName, 'Jane');
   publish([{ ...rows[0], staffId: id() }]);
   assert.throws(() => request(reader, 'diy'), /link your school email/);
 });
@@ -175,7 +175,7 @@ test('directory only contacts require admin and survive publication with DIY lin
   const [self] = request(reader, 'diy').rows;
   request(reader, 'save-diy', {
     requestId: id(),
-    changes: [{ id: self.id, field: 'Statutory Name', expected: '', value: 'Test Name' }],
+    changes: [{ id: self.id, field: 'Preferred Name', expected: '', value: 'Test Name' }],
   });
   publish(rows);
   assert.equal(request(reader, 'bootstrap').people.length, 3);
@@ -298,4 +298,69 @@ test('directory labels support school filters without creating roles, groups or 
   assert.equal(display().role, 'HOD');
   const fields = Object.keys(routed().find((r) => r.email === email)).sort();
   assert.deepEqual(fields, ['email', 'id', 'mobile', 'name']);
+});
+test('A teacher changes only the preferred name and mobile. The signature uses the current record.',t=>{
+  const {rows,publish,request,save,edit}=fixture(t);
+  publish(rows);
+  save([edit('GSPS email',email),edit('Statutory Name','Legal Name')]);
+  assert.deepEqual(request(reader,'diy').fields,['Preferred Name','Mobile No']);
+  assert.deepEqual(request(reader,'signature'),{email,name:'Legal Name',title:'Teacher'});
+  for (const key of ['Statutory Name','GSPS email','Role','Basic Name','Status','staffId','EXT','iCON email','CES email'])
+    assert.throws(()=>save([edit(key,'Other')],reader),/cannot edit/);
+  save([edit('Preferred Name','New Name'),edit('Mobile No','9123 4567')],reader);
+  const [person]=request(reader,'bootstrap').people;
+  assert.equal(person.statutoryName,'Legal Name');
+  assert.equal(person.preferredName,'New Name');
+  assert.equal(person.name,'One');
+  assert.deepEqual(request(reader,'signature'),{email,name:'New Name',title:'Teacher'});
+  save([edit('Preferred Name','',0,'New Name')],reader);
+  assert.equal(request(reader,'signature').name,'Legal Name');
+});
+
+test('A duplicate or unusable mobile cannot silence an existing route or partially save a personal name',t=>{
+  const {rows,publish,save,edit,request,routed}=fixture(t);
+  publish(rows);
+  save([edit('GSPS email',email),edit('Mobile No','91234567',1)]);
+  for(const number of ['12345678','123','9123 4567']){
+    assert.throws(()=>save([edit('Preferred Name','Never'),edit('Mobile No',number)],reader),/mobile/i);
+    assert.deepEqual(request(reader,'diy').rows[0].values,['','']);
+  }
+  assert.throws(()=>save([edit('Mobile No','91234567')]),/mobile/i);
+  assert.equal(routed().filter(r=>r.mobile==='91234567').length,1);
+  save([edit('Mobile No','81234567')],reader);
+  assert.equal(routed().find(r=>r.email===email).id,rows[0].staffId);
+  save([edit('Mobile No','',0,'81234567')],reader);
+  assert.ok(!routed().find(r=>r.email===email).mobile);
+});
+
+test('A saved DIY reference cannot confirm a different employee or an account that has lost access',t=>{
+  const {publish,rows,edit,save,request}=fixture(t);
+  publish(rows);
+  save([edit('GSPS email',email)]);
+  const key=id();
+  const read=()=>request(reader,'save-receipt',{requestId:key}).saved;
+  const changes=[edit('Mobile No','81234567')];
+  save(changes,reader,key);
+  assert.equal(read(),true);
+  assert.throws(()=>save([edit('GSPS email',email)],reader,key),/reference|cannot edit/);
+  assert.throws(()=>save([edit('Mobile No','81234568')],reader,key),/reference/);
+  save([edit('GSPS email','',0,email),edit('GSPS email',email,1)]);
+  assert.equal(read(),false);
+  assert.throws(()=>save([edit('Mobile No','81234567',1)],reader,key),/reference/);
+  assert.deepEqual(request(reader,'diy').rows[0].values,['','']);
+  publish([{...rows[1],status:'Inactive'}]);
+  assert.equal(read(),false);
+  assert.throws(()=>request(reader,'signature'),/link/);
+});
+test('An omitted teacher keeps the school address until a deliberate unlink',t=>{
+  const {publish,rows,edit,save,request}=fixture(t);
+  publish(rows);
+  save([edit('GSPS email',email),edit('Mobile No','91234567')]);
+  publish([rows[1]]);
+  assert.throws(()=>save([edit('GSPS email',email,1)]),/one current contact/);
+  assert.throws(()=>save([edit('Mobile No','91234567',1)]),/mobile/i);
+  publish(rows);
+  assert.equal(request(reader,'diy').rows[0].id,rows[0].id);
+  save([edit('GSPS email','',0,email),edit('GSPS email',email,1)]);
+  assert.equal(request(reader,'diy').rows[0].id,rows[1].id);
 });

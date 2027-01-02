@@ -9,8 +9,10 @@ const open = async (page, title) => {
 };
 async function personal(page, temporary) {
   await open(page, 'DIY edit');
-  await expect(page.getByLabel('Statutory Name', { exact: true })).toBeVisible();
-  await page.getByLabel('Statutory Name', { exact: true }).fill('Sam Example');
+  const field=temporary ? 'Statutory Name' : 'Preferred Name';
+  if (!temporary) await expect(page.getByLabel('Statutory Name',{exact:true})).toHaveCount(0);
+  await expect(page.getByLabel(field, { exact: true })).toBeVisible();
+  await page.getByLabel(field, { exact: true }).fill('Sam Example');
   const save = page.getByRole('button', { name: temporary ? 'Save to v0.9' : 'Save changes', exact: true });
   await save.click();
   await expect(page.locator('#history')).toHaveText('Up to date');
@@ -56,7 +58,25 @@ test('latest published Plan, admin email link, own DIY, local guides and PNG', a
   await personal(page, false);
   const result = await request.get('/contacts/api/bootstrap');
   const data = await result.json();
-  expect(data.people[0].statutoryName).toBe('Sam Example');
+  expect(data.people[0].preferredName).toBe('Sam Example');
+  expect(data.people[0].statutoryName).toBe('');
+  const png=()=>page.locator('.signature-preview canvas').evaluate(c=>c.toDataURL());
+  const original=await png();
+  const {rows:[self]}=await (await request.get('/contacts/api/diy')).json();
+  const saved=await request.post('/contacts/api/save-diy',{headers:{Origin:baseURL},data:{
+    expectedActor:owner,requestId:crypto.randomUUID(),
+    changes:[{id:self.id,field:'Preferred Name',expected:'Sam Example',value:'New Signature'}],
+  }});
+  expect(saved.ok(),await saved.text()).toBe(true);
+  const pending=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download PNG'}).click();
+  const file=await pending;
+  await expect(page.locator('.signature-identity')).toContainText('New Signature');
+  const updated=await png();
+  expect(updated===original).toBe(false);
+  const {readFile}=await import('node:fs/promises');
+  const bytes=await readFile(await file.path());
+  expect(bytes.toString('base64')===updated.split(',')[1]).toBe(true);
   expect(data.people[0].staffId).toBeUndefined();
   expect(
     (await request.get('/contacts/contacts-guide-gmail-create.png')).headers()['content-type'],
