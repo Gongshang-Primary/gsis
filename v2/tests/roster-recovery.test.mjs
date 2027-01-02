@@ -920,3 +920,18 @@ for (const [label,damage] of [
   if (damage) await assert.rejects(check,/stopped at manual decision receipts/);
   else assert.equal((await check).restore.appliedDays,1);
 });
+test('A recovered split must match its exact parent, period and applied revision',async t=>{
+  for (const [path,value] of [['',''],['slots[0][2]','other'],['slots[0][1]',5],['version',0],['from',1]]) {
+    const f=fixture(t,2,db=>{
+      if (path) db.prepare("UPDATE suite_roster_data SET content=json_set(content,?,?) WHERE part='day/2099-01-05'")
+        .run('$.staplerOrigins.'+path,value);
+    },lesson=>{
+      lesson.periods='1';
+      return [{...lesson,id:'newCard',periods:'2',venue:'New room'}];
+    });
+    writeFileSync(f.witness,JSON.stringify(await runRecovery(['inspect',f.original])));
+    const rehearsal=runRecovery(['rehearse',f.copy,f.witness]);
+    if (path) await assert.rejects(rehearsal,/Roster recovery stopped at baseline and STAPLER/);
+    else assert.equal((await rehearsal).restore.appliedDays,1);
+  }
+});

@@ -9,6 +9,7 @@ import { reliefSelection, reportedAway } from '../public/roster-confirm.js';
 import { uniqueAccounts } from './roster-duty-accounts.mjs';
 import { recordSharedStaff, sharedStaff } from './roster-shared-sources.mjs';
 import { arrangementLinks } from './roster-arrangement-links.mjs';
+import { lessonOrigins } from '../public/roster-lesson-origin.js';
 import { schedule, periods, combinableLesson } from '../public/suite-roster-policy.js';
 import { lessonDetails, combinationDetails, lessonScope, sameSavedLesson } from '../public/roster-arrangements.js';
 
@@ -164,7 +165,7 @@ export function arrangementBatch(sql,user,{date,email,periods:requested,reportId
         const demand = demands[index];
         const sources = [...demand.absentStaffIds].sort().map(id => {
           const source = timetable.rows.get(id)?.find(l => l.period === lesson.period);
-          return [id,identities.get(id),source?.id,source?.className,timetable.teams.get(source?.id)];
+          return [id,identities.get(id),source?.id,source?.className,timetable.teams.get(source?.id+'_'+lesson.period)];
         });
         lesson.review = draftReference(sql, ['lesson',user.email,date,address,staff.id,
           lesson.period,lesson.id,sources]);
@@ -197,15 +198,18 @@ export function arrangementBatch(sql,user,{date,email,periods:requested,reportId
 
 function candidateTimetables(day,state,requested,reservations,absent,linked) {
   // Build a public timetable per colleague. Never return staff records, absence details or assignments.
-  const rows=new Map(), teams=new Map();
+  const rows=new Map(), teams=new Map(), origin=lessonOrigins(day);
   for (const l of day.lessons) {
     if (l.suspended) continue;
-    if (l.teachers.length>1) teams.set(l.id,[...l.teachers].sort());
-    for (const id of l.teachers) {
-      if (!rows.has(id)) rows.set(id,[]);
-      for (const period of periods(l.periods)) rows.get(id).push({
-        id:l.id,period,subject:l.subject,className:l.className,venue:l.venue || '',...(l.groupOnly && {groupOnly:true}),
-      });
+    const team=l.teachers.length>1 ? [...l.teachers].sort() : null;
+    for (const period of periods(l.periods)) {
+      const lessonId=origin(l.id,period);
+      if (team) teams.set(lessonId+'_'+period,team);
+      for (const id of l.teachers) {
+        if (!rows.has(id)) rows.set(id,[]);
+        rows.get(id).push({id:lessonId,period,subject:l.subject,className:l.className,
+          venue:l.venue || '',...(l.groupOnly && {groupOnly:true})});
+      }
     }
   }
   // Availability is the same for every source in this dated batch.
@@ -240,7 +244,7 @@ function reviewedLessons({rows,teams},staff,demands) {
   const teamKeys=new Map();
   const teamIndex=d=>{
     const lesson=rows.get(staff.id)?.find(l=>l.period===d.period);
-    const teachers=teams.get(lesson?.id);
+    const teachers=teams.get(lesson?.id+'_'+d.period);
     const shared=d.sharedKey && d.absentStaffIds.length>1 ? d.absentStaffIds : undefined;
     if (!teachers && !shared) return {};
     // Equal combined labels can still swap a teacher between classes.

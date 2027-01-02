@@ -798,3 +798,6 @@ Use an ordinary approved planner and a separate officer. Have each apply a teach
 1. Release automatic and peer cover with fake providers. Test a visible release and a hidden release. Reapply before school. Confirm the previous snapshot, visibility and charges remain unchanged until another Daily Notify.
 2. Review at 7:59 am and Apply at 8:00 am for P2. Reject a changed room or newly occupied slot. Verify an edit to a later period still works. Check the earlier issued and applied clocks after a bell change.
 3. Report a later absence for a teacher with a started duty. Verify the original assignment and published charge survive an unrelated edit. Check the warning in the duty officer view and its absence from the sponsor view.
+### STAPLER split continuity
+
+Split a continuous lesson into separate cards. Keep one original card and change a future room. Check the correct room and instructions in each period, one original agreement, unchanged R, and no duplicate decisions. Repeat from the first imported timetable, after another Apply and after recovery. Test a missing period, a replaced team, an unrelated card with a similar name and a supplied origin map. None grants new consent. A damaged period reference, parent or version must fail recovery.

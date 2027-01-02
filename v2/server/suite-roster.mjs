@@ -700,6 +700,8 @@ export function validate(next, previous = {}, user, periodStarts, project = day 
     );
     requireThat(same(day.recess, prior[date] ? prior[date].recess : previous.recess),
       'Reload the recess rules for this date.');
+    requireThat(appliedDate===date || same(day.staplerOrigins,prior[date]?.staplerOrigins),
+      'Only STAPLER can record the original teaching periods.');
     guardRecessDecisions(day, prior[date]);
     requireThat(same(day.peerReservations, prior[date]?.peerReservations),
       'Peer requests changed. Reload the roster.');

@@ -8,6 +8,7 @@ import { checkOpeningRecord } from '../server/roster-opening-ledger.mjs';
 import {validateSavedPattern} from '../server/roster-source-evidence.mjs';
 import { importedLessonsByTeacher } from '../server/roster-baselines.mjs';
 import {recessForms,validateBaselineRecess} from '../public/roster-rules.js';
+import {splitOrigins} from '../server/stapler-split.mjs';
 import {appliedBreaks} from '../server/stapler-recess.mjs';
 import {validClasses} from '../public/stapler-classes.js';
 import {validFormLevels} from '../public/stapler-cohorts.js';
@@ -310,7 +311,7 @@ function plans(table,data,sql) {
     check(savedDays.has(row.day) && text(row.name) && row.name.length<=100 &&
       text(row.actor) && Number.isSafeInteger(row.at));
   }
-  const confirmed = new Map();
+  const confirmed = new Map(), beginnings=new Map();
   for (const {day,version,kind,source} of versions) {
     check(date(day) && Number.isSafeInteger(version) && version>=0);
     const plan = records.get(byDay(day,version));
@@ -366,9 +367,10 @@ function plans(table,data,sql) {
     check(unique(members.map(m=>m.id)) && unique(members.map(m=>m.alias)));
     const mapping = new Map(members.map(m=>[m.alias,m.id]));
     check([...staff].every(id=>mapping.has(id)));
-    if (kind==='confirm') {
-      check(lessons.length>0);
-      confirmed.set(byDay(day,version),lessons.map(lesson=>({
+    if (kind==='confirm' || (version===0 && kind==='Day timetable' && plan.members)) {
+      if (kind==='confirm') check(lessons.length>0);
+      const target=kind==='confirm' ? confirmed : beginnings;
+      target.set(byDay(day,version),lessons.map(lesson=>({
         ...lesson,venue:lesson.venue??'',suspended:lesson.suspended===true,
         teachers:lesson.teachers.map(alias=>mapping.get(alias)),
       })));
@@ -376,13 +378,24 @@ function plans(table,data,sql) {
   }
   const appliedVersions = new Map();
   const appliedKeys=new Set();
-  const active = new Map();
+  const active = new Map(), origins=new Map();
   const appliedEvents=new Map();
   for (const {day,version,actor,at} of table('stapler_applied','day,version')) {
     appliedEvents.set(byDay(day,version),{actor,at});
     appliedKeys.add(byDay(day,version));
     check(confirmed.has(byDay(day,version)));
     check(!applicationSetupIssue(records.get(byDay(day,version))));
+    const saved=data.days[day]?.staplerOrigins;
+    if (saved) {
+      const previous=appliedVersions.get(day) ?? 0;
+      if (previous>=saved.from) {
+        const source=active.get(day) ?? beginnings.get(byDay(day,0));
+        check(source && (previous===saved.from || origins.has(day)));
+        const computed=splitOrigins({lessons:source,staplerOrigins:origins.get(day)},confirmed.get(byDay(day,version)),previous);
+        check(computed);
+        origins.set(day,{version,...computed});
+      }
+    }
     appliedVersions.set(day,version);
     active.set(day,confirmed.get(byDay(day,version)));
   }
@@ -417,6 +430,7 @@ function plans(table,data,sql) {
   }));
   for (const [day,lessons] of active) check(data.days[day]?.staplerDate===day && same(data.days[day].lessons,lessons));
   for (const day of Object.values(data.days)) {
+    check(same(day.staplerOrigins,origins.get(day.date)));
     if (day.staplerDate) check(active.has(day.date) && day.staplerDate===day.date);
     if (day.appliedRecess!==undefined) {
       const version=appliedVersions.get(day.date);

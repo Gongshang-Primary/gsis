@@ -17,6 +17,7 @@ import {legacyClassKey,plannerClasses,validMembership} from '../public/roster-me
 // Suite.run authenticates the school account and holds the SQLite transaction.
 // Editing a plan never changes operational Roster data. Only applyStapler can
 // promote the saved, confirmed version, through the normal audited save path.
+import { splitOrigins } from './stapler-split.mjs';
 import { reliefReview } from './stapler-relief.mjs';
 import { Problem, uuid } from './classes.mjs';
 import { noticeRoster, staplerIndex } from './suite-roster-storage.mjs';
@@ -1364,6 +1365,19 @@ function reviewedDay(sql,day,plan,initial,members,published,state,starts,data,no
   for (const id of needed) check(present.get(id)?.group!=='Daily ad hoc',
     'A planned teacher is now marked daily ad hoc. Review the staff list.',409);
   const updated={...day,staff,lessons,staplerDate:date,appliedRecess:appliedBreaks(day,plan,state.version,initial)};
+  delete updated.staplerOrigins;
+  const from=state.appliedVersion ?? 0;
+  if (from || state.history.at(-1)?.kind==='Day timetable' && initial?.members) {
+    let source=day;
+    if (!from) {
+      const mapping=new Map(initial.members.map(m=>[m.alias,m.id]));
+      source={lessons:operationalLessons(initial.lessons).map(row=>({
+        ...row,teachers:row.teachers.map(id=>mapping.get(id)),
+      }))};
+    }
+    const origins=splitOrigins(source,lessons,from);
+    if (origins) updated.staplerOrigins={version:state.version,...origins};
+  }
   if (updated.recess) checkBreaks(updated,starts);
   return reliefReview(sql,day,updated,new Set(labels.keys()),data,starts,now);
 }
@@ -1440,6 +1454,8 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now(),o
 export function guardStapler(sql,previous,data,importing=false) {
   for (const [date,day] of Object.entries(data.days || {})) {
     const original=previous.days?.[date];
+    check(same(day.staplerOrigins,original?.staplerOrigins),
+      'Only STAPLER can record the original teaching periods.',409);
     check(same(day.appliedRecess,original?.appliedRecess),
       'Only applying a STAPLER plan can change its saved breaks.',409);
     if (!importing) check(same(day.baselineRecess,original?.baselineRecess) &&

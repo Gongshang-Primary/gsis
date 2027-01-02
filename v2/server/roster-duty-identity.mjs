@@ -1,3 +1,4 @@
+import { lessonOrigins } from '../public/roster-lesson-origin.js';
 import { periods } from '../public/suite-roster-policy.js';
 
 // A reusable slot ID does not prove the class or participants. Compare
@@ -5,9 +6,10 @@ import { periods } from '../public/suite-roster-policy.js';
 export function dutyIdentities(day,state) {
   const source = new Map();
   if (state.demands.some(d => d.sharedKey)) {
+    const origin=lessonOrigins(day);
     for (const l of day.lessons) if (!l.suspended) {
       for (const n of periods(l.periods)) for (const id of l.teachers)
-        source.set(id + ':' + n, [l.id,l.className]);
+        source.set(id + ':' + n, [origin(l.id,n),l.className]);
     }
   }
 

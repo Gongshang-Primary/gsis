@@ -40,7 +40,7 @@ function blocks(day, staffId, starts, scheduled, project = unchanged) {
     let block = result.at(-1);
     const scope = lessonScope(d), bindings=bindingsFor(d);
     if (!block || separate.has(d.period) || separate.has(block.last) || block.lesson !== d.lessonId ||
-        d.period !== block.last + 1 || block.scope !== scope ||
+        d.period !== block.last + 1 || block.scope !== scope || block.rows[0].venueId!==d.venueId ||
         JSON.stringify(bindings)!==JSON.stringify(block.bindings)) {
       block = {
         lesson: d.lessonId,
@@ -182,12 +182,12 @@ function status(data, r, now, starts, available, project, people, view) {
   if (r.status === 'accepted') {
     if (people && !agreementAccounts(r,r.proposalId && data.exchange?.proposals?.find(p=>p.id===r.proposalId),people))
       return 'unlinked';
-    const active=r.appliedBlock ? {...r,block:r.appliedBlock} : r;
-    return day && r.rows.every((id) =>
-      day.assignments.some((a) => a.demandId === id && a.origin === 'peer' && a.staffId === r.to),
-    ) && (available || blocks(day, r.from, starts, null, project)).some(b => sameBlock(active,b))
-      ? 'accepted'
-      : 'replaced';
+    if (!day || !r.rows.every(id=>day.assignments.some(a=>
+        a.demandId===id && a.origin==='peer' && a.staffId===r.to))) return 'replaced';
+    const groups=available || blocks(day,r.from,starts,null,project);
+    const keys=r.appliedBlocks ?? [r.appliedBlock ?? r.block];
+    return keys.length && keys.every(block=>groups.some(b=>sameBlock({...r,block},b))) ?
+      'accepted' : 'replaced';
   }
   if (r.status !== 'pending') return r.status;
   // Older records can contain multiple pending offers for one demand.
@@ -863,9 +863,15 @@ export function planExchange(data,before,day,{starts,now,project,originalProject
     }
     if (retainedRows.length===active.length) {
       if (r.status!=='accepted') return r;
-      const block=revised(r.from).find(b=>boundTo(r,b) && b.rows.length===r.rows.length &&
-        b.rows.every((d,i)=>d.id===r.rows[i]));
-      if (block) return block.id===(r.appliedBlock ?? r.block) ? r : {...r,appliedBlock:block.id};
+      // A room edit can split one continuous lesson into distinct blocks.
+      // Keep the accepted scope only for a complete partition. Never
+      // expand it to cover an adjacent lesson in the same class.
+      const groups=revised(r.from).filter(b=>boundTo(r,b) && b.rows.every(d=>r.rows.includes(d.id)));
+      if (groups.flatMap(b=>b.rows).length===r.rows.length) {
+        const {appliedBlock,appliedBlocks,...original}=r;
+        if (groups.length===1) return groups[0].id===r.block ? original : {...original,appliedBlock:groups[0].id};
+        return {...original,appliedBlocks:groups.map(b=>b.id)};
+      }
     }
     return {...r,status:'replaced',retiredAt:r.retiredAt || retiredAt,retainedRows};
   });
