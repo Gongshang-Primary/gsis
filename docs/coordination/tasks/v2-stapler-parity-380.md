@@ -263,3 +263,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Meeting availability
 
 [Use only released relief for common meeting availability](v2-meeting-release-503.md)
+
+### 3 January 2027 · Duty editor performance and activation
+
+[Keep period changes stable across duty receipts and align candidate timetables](v2-stable-duty-grid-504.md)

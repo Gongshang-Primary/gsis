@@ -128,3 +128,25 @@
   outline: 2px solid #075b49;
   outline-offset: 2px;
 }
+.roster-planner .ops-candidate-scroll.shared-periods {
+  position: relative;
+  container-type: inline-size;
+}
+.roster-planner .ops-candidate-grid {
+  min-width: calc(var(--ops-periods) * 64px + 24px);
+}
+.roster-planner .ops-candidate-grid .ops-work-card {
+  overflow: visible;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 166px;
+}
+.roster-planner .ops-candidate-grid :is(.ops-work-head, h4) {
+  position: sticky;
+  left: 0;
+  max-width: calc(100cqw - 24px);
+}
+.roster-planner .ops-candidate-grid .ops-work-stats { order: 0; }
+.roster-planner .ops-candidate-grid .ops-work-head > :last-child { order: 1; }
+@media (max-width: 560px) {
+  .roster-planner .ops-top-candidates button { width: 100%; border-radius: 6px; }
+}
