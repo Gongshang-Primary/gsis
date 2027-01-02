@@ -8,7 +8,7 @@ import {
 } from './lord-schedule.js';
 import { installTableScroll } from './table.js';
 import { unitKey } from './venue-fields.js';
-import { firstOccurrences, interval, spaceMatcher, requiresApproval, roomPolicy, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
+import { bookingEnded, firstOccurrences, interval, spaceMatcher, requiresApproval, roomPolicy, occurrenceOrder, timetableRows, venueConflict } from './venue-time.js';
 import { button, el, modal } from './ui.js';
 import {
   today,
@@ -198,6 +198,7 @@ export function mount(root, ctx) {
   let refreshGrid, refreshDialog, refreshNotices;
   function checkDay() {
     refreshNotices?.();
+    if (reviewing && pendingReviewLink && bookingEnded(pendingReviewLink)) draw();
     const day = today();
     if (day === clockDay) return;
     if (refreshDialog) refreshDialog();
@@ -637,6 +638,7 @@ export function mount(root, ctx) {
       status === 'Cancelled' ? (series ? 'Cancel series' : 'Cancel booking') : verb,
       async () => {
         if (stale || ctx.revision !== revision) requireReview();
+        if (status === 'Confirmed' && bookingEnded(b)) throw Error('This booking has ended. You can only decline it.');
         try {
           await save(data => {
             for (const item of data.bookings) if (ids.has(item.id)) item.status = status;
@@ -1105,6 +1107,7 @@ export function mount(root, ctx) {
   // and room assignment determine whether this view can offer a decision.
   const links = new URLSearchParams(location.search).getAll('booking');
   let reviewing = links.length > 0;
+  let pendingReviewLink;
   function leaveReview() {
     if (!reviewing) return;
     reviewing = false;
@@ -1115,7 +1118,7 @@ export function mount(root, ctx) {
   function approvalButtons(b, conflict) {
     const r = room(b.room);
     if (b.status !== 'Pending' || !canApprove(r)) return [];
-    const approve = r?.enabled && button('Approve', () => decide(b, 'Confirmed'), 'primary');
+    const approve = r?.enabled && !bookingEnded(b) && button('Approve', () => decide(b, 'Confirmed'), 'primary');
     if (approve && conflict(b)) {
       approve.disabled = true;
       approve.title = approvalBlocked;
@@ -1125,7 +1128,7 @@ export function mount(root, ctx) {
   }
   const notifyRoom = r => ctx.user.role === 'power' && canApprove(r) && roomPolicy(r) === 'notify';
   const ownerNotice = b => b.kind === 'Booking' && b.status === 'Confirmed' &&
-    notifyRoom(room(b.room)) && Date.parse(b.date + 'T' + b.to + ':00+08:00') > Date.now();
+    notifyRoom(room(b.room)) && !bookingEnded(b);
   function review(dates, conflict) {
     const id = links[0];
     const valid = links.length === 1 && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
@@ -1135,7 +1138,8 @@ export function mount(root, ctx) {
       r &&
       b.status === 'Pending' &&
       canApprove(r) &&
-      Date.parse(b.date + 'T' + b.to + ':00+08:00') > Date.now();
+      !bookingEnded(b);
+    pendingReviewLink = pending ? b : null;
     const own = b && b.owner === ctx.user.email;
     const card = el('section', null, 'card');
     const ownerView = b && ownerNotice(b);

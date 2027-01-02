@@ -1,5 +1,5 @@
 import { check, text, list, date, time } from './suite-calendar.mjs';
-import { dayMinutes, firstOccurrences, interval, requiresApproval, roomPolicy, spaceMatcher, venueConflict } from '../public/venue-time.js';
+import { bookingEnded, dayMinutes, firstOccurrences, interval, requiresApproval, roomPolicy, spaceMatcher, venueConflict } from '../public/venue-time.js';
 import { period, periodCount } from '../public/lord-schedule.js';
 import { uuid } from './classes.mjs';
 
@@ -199,6 +199,7 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
         ['Confirmed', 'Declined'].includes(b.status) && same({ ...b, status: prior.status }, prior);
       if (decision) {
         check(admin || assigned.has(b.room), 'Only an assigned room owner or administrator can decide this request.');
+        check(b.status !== 'Confirmed' || !bookingEnded(b), 'This booking has ended. You can only decline it.');
       } else {
         check(!prior || admin || prior.owner === user.email, 'Booking owner required.');
         check(admin || b.owner === user.email, 'You can only book for yourself.');

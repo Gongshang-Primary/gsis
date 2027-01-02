@@ -1793,3 +1793,25 @@ test('Mobile WhatsApp settings distinguish Venue switch state from each approved
   await expect(page.getByText(/Missing approved templates for Venue bookings/)).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
 });
+
+for (const dialog of [false,true]) test('A pending link expires while '+(dialog?'confirming approval':'reading the request'),async({page})=>{
+  const {read,studio,other}=await fixture(page,'power',[],{time:'09:28:00'});
+  Object.assign(other,{room:studio.id,status:'Pending'});
+  const before=structuredClone(read());
+  await page.goto(reviewUrl(other.id));
+  await expect(button(page,'Approve')).toBeVisible();
+  if (dialog) await button(page,'Approve').click();
+  await page.clock.fastForward(150000);
+  if (dialog) {
+    const modal=page.getByRole('dialog');
+    await button(modal,'Approve').click();
+    await expect(modal.getByRole('alert')).toContainText('ended');
+    await button(modal,'Cancel').click();
+  }
+  await expect(page.getByRole('heading',{name:'Booking unavailable'})).toBeVisible();
+  await expect(button(page,'Approve')).toHaveCount(0);
+  await button(page,'Approvals').click();
+  await expect(button(page,'Approve')).toHaveCount(0);
+  await expect(button(page,'Decline')).toBeVisible();
+  expect(read()).toEqual(before);
+});
