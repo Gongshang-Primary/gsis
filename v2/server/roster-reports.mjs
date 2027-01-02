@@ -5,7 +5,8 @@ import {arrangementPreview,arrangementBatch,checkPlan,noteReview} from './roster
 import { combinationDetails, canKeepArrangement, sameSavedLesson, sameProposal } from '../public/roster-arrangements.js';
 import { Problem, uuid } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
-import { apply, view, checkReportDate, reportEditor } from './suite-roster.mjs';
+import { recordAbsence, view, checkReportDate, reportEditor } from './suite-roster.mjs';
+import { reconcileReports } from './roster-reconciliation.mjs';
 import { selectedHours } from '../public/roster-report-hours.js';
 import { preferences } from './wa-settings.mjs';
 import { changeNotices } from './wa.mjs';
@@ -26,9 +27,9 @@ export function reportChanges(sql,user,revision,scope={}) {
 
 // Suite checks the live role, session and actor before entering this synchronous
 // transaction. Only calendar reports may use this path, never timetable edits.
-export function reportAbsence(sql, user, body, revision) {
+export function reportAbsence(sql, user, body, revision, preview=false) {
   const { requestId, absenceEntry: input, before, revision: base } = body;
-  if (!uuid(requestId) || !input || typeof input !== 'object' ||
+  if ((!preview && !uuid(requestId)) || !input || typeof input !== 'object' ||
       !Number.isSafeInteger(base) || base < 0 || base > revision)
     throw new Problem('Reload your absence form.', 409);
   const scope=body.brief ? {brief:true,reviewDate:body.reportReviewDate,reviewUntil:body.reportReviewUntil} : {};
@@ -37,8 +38,8 @@ export function reportAbsence(sql, user, body, revision) {
   const visibleRows = data => view(data, user).absenceCalendar || [];
   const payload = reportPayload(body);
   if (payload===null) throw new Problem(reportSizeWarning(input),413);
-  sql.exec('CREATE TABLE IF NOT EXISTS roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor, request))');
-  const [prior] = sql.exec('SELECT payload,revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,requestId);
+  if (!preview) sql.exec('CREATE TABLE IF NOT EXISTS roster_report_receipts(actor TEXT, request TEXT, payload TEXT, revision INTEGER, PRIMARY KEY(actor, request))');
+  const [prior] = preview ? [] : sql.exec('SELECT payload,revision FROM roster_report_receipts WHERE actor=? AND request=?',user.email,requestId);
   if (prior) {
     const saved=JSON.parse(prior.payload);
     const original=Array.isArray(saved) ? prior.payload : saved.payload;
@@ -65,6 +66,9 @@ export function reportAbsence(sql, user, body, revision) {
   if (!Object.hasOwn(input,'id') && !Object.hasOwn(input,'ids') && before != null)
     throw new Problem('Refresh the report form.',409);
   let data;
+  const reviewing=preview || Object.hasOwn(input,'reconcile');
+  if (reviewing && (input.proposals || input.instructions || editsGeneralNote(input)))
+    throw new Problem('Review instructions separately.');
   try {
     if (Object.hasOwn(input,'proposals')) {
       if (base!==revision) throw new Problem('The roster changed. Refresh and review the latest proposals.',409);
@@ -72,7 +76,13 @@ export function reportAbsence(sql, user, body, revision) {
     } else if (editsGeneralNote(input) || Object.hasOwn(input,'instructions')) {
       if (base !== revision) throw new Problem('The roster changed. Review the latest instructions.',409);
       data = editInstructions(sql,user,input,previous);
-    } else data = prepareReports(sql,user,input,previous,body.reviewedHours);
+    } else {
+      const {reconcile,...entry}=input;
+      data=prepareReports(sql,user,entry,previous,body.reviewedHours,reviewing);
+      const result=reconcileReports(sql,user,entry,previous,data,before,preview,reconcile);
+      if (preview) return result;
+      data=result;
+    }
   } catch (e) {
     if(e instanceof Problem) throw e;
     throw new Problem(e.message);
@@ -107,8 +117,12 @@ export function reportAbsence(sql, user, body, revision) {
     input.cancel ? 'Cancel report' : input.id ? 'Edit report' : 'Report absence');
   // Only first reports marked by the saved rule enter the WhatsApp outbox.
   // Keep the fast path independent of timetable reads and external services.
-  if (!input.id && expected.some(row => row.leaveSchoolEarly === true))
-    changeNotices(sql,'roster',{onDuty:data.onDuty,absenceCalendar:expected},{},user.email,revision+1);
+  if (!input.id && expected.some(row => row.leaveSchoolEarly === true)) {
+    const first=expected.filter(row=>row.leaveSchoolEarly && !previous.absenceCalendar?.some(old=>
+      old.date===row.date && old.leaveSchoolEarly && (old.reportedStaffId && row.reportedStaffId
+        ? old.reportedStaffId===row.reportedStaffId : old.email===row.email)));
+    if (first.length) changeNotices(sql,'roster',{onDuty:data.onDuty,absenceCalendar:first},{},user.email,revision+1);
+  }
   sql.exec('INSERT INTO roster_report_receipts VALUES(?,?,?,?)',user.email,requestId,
     receipt,revision+1);
   recordInstructionVersions(sql,before,expected,revision+1,user.email);
@@ -146,7 +160,7 @@ export function reportReceipts(sql, user, {pending}) {
   return {recent,matched:match?.revision ?? null};
 }
 
-function prepareReports(sql,user,input,previous,reviewedHours) {
+function prepareReports(sql,user,input,previous,reviewedHours,reviewing) {
   const {aliases=[input.alias], plan=[], generalNote='', generalNotes=[], generalTeachers=[],
     reliefRequired=true, instructionsNA, noteReview:review, ...base}=input;
   const editing=Object.hasOwn(input,'id') || Object.hasOwn(input,'ids');
@@ -172,8 +186,14 @@ function prepareReports(sql,user,input,previous,reviewedHours) {
     throw new Problem('School bell times changed. Refresh and review the selected periods before saving.',409);
   let data=previous;
   const offset=previous.absenceCalendar?.length || 0;
+  const seen=new Set();
   for(const alias of aliases){
-    data=apply({absenceEntry:input.aliases?{...base,alias}:base},data,user,starts);
+    data=recordAbsence(input.aliases?{...base,alias}:base,data,user,starts,reviewing);
+    if (!editing) {
+      const email=data.absenceCalendar.at(-1).email;
+      if (seen.has(email)) throw new Problem('Select each teacher only once.');
+      seen.add(email);
+    }
     if(data.absenceCalendar.length-offset>366) throw new Problem('Submit up to 366 teacher dates at a time.');
   }
   if(editing) return data;

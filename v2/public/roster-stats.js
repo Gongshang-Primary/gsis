@@ -87,12 +87,23 @@ function annualReport(data, to) {
 // periods of an all-day or timed report from the present bell schedule.
 function reportDates(rows,from,to,valid,details) {
   const timetable=new Map(details.map(d=>[d.date,d.absentDays])), dates=new Map();
-  for (const {date,email,periods} of rows || []) {
+  // Preidentity reports can share an account with a new contribution on
+  // that same school day. Never join across dates or ambiguous staff IDs.
+  const ids=new Map();
+  for (const row of rows || []) {
+    if (!row.reportedStaffId || typeof row.email!=='string' || row.date<from || row.date>to) continue;
+    const key=row.date+'|'+row.email.trim().toLowerCase();
+    const prior=ids.get(key);
+    ids.set(key,prior===undefined || prior===row.reportedStaffId ? row.reportedStaffId : null);
+  }
+  for (const {date,email,periods,reportedStaffId} of rows || []) {
     if (!valid(date) || date<from || date>to) continue;
     if (!dates.has(date)) dates.set(date,{reports:0,accounts:new Map(),missing:0});
     const day=dates.get(date);
     day.reports++;
-    const account=typeof email==='string' && email.trim().toLowerCase();
+    const address=typeof email==='string' && email.trim().toLowerCase();
+    const staffId=reportedStaffId || (address && ids.get(date+'|'+address));
+    const account=staffId ? 'id:'+staffId : address;
     if (!account) { day.missing++; continue; }
     const person=day.accounts.get(account) || {slots:new Set()};
     if (Array.isArray(periods) && periods.length && periods.every(n=>Number.isInteger(n) && n>=0 && n<=16)) {

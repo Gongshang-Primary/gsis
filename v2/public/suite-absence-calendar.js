@@ -11,6 +11,7 @@ import { reviewHours } from './roster-issued-hours.js';
 import { reportReview, editReportInstructions, editGeneralNote, savedInstructions } from './report-review.js';
 import { editOwnArrangements } from './report-proposals.js';
 import { mergeImpact, reviewMerge } from './report-merge.js';
+import { combinedReview } from './report-reconciliation.js';
 import { proposalPanel } from './roster-exchange.js';
 import { matchesReviewedLesson, combinationMatches, combinationLabel, lessonLabel } from './roster-arrangements.js';
 import { confirmationReview, eligibleRelief, previewRelief, reportedAway } from './roster-confirm.js';
@@ -918,6 +919,19 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     const current=ctx.data.absenceCalendar?.find(item=>item.id===saved.id);
     return authorized(saved) && JSON.stringify(current)===JSON.stringify(saved);
   }
+  async function compareContributions(input,targets) {
+    if (!ctx.previewAbsence) return input;
+    const alias=input.alias?.trim().toLowerCase();
+    const email=alias && (alias.includes('@') ? alias : alias+'@gsps.edu.sg');
+    const changed=new Set(targets.map(r=>r.id));
+    const related=(ctx.data.absenceCalendar || []).some(other=>!changed.has(other.id) &&
+      (targets.some(row=>row.email===other.email && row.date===other.date) ||
+        email===other.email && input.date===other.date));
+    if (!related && targets.length<2) return input;
+    const agreed=await combinedReview(ctx,input,input.cancel ? 'Confirm cancellation' : 'Save correction');
+    if (!agreed) throw Error('Nothing saved. The reports are unchanged.');
+    return agreed;
+  }
   function edit(row) {
     if ((row?.date || date)<today()) return ctx.status('Past absence reports are view only.');
     if (row && !currentReport(row)) return ctx.status('The report changed. Refresh before editing.');
@@ -970,7 +984,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         const modalForm = inputs.date.form;
         try {
           if (command.pending()) await command.retry();
-          else await command.save(input);
+          else await command.save(await compareContributions(input,row ? [row] : []));
         } finally {
           for (const child of modalForm.children)
             if (!child.classList.contains('buttons') && !child.classList.contains('error'))
@@ -1046,9 +1060,9 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       }
       try {
         if (command.pending()) await command.retry();
-        else await command.save(targets.length === 1
+        else await command.save(await compareContributions(targets.length === 1
           ? {id:targets[0].id,cancel:true}
-          : {ids:targets.map(row=>row.id),cancel:true});
+          : {ids:targets.map(row=>row.id),cancel:true},targets));
       } catch (error) {
         if (!active()) return;
         review.actions.lastElementChild.textContent=command.pending() ? 'Retry same cancellation' : label;
@@ -1337,6 +1351,26 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
       if (error.textContent) error.scrollIntoView({block:'nearest'});
     }
   }
+  function offerCombined(input,target,dates,teachers) {
+    if (!ctx.previewAbsence) return;
+    const review=button('Review combined absence',async()=>{
+      if (command.pending() || review.disabled) return;
+      review.disabled=true;
+      try {
+        if (input.otherReason && teachers.some(person=>!draft.reasonTargets?.includes(person.email)) &&
+            !window.confirm('Apply the entered reason details to every selected teacher?')) return;
+        const agreed=await combinedReview(ctx,input,'Continue to instructions');
+        if (!agreed || !review.isConnected) return;
+        error.textContent='';
+        reliefReview.show(input,target,dates,async final=>{
+          const checked=JSON.stringify(final)===JSON.stringify(input) ? agreed :
+            await combinedReview(ctx,final,'Save combined absence');
+          if (checked && review.isConnected) await commit(checked);
+        },teachers);
+      } finally { review.disabled=false; }
+    },'primary');
+    choices.prepend(review);
+  }
   function resolveOverlap(plan, input) {
     const { conflicts, merge, duplicate } = plan;
     const saved = conflicts[0];
@@ -1345,7 +1379,9 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     if (plan.timingsUnavailable)
       error.textContent += ' School times are unavailable. Refresh before comparing clock and period entries.';
     else if (conflicts.some(row => !sameDetails(row,input)))
-      error.textContent += ' The relief choice or reason differs. Edit the reports to keep the periods separate.';
+      error.textContent += ctx.previewAbsence ?
+        ' The relief choice or reason differs. Review both reports or edit the original.' :
+        ' The relief choice or reason differs. Edit the reports to keep the periods separate.';
     choices.replaceChildren(el('span', 'New report · ' + reportDetails(input)));
     for (const row of conflicts) {
       const line = el('div', null, 'ops-actions');
@@ -1448,7 +1484,11 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
     for (const person of teachers) {
       const plan=reviewAbsence(reports,{...input,alias:person.email},starts);
       if (!plan.conflicts.length) continue;
-      if (teachers.length===1) return resolveOverlap(plan,input);
+      if (teachers.length===1) {
+        resolveOverlap(plan,input);
+        offerCombined(input,target,dates,teachers);
+        return;
+      }
       for (const row of plan.conflicts) conflicts.push({person,row});
     }
     if (conflicts.length) {
@@ -1463,6 +1503,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
         list.append(item);
       }
       choices.append(list);
+      offerCombined(input,target,dates,teachers);
       const blocked = new Set(conflicts.map(({person}) => person.email));
       const remaining = teachers.filter(person => !blocked.has(person.email));
       if (replaceTeachers && remaining.length) {

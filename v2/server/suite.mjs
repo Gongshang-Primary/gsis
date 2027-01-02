@@ -12,6 +12,7 @@ import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
 import { personalHistory } from './roster-personal-history.mjs';
 import { personalQuota } from './roster-personal-quota.mjs';
+import { reportReader } from './roster-report-identity.mjs';
 import { instructionSources, reportReceipts, reportAbsence, reportAudience, reportsOnly, reportChanges } from './roster-reports.mjs';
 import { rosterHealth, schedulerArchive, importBaseline, rosterPublication } from './roster-operations.mjs';
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
@@ -22,7 +23,7 @@ import { planningClock, reviewClocks } from './roster-duty-times.mjs';
 import { ownCancellations } from './roster-cancellations.mjs';
 import { preferences } from './wa-settings.mjs';
 import { noticeDirectory } from './wa-roster.mjs';
-import { timetableAbsences, releaseAbsence, protectAbsences } from './roster-release.mjs';
+import { timetableAbsences, releaseAbsence, protectAbsences, recordConfirmedReport } from './roster-release.mjs';
 import { contacts, setupDispatch, changeNotices, whatsapp, ownDuties, rosterInbox } from './wa.mjs';
 import { quotaInputs, validateQuotaSettings, openingCap, rosterGroup } from '../public/roster-quota.js';
 import { publishedCounts } from '../public/suite-roster-policy.js';
@@ -360,6 +361,7 @@ export class Suite {
     sql.exec('CREATE INDEX IF NOT EXISTS suite_history_revisions ON suite_history(module,revision)');
   }
   run(app, action, user, body) {
+    if (app==='roster') user=reportReader(this.sql,user);
     const directory = this.members.get(app),
       { role, email } = user;
     if (!directory || this.role(app, email) !== role) throw new Problem('Access changed.', 403);
@@ -425,8 +427,8 @@ export class Suite {
       return reportReceipts(this.sql,user,body);
     if (app === 'roster' && action === 'report-instructions' && body)
       return instructionReview(this.sql,user,body,revision);
-    if (app === 'roster' && action === 'report' && body)
-      return reportAbsence(this.sql, user, body, revision);
+    if (app === 'roster' && (action === 'report' || action === 'report-preview') && body)
+      return reportAbsence(this.sql, user, body, revision, action==='report-preview');
     if (app === 'roster' && action === 'updates' && body) {
       // Only a consecutive sequence of report receipts permits a partial
       // refresh. A changed timetable, publication or duty list requires state.
@@ -586,6 +588,7 @@ export class Suite {
           const report=previous.absenceCalendar.find(r=>r.id===command.id && r.date===command.date);
           data=prepareLessonRequests(data,report,command.staffId,profiles,preferences(this.sql).timing.periodStarts,
             project,Date.now(),instructionSources(this.sql,report,revision+1),this.sql,revision+1);
+          recordConfirmedReport(this.sql,command.date,data.days[command.date].absences.at(-1),report);
         }
         if (Object.keys(data.allocationDrive || {}).length !== Object.keys(previous.allocationDrive || {}).length) {
           const available = new Set(allocationView(this.sql, previous).allocationLogs.map((log) => log.id));

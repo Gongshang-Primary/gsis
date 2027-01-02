@@ -319,3 +319,13 @@ Apply R separately for each date after earlier days are final. It subtracts earl
 Use the next calendar date in Singapore for both the evening draft and its duty summary. A Friday evening does not start a Monday plan. A missing timetable, explicit closure, unverified day or fully suspended day cannot move the check to a later date. A verified weekend teaching day still qualifies. An empty demand list can still produce an initial duty summary. Never infer publication or a successful draft from this message.
 
 Check the actual recipients and delivery history before enabling notices. Existing uncertain, sent or delivered records stay in force. A timing change does not automatically resend an earlier submission.
+## Report the same date again
+
+In Report Absence choose the dates, teachers and periods. If existing periods overlap, choose **Review combined absence**. Check the earlier records, proposed times, periods before and after, and any confirmed timetable cover. A later entry can bridge two reports. A covered selection with the same details needs no second save. Adjacent periods and separate dates can still be submitted directly.
+
+1. To add an absence, choose **Continue to instructions**. Keep the existing records and enter only the instructions for this contribution. Submit once. Review any changed notes and confirm. A different reason or relief choice stays on its own contribution. The existing record keeps its original author and notes.
+2. To shorten or correct a specific report, go back and choose **Edit existing**. Review the periods that would become available. Saving a shorter report changes only that record. Another valid report can still cover the same period. Cancel absence removes only the selected record.
+3. If another person edited the same periods while the form was open, refresh and review the latest entries. After a lost response use **Retry same report** or **My save receipts**. Never resubmit just to obtain another receipt.
+4. Confirmation, publication, existing duties and charges stay separate. Calendar changes alone do not release a colleague, replace published instructions or publish relief. Check **Lesson cover** for confirmed periods. Keep cover while any valid report needs it.
+
+The date, teacher and period identify unavailable time. A partial clock interval can block a period without covering the entire period. Where Contacts provides a unique school identity, a new report records that identity. Earlier records without a verified identity retain their original account evidence.

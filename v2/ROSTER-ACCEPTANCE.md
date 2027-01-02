@@ -739,3 +739,11 @@ At phone width use Staff to enter one restricted range, correct it, filter to an
 ### Evening date boundary
 
 Use a recording provider with only Monday saved. Simulate Friday and Saturday at 16:00, then Sunday at 15:59, 16:00 and 16:30 Singapore time. Expect the first audience only at Sunday 16:00. Test a six officer lineup with no absence and no administrator on duty. No extra recipient, release, unchanged repeat or expired queue submission is allowed. Add a verified exception day and separate unverified, closed, suspended and empty dates. Use a new slot receipt for each case. The final 06:29 allocation and 06:30 outcome remain separate checks.
+## Repeated absence reports
+
+The [comparison matrix](ROSTER-RECONCILIATION.md) records the Classic sources and the earlier V2 behaviour. The candidate uses an additive report unless the reporter explicitly edits or cancels a named record.
+
+1. Run [the transaction checks](tests/roster-reconciliation.test.mjs) against synthetic school data. Check the exact teacher, dates and periods in the before and after rows. Change the teacher account, confirmation and applied lessons between requests. Check both inline and indexed calendars.
+2. Run [the browser journeys](tests/roster-reconciliation.spec.js). Save P1 and P2, then P5 and P6. Bridge with P2 through P5. Only P3 and P4 become newly unavailable. Lose the first reply. Check one save receipt. Cancel the third report. P1, P2, P5 and P6 remain, including the original note.
+3. Review a covered subset and exit without a write. Save a competing report from a second user before accepting the preview. Check the stale result and retained reports. No allocation, notice or publication follows from the preview itself.
+4. Check approved and published cover, peer decisions, manual allocations, clock changes, school account changes and distinct period statistics separately. Live UAT requires an authorised test record. Do not submit a genuine staff absence to test this change.

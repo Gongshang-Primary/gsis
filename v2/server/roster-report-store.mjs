@@ -1,4 +1,5 @@
 import { reportStorageBytes } from '../public/roster-report-size.js';
+import { reportStaff } from './roster-report-identity.mjs';
 
 // The caller's synchronous transaction includes the report, receipt, revision
 // and manifest. Never write a subset as if it were a complete calendar.
@@ -20,7 +21,9 @@ function scope(reader, other) {
   if (reader?.role !== 'user') return null;
   const dates = new Set(Object.entries(other.onDuty || {})
     .filter(([,staff])=>staff.includes(reader.email)).map(([date])=>date));
-  return {email:reader.email,dates,allows:row=>row.email===reader.email || dates.has(row.date)};
+  const staff=reportStaff(reader);
+  return {email:reader.email,dates,staff,allows:row=>row.email===reader.email || dates.has(row.date) ||
+    !!staff && row.reportedStaffId===staff};
 }
 
 function checkCount(sql, count) {
@@ -33,10 +36,17 @@ function reportRows(sql,permitted) {
   const all = 'SELECT rowid,email,date,content FROM roster_absence_rows';
   if (!permitted) return sql.exec(all+' ORDER BY rowid');
   const dates=[...permitted.dates];
-  if (!dates.length) return sql.exec(all+' WHERE email=? ORDER BY rowid',permitted.email);
+  if (!dates.length && !permitted.staff) return sql.exec(all+' WHERE email=? ORDER BY rowid',permitted.email);
   // Read the owner's reports once and each duty date once. Keep row order
   // across batches and avoid repeating own reports on covered dates.
   const result=[...sql.exec(all+' WHERE email=?',permitted.email)];
+  if (permitted.staff) {
+    // A change of school email does not create a second staff member.
+    // Only the server compares earlier coverage. view() still checks the
+    // original reporting account before returning any private text.
+    for (const row of sql.exec(all+" WHERE json_extract(content,'$.reportedStaffId')=? AND email<>?",
+        permitted.staff,permitted.email)) if (!permitted.dates.has(row.date)) result.push(row);
+  }
   for (let i=0;i<dates.length;i+=80) {
     const batch=dates.slice(i,i+80);
     const datesWhere='date IN ('+batch.map(()=>'?').join(',')+')';
@@ -54,8 +64,8 @@ export function indexedCalendar(sql, index, reader, date) {
     sql.exec('SELECT email,date,content FROM roster_absence_rows WHERE date=? ORDER BY rowid',date);
   const results = [];
   for (const item of rows) {
-    if (permitted && !permitted.allows(item)) continue;
     const row = JSON.parse(item.content);
+    if (permitted && !permitted.allows(row)) continue;
     if (item.email!==row.email || item.date!==row.date) throw Error('Check Roster absence ownership.');
     results.push(row);
   }
@@ -78,6 +88,7 @@ export function persistCalendar(sql, index, next, reader=null, before=null) {
     checkCount(sql,0);
   }
   const owner = indexed && scope(reader,index.other);
+  sql.exec("CREATE INDEX IF NOT EXISTS roster_absence_person ON roster_absence_rows(json_extract(content,'$.reportedStaffId'))");
   const prior = indexed ? before ?? indexedCalendar(sql,index,reader) : [];
   const old = new Map(prior.map(r=>[r.id, r]));
   const added = [], seen = new Set();
