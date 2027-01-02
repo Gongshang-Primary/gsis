@@ -632,7 +632,7 @@ export class Suite {
           verifyCaps(this.sql, previous, data, user);
         }
         if (data.exchange) {
-          const exchange=retireCovered(data.exchange,previous.days,data.days,Date.now());
+          const exchange=retireCovered(data.exchange,previous.days,data.days,Date.now(),project);
           if (exchange!==data.exchange) data={...data,exchange};
         }
         recordAllocationLogs(this.sql, previous, data, user, revision + 1, body.data);

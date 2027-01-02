@@ -445,3 +445,10 @@ Add, replace or cancel an absence. Use Next check to step through scheduled chec
 A simulated check cannot reserve a live slot, change the duty team, publish, contact a teacher or send a message. The simulation does not establish that the live alarm ran.
 
 In STAPLER Add teacher, the search results now take their own space above the actions. For a Classic file that marks a person as an added teacher, a matching name alone cannot attach the guest to a school teacher. An authorised manager must review the identity before continuing.
+## Peer decisions in the rehearsal
+
+Use Offer each period separately before adding an absence to test individual requests. Select a simulated teacher under Peer cover. Request a colleague for an available block. Switch to the recipient and simulate acceptance or decline. The sender can withdraw. Choose Move clock only to test time passing without an allocation check. Tentative holds end at the saved deadline or an earlier lesson start. A later reply is possible only while the request is still open, before the lesson starts. A hold alone adds no R charge. Agreed cover counts even below zero.
+
+Verify the simulated team independently under Simulated Duty SMC. Changing a simulated name grants no permissions. The teacher view uses the teacher's weekly visibility even when an administrator operates the page.
+
+In actual and simulated Roster, when a colleague takes a conflicting duty or reaches a verified hard weekly cap, the affected offer stays expired after the other duty is removed. An absence at the offered period also ends that offer. Make a new request if the lesson still needs cover. Other eligible periods stay open.

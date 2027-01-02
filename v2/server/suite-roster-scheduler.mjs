@@ -88,7 +88,9 @@ export function planScheduledDraft(input) {
   const report = { ...result.report, text: date + ' | ' + label + ' SGT | Scheduled draft\n' + warning + result.report.text };
   // Future commitments affect eligibility only. Never store them as opening R.
   const { reportedAway, reliefExclusions, reliefDefaults, ...draft } = result.day;
-  const exchange=retireCovered(data.exchange,data.days,{[date]:draft},now);
+  // A peer recheck starts from the dated opening too. The projected
+  // draft already includes later duties, which must only enter once.
+  const exchange=retireCovered(data.exchange,data.days,{[date]:{...draft,staff:day.staff}},now,project);
   return {outcome:'draft',day,draft,report,exchange};
 }
 

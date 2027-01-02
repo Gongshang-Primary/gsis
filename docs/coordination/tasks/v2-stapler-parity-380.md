@@ -415,3 +415,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Scheduled allocation rehearsal and STAPLER guest actions
 
 [Rehearse scheduled cover and keep STAPLER guest actions accessible](v2-roster-simulation-541.md)
+
+### 3 January 2027 · Peer request rehearsal and competing offers
+
+[Keep expired offers closed and rehearse peer agreements](v2-simulation-peers-542.md)

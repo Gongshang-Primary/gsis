@@ -170,4 +170,81 @@ test('Hidden weekly charges are withheld from a duty officer',async t=>{
   const manager=await request();
   assert.equal(manager.staff[1].occupied,11);
   assert.equal(manager.withheld,false);
+  const offers=await request({snapshot:manager.snapshot,events:[absence],actor:'T1'});
+  assert.deepEqual(offers.peer.blocks,[]);
+  await request({snapshot:manager.snapshot,events:[absence,ask]},admin,400);
+});
+const ask={type:'peer',actor:'T1',action:'ask',block:'B1',recipient:'T2'};
+const reply=action=>({type:'peer',actor:action==='withdraw'?'T1':'T2',action,request:'Q1'});
+const line={type:'lineup',officers:['T2']};
+
+test('A rehearsal changes only its simulated officers and shows each peer the right choices',async t=>{
+  const f=defaultSchool(t);
+  const request=rehearsal(f);
+  const {snapshot}=await request();
+  const first=await request({snapshot,events:[absence,line],actor:'T1'});
+  assert.deepEqual(first.officers,['T2']);
+  assert.deepEqual(first.peer.blocks[0].choices,['T2']);
+  assert.deepEqual(first.peer.requests,[]);
+  const events=[absence,line,ask,evening];
+  const mine=await request({snapshot,events,actor:'T1'});
+  const theirs=await request({snapshot,events,actor:'T2'});
+  assert.equal(mine.peer.requests[0].mine,true);
+  assert.equal(theirs.peer.requests[0].incoming,true);
+  assert.equal(theirs.peer.requests[0].deadline,virtual+'T06:00');
+  assert.equal(theirs.peer.requests[0].holding,true);
+  assert.equal(theirs.demands[0].cover,null);
+  assert.equal(theirs.held,1);
+  assert.equal(theirs.staff[1].remaining,first.staff[1].opening);
+  await request({snapshot,events},colleague,403);
+  await request({snapshot,events:[...events,{...reply('accept'),actor:'T1'}]},admin,400);
+  await request({snapshot,events:[{...line,officers:['T2','T2']}]},admin,400);
+  assert.deepEqual(f.read().onDuty[date],[duty.email]);
+});
+
+test('Accepted peer cover remains protected and can use R below zero exactly once',async t=>{
+  const f=defaultSchool(t);
+  f.edit(day=>{day.staff[1].quota='0';});
+  const request=rehearsal(f);
+  const {snapshot}=await request();
+  const events=[absence,ask,reply('accept'),evening,tick(virtual+'T06:00'),tick(virtual+'T06:29')];
+  const run=events=>request({snapshot,events,actor:'T2'});
+  const result=await run(events);
+  assert.equal(result.peer.requests[0].status,'accepted');
+  assert.equal(result.demands[0].cover,'T2');
+  assert.equal(result.demands[0].origin,'peer');
+  assert.equal(result.staff[1].remaining,-1);
+  assert.equal(result.held,0);
+  assert.deepEqual(await run(events),result);
+  await request({snapshot,events:[...events,reply('accept')]},admin,400);
+  const cancelled=await run([...events,{...absence,periods:[]}]);
+  assert.equal(cancelled.staff[1].remaining,0);
+  assert.equal(cancelled.peer.requests[0].status,'replaced');
+});
+
+for (const action of ['decline','withdraw']) test('Peer '+action+' immediately reopens the gap',async t=>{
+  const request=rehearsal(defaultSchool(t));
+  const {snapshot}=await request();
+  const events=[absence,ask,reply(action),evening];
+  const result=await request({snapshot,events,actor:'T1'});
+  assert.equal(result.peer.requests[0].status,action==='decline'?'declined':'withdrawn');
+  assert.equal(result.held,0);
+  assert.equal(result.demands[0].origin,'automatic');
+});
+
+test('Only the saved deadline and lesson start can end a pending hold',async t=>{
+  const f=defaultSchool(t);
+  f.edit(day=>{day.policy.peerCutoff='06:15';});
+  const request=rehearsal(f);
+  const {snapshot}=await request();
+  const events=[absence,ask,evening,tick(virtual+'T06:00')];
+  const before=await request({snapshot,events,actor:'T2'});
+  assert.equal(before.held,1);
+  assert.equal(before.peer.requests[0].deadline,virtual+'T06:15');
+  events.push(tick(virtual+'T06:15'));
+  const after=await request({snapshot,events,actor:'T2'});
+  assert.equal(after.held,0);
+  assert.equal(after.demands[0].origin,'automatic');
+  assert.equal(after.peer.requests[0].status,'expired');
+  await request({snapshot,events:[...events,reply('accept')]},admin,400);
 });

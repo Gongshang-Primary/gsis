@@ -205,6 +205,9 @@ const roster = {
         'Select the Roster date for the real timetable. Choose Uploaded baseline or Applied STAPLER. A confirmed plan alone is unavailable. Choose the simulated school day separately and select Load simulation.',
         'Check the source, revision, Singapore time and R balances. The copy uses saved rules, verified teachers and weekly commitments. It starts without real reports, same day cover or requests.',
         'Choose a teacher and the periods away, then select Add absence. A period outside relief hours can still appear in the timetable. Select the teacher again to update or cancel.',
+        'To rehearse one period at a time, select Offer each period separately before adding the absence. In Peer cover, choose the absent teacher, a lesson and a colleague. Select Simulate request, then View as the colleague to accept or decline. The requester can withdraw an open offer.',
+        'Review the hold deadline and the start time separately. Move clock only advances time without a draft. Accepting charges R once for each agreed duty. The balance can go below zero. Confirm retained periods after a change. An expired request cannot be accepted after a conflicting duty is removed.',
+        'Select Simulated Duty SMC and add or remove officers for this scenario. This never grants actual access or changes the real duty team.',
         'Select Next check to reach the next scheduled draft or enter a Singapore date and time and select Check now. A late check runs only the current slot. Repeating a slot cannot charge R twice.',
         'Check Cover, Staff, availability and R, then the Simulation log. Keep for comparison holds one result while you try another. Undo last step reverses one change. Reset rehearsal clears the steps. Clear comparison removes the retained result.',
         'Load a new copy if the source changes. Leaving the page clears the rehearsal.'

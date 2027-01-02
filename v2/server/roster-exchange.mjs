@@ -197,9 +197,41 @@ function appendRequest(requests,request) {
 
 // A decision that supersedes an offer ends it in the same transaction.
 // Check the prior day too when reopening an older, already occupied cell.
-export function retireCovered(exchange,before,days,now) {
+export function retireCovered(exchange,before,days,now,project=unchanged) {
   if (!exchange?.requests?.length) return exchange;
   const decisions=new Map();
+  // After the cutoff a volunteer can receive several requests for the
+  // same period. Once another lesson takes their time, the expired offer
+  // must not reopen when that duty is cancelled. Resolve actual demand
+  // periods, including shared and recess rows, without parsing identifiers.
+  const byDay=new Map();
+  function occupied(source,request) {
+    if (!source || !(source.assignments.some(a=>a.staffId===request.to && !request.rows.includes(a.demandId)) ||
+        source.absences.some(a=>a.staff===request.to))) return false;
+    if (!byDay.has(source)) {
+      const state=peerSchedule(source,project);
+      const periods=new Map(state.demands.map(d=>[d.id,d.period]));
+      const duties=new Map();
+      for (const a of state.assignments) {
+        if (!duties.has(a.staffId)) duties.set(a.staffId,new Map());
+        duties.get(a.staffId).set(a.period,a.demandId);
+      }
+      byDay.set(source,{periods,duties,state});
+    }
+    const {periods,duties,state}=byDay.get(source);
+    const person=state.staff.find(p=>p.staffId===request.to);
+    // A colleague can consent below zero R. A verified employment cap
+    // is separate. Do not retire an offer on missing or hidden evidence.
+    if (person?.employmentCapRequired && Number.isFinite(person.actualWeeklyCap) &&
+        Number.isFinite(person.actualWeeklyOccupied) &&
+        !fitsPeerCover(person,state.assignments,request.rows.map(id=>({id})))) return true;
+    return request.rows.some(id=>{
+      const period=periods.get(id);
+      if (state.absences.some(row=>!row.reportOnly && row.staffId===request.to && row.periods.includes(period))) return true;
+      const assigned=duties.get(request.to)?.get(period);
+      return assigned!==undefined && assigned!==id;
+    });
+  }
   let changed=false;
   const requests=exchange.requests.map(request=>{
     const date=request.date, day=days[date];
@@ -219,7 +251,8 @@ export function retireCovered(exchange,before,days,now) {
     }
     const {closed,automatic}=decisions.get(date);
     const released=now>=reserveUntil(day,request.expiresAt ?? Number.MAX_SAFE_INTEGER,request);
-    if (!request.rows.some(id=>closed.has(id) || (released && automatic.has(id)))) return request;
+    if (!request.rows.some(id=>closed.has(id) || (released && automatic.has(id))) &&
+        !occupied(day,request) && !occupied(before[date],request)) return request;
     changed=true;
     return {...request,status:'expired',retiredAt:new Date(now).toISOString()};
   });
@@ -520,6 +553,18 @@ export function exchangeView(data, contacts, user, starts, now = Date.now(), pro
   return out;
 }
 export function exchangeAction(data, contacts, user, input, starts, now = Date.now(), project = unchanged, sql) {
+  return decideExchange(data,contacts,user,input,starts,now,project,{
+    sql,identifier:()=>crypto.randomUUID(),
+    decline(id,reason) {
+      requireThat(sql, 'Refresh before declining this request.');
+      sql.exec('INSERT INTO roster_peer_replies VALUES(?,?)',id,reason);
+    },
+  });
+}
+
+// The isolated rehearsal supplies local IDs and a reply sink only. Account,
+// lesson, time, availability and charge rules are shared with real requests.
+export function decideExchange(data,contacts,user,input,starts,now,project,{sql,identifier,decline}) {
   const { people, emails } = directory(contacts),
     me = emails.get(user.email);
   const { date, id, action, recipientId, text } = input || {},
@@ -533,7 +578,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
       proposalState(data,proposal,block,people,now,starts,project).outcome==='ready',
       'This proposal is unavailable. Refresh and review the period.');
     const request = {
-      id:crypto.randomUUID(),proposalId:id,date,at:new Date(now).toISOString(),block:block.id,
+      id:identifier(),proposalId:id,date,at:new Date(now).toISOString(),block:block.id,
       label:block.label,time:block.time,bindings:block.bindings,rows:block.rows.map(d=>d.id),status:'pending',expiresAt:block.at,reserveUntil:reserveUntil(day,block.at),
       from:proposal.from,fromName:proposal.fromName,to:proposal.staffId,toName:proposal.toName,
     };
@@ -554,7 +599,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
     requireThat(b && absenceOwner(sql,data,me,user.email)(date) &&
       ownsBlock(day,b,me,confirmationOwner(sql,data,user.email,project)), 'Refresh your lesson blocks.');
     const record = {
-      id: crypto.randomUUID(),
+      id: identifier(),
       date,
       at,
       block: id,
@@ -627,8 +672,7 @@ export function exchangeAction(data, contacts, user, input, starts, now = Date.n
     const reason = input.reason;
     requireThat(typeof reason === 'string' && reason.trim() && reason.length <= 2000,
       'Enter a reason for declining, up to 2000 characters.');
-    requireThat(sql, 'Refresh before declining this request.');
-    sql.exec('INSERT INTO roster_peer_replies VALUES(?,?)', r.id, reason.trim());
+    decline(r.id,reason.trim());
   }
   const outcome = { accept: 'accepted', decline: 'declined', withdraw: 'withdrawn' }[action];
   const next = {
