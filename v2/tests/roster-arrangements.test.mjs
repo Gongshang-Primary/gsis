@@ -51,6 +51,22 @@ test('Preview gives full timetable for eligible colleagues and limits choices to
   assert.doesNotThrow(()=>checkPlan(view,[{lessonId:'one',period:2,staffId:'peer',combine:true},
     {lessonId:'one',period:3,staffId:'peer'}]));
 });
+test('A missing employment limit withholds new cover but leaves a class combination for review',t=>{
+  const {sql,day,data}=fixture(t);
+  const peer=day.staff[1];
+  const choices=()=>arrangementPreview(sql,user('teacher'),report).colleagues.find(p=>p.id==='peer');
+  for (const quota of ['','0']) {
+    peer.quota=quota;
+    writeRoster(sql,data);
+    assert.deepEqual(choices().available,[3]);
+  }
+  peer.group='UT';
+  writeRoster(sql,data);
+  assert.deepEqual(choices().available,[]);
+  assert.deepEqual(choices().combine,[2]);
+  assert.doesNotMatch(JSON.stringify(choices()),/actualWeekly|employmentCap|quota/);
+});
+
 test('Only self and authorised managers can inspect a school report',t=>{
   const {sql}=fixture(t);
   for (const actor of [user('power','power'),user('admin','admin'),user('duty')])
@@ -281,6 +297,17 @@ function proposals(t,change=()=>{}) {
     revision:state(person).revision,data:{lessonAction:{date,action,id,...values}}});
   return {confirmed,actor,admin,state,act,report,sql,suite};
 }
+
+test('A change to capped employment after confirmation blocks sending only the free proposal',t=>{
+  const {actor,state,act,sql}=proposals(t);
+  const data=readRoster(sql);
+  data.days[date].staff[1].group='UT';
+  writeRoster(sql,data);
+  const review=state(actor).exchange[date].proposals;
+  assert.deepEqual(review.map(p=>p.outcome),['review','unavailable']);
+  assert.throws(()=>act(actor,'requestProposal',review[1].id),/unavailable/);
+  assert.deepEqual(readRoster(sql).exchange.requests,[]);
+});
 
 test('confirmation preserves combination and free proposals for specific decisions without sending or assigning',t=>{
   const {confirmed,actor,state,act,report,sql}=proposals(t);

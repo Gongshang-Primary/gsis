@@ -73,6 +73,96 @@ function setup(t) {
   };
   return { sql, state, act, save, block, send };
 }
+function cappedPeer(sql,cap) {
+  const plan={teachers:[{id:'B',staffId:'b',status:'Deploy',ttbName:'B',employmentIds:'under'}],
+    groups:[{id:'under',short:'UT',employment:true}],offloads:[{targets:'g:under',rate:'',cap:String(cap)}],
+    subjects:[{id:'EL',short:'English'}],ip:{assignments:[{teacherId:'B',subjectId:'EL',weeklyPeriods:10}]}};
+  sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(plan));
+  const data=readRoster(sql);
+  Object.assign(data.days[date].staff[1],{group:'UT',quota:'0',employmentCapRequired:true,
+    actualWeeklyCap:cap,actualWeeklyOccupied:10});
+  writeRoster(sql,data);
+}
+
+test('Peer cover checks the full lesson against the cap and replaces the same automatic slots once',t=>{
+  const {sql,state,act}=setup(t);
+  const choices=()=>state('a').exchange[date].blocks[0].choices.map(p=>p.id);
+  cappedPeer(sql,11);
+  assert.deepEqual(choices(),['c']);
+  assert.throws(()=>act('a','ask',{recipientId:'b'}),/unavailable/);
+  cappedPeer(sql,12);
+  const data=readRoster(sql),day=data.days[date];
+  day.assignments=display(day).map(row=>({demandId:row.id,staffId:'b',origin:'automatic'}));
+  writeRoster(sql,data);
+  assert.deepEqual(choices(),['b','c']);
+  const [req]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  act('b','accept',{id:req.id});
+  assert.deepEqual(readRoster(sql).days[date].assignments.map(a=>a.origin),['peer','peer']);
+});
+
+test('Peer choices withhold a capped volunteer until weekly evidence is visible and current',t=>{
+  const {sql,state,act}=setup(t);
+  cappedPeer(sql,12);
+  const data=readRoster(sql),later='2098-01-07';
+  const choices=()=>state('a').exchange[date].blocks[0].choices.map(p=>p.id);
+  data.published[later]=[{cover:'B',coverStaffId:'b',period:5,charge:0}];
+  data.visibility={[later]:false};
+  writeRoster(sql,data);
+  const reads=[],exec=sql.exec;
+  sql.exec=(query,...args)=>{reads.push(...args);return exec(query,...args);};
+  assert.deepEqual(choices(),['c']);
+  assert.equal(reads.includes('publish/'+later),false);
+  sql.exec=exec;
+  data.visibility[later]=true;
+  writeRoster(sql,data);
+  assert.deepEqual(choices(),['b','c']);
+  const plan=JSON.parse(sql.exec('SELECT data FROM publications')[0].data);
+  plan.offloads[0].cap='11';
+  sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(plan));
+  assert.throws(()=>act('a','ask',{recipientId:'b'}),/unavailable/);
+  assert.deepEqual(choices(),['c']);
+});
+
+test('A later published duty removes a pending offer, its reservation and its queued notice',async t=>{
+  const {sql,state,act,send}=setup(t);
+  cappedPeer(sql,12);
+  const [req]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  const data=readRoster(sql),later='2098-01-07';
+  data.published[later]=[{cover:'B',coverStaffId:'b',period:5}];
+  data.visibility={[later]:true};
+  writeRoster(sql,data);
+  assert.equal(state('a').exchange[date].requests[0].status,'expired');
+  assert.equal(state('admin').data.days[date].peerReservations?.length||0,0);
+  assert.throws(()=>act('b','accept',{id:req.id}),/expired/);
+  assert.deepEqual(await send(),[]);
+  assert.deepEqual(readRoster(sql).days[date].assignments,[]);
+});
+
+for (const legacy of [false,true]) test('Replacement survives a restored cap and an older pending record · '+legacy,async t=>{
+  const {sql,state,act,send}=setup(t);
+  cappedPeer(sql,12);
+  const [first]=act('a','ask',{recipientId:'b'}).exchange[date].requests;
+  cappedPeer(sql,10);
+  assert.equal(state('a').exchange[date].requests[0].status,'expired');
+  const [,second]=act('a','ask',{recipientId:'c'}).exchange[date].requests;
+  const data=readRoster(sql);
+  if (legacy) {
+    data.exchange.requests[0].status='pending';
+    delete data.exchange.requests[0].retiredAt;
+    writeRoster(sql,data);
+  } else assert.equal(data.exchange.requests[0].status,'expired');
+  cappedPeer(sql,12);
+  const statuses=()=>state('a').exchange[date].requests.map(r=>r.status);
+  assert.deepEqual(statuses(),['expired','pending']);
+  assert.deepEqual(state('admin').data.days[date].peerReservations.map(r=>r.staffId),['c']);
+  assert.throws(()=>act('b','accept',{id:first.id}),/expired/);
+  const sent=await send();
+  assert.equal(sent.length,1);
+  assert.ok(JSON.stringify(sent).includes(second.id));
+  act('c','accept',{id:second.id});
+  assert.deepEqual(statuses(),['expired','accepted']);
+});
+
 function clock(sql, changes) {
   const settings = preferences(sql);
   Object.assign(settings.timing.periodStarts,changes);

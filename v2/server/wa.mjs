@@ -5,6 +5,7 @@ import { lessonLabel } from '../public/roster-arrangements.js';
 import { dutyStarts, publishedTimes, readTimes, readInterval } from './roster-duty-times.mjs';
 import { directions } from '../public/roster-notices.js';
 import { instructions, exchangeEvents, exchangeCurrent, setupPeerReplies } from './roster-exchange.mjs';
+import { providerAvailability } from './roster-availability.mjs';
 import {
   setupAcknowledgements,
   publishedRules,
@@ -589,7 +590,8 @@ function valid(sql, job, now) {
     )
       return false;
     const roster = readRoster(sql);
-    if (!exchangeCurrent(roster, job, prefs.timing.periodStarts, now, directory)) return false;
+    if (!exchangeCurrent(roster, job, prefs.timing.periodStarts, now, directory,
+        providerAvailability(sql,roster.absenceCalendar || [],directory))) return false;
     if (job.templateKey !== 'conditional_relief_instruction') return true;
     const live = latest(roster,date);
     if (!live || !publication || !dutyAudience(sql,directory,publication).canNotifyDuty(current.id,true)) return false;
