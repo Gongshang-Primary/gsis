@@ -57,3 +57,27 @@ test('a lock on one venue prevents a partial save of the submitted batch', () =>
   );
   assert.equal(rows[0].notes, '');
 });
+test('Create and Refresh read the latest Deploy publication, including a deliberately empty register',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {Store}=await import('./store.mjs');
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)};
+  const store=new Store(sql);
+  const admin={email:'fixture@gsps.edu.sg',role:'admin'};
+  const apply=(action,body)=>store.apply(admin,action,{...body,expectedActor:admin.email});
+  const [a,b]=defaultVenues();
+  const venue={...a,id:crypto.randomUUID(),name:'Workshop'};
+  const publish=venues=>sql.exec('INSERT INTO publications(data) VALUES(?)',
+    JSON.stringify({id:crypto.randomUUID(),venueSchema:1,venues,teachers:[]}));
+  publish([venue]);
+  const first=apply('create',{name:'Term One'}).plans[0];
+  assert.deepEqual(first.venues,[venue]);
+  publish([{...venue,name:'Renamed elsewhere'},b]);
+  const latest=apply('refresh',{id:first.id,revision:first.revision}).plans[0];
+  assert.deepEqual(latest.venues,[venue,b]);
+  assert.equal(sql.exec('SELECT count(*) AS n FROM publications')[0].n,2);
+  publish([]);
+  assert.deepEqual(apply('create',{name:'Term Two'}).plans.at(-1).venues,[]);
+  assert.deepEqual(store.read(admin).plans[0].venues,[venue,b]);
+});

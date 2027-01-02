@@ -101,13 +101,15 @@ test('Restoring a retired Deploy room keeps its cancelled history separate and o
   assert.deepEqual(state().data.bookings[0],history);
 });
 
-test('Legacy manual copies keep their links and bookings by unit',()=>{
+test('A matching unit cannot transfer an existing policy, link or reservation to another physical room',()=>{
   const id = crypto.randomUUID();
   const data = register({rooms:[{...lab,id,unit:' b1-01 ',enabled:true},{...hall,link:id}],bookings:[request(id)]},[lab,hall]);
-  assert.equal(data.rooms.length,2);
-  assert.equal(data.rooms[0].enabled,true);
-  assert.equal(data.rooms[1].link,lab.id);
-  assert.equal(data.bookings[0].room,lab.id);
+  assert.equal(data.rooms.length,3);
+  assert.equal(data.rooms[0].enabled,false);
+  assert.equal(data.rooms[1].link,id);
+  assert.equal(data.rooms[2].id,id);
+  assert.equal(data.rooms[2].enabled,false);
+  assert.equal(data.bookings[0].room,id);
 });
 
 test('School users see anonymous timetable slots and a save checks the latest applied day',t=>{
@@ -451,7 +453,8 @@ test('Deploy publisher preserves plan and room identifiers across renames despit
     return store.apply(admin,action,{expectedActor:admin.email,id:plan?.id,revision:plan?.revision,...values});
   };
   const id=save('create',{name:'Fixture plan'}).plans[0].id;
-  save('venues',{edits:[{id:lab.id,added:true,values:{name:'Fixture lab',unit:'OLD-101'}}]});
+  assert.ok(store.read(admin).plans[0].venues.some(r=>r.id===lab.id));
+  save('venues',{edits:[{id:lab.id,values:{name:'Fixture lab',unit:'OLD-101'}}]});
   const first=save('publish').published;
   assert.equal(first.id,id);
   assert.equal(first.venues.find(r=>r.id===lab.id).unit,'OLD-101');
@@ -673,7 +676,7 @@ test('Exact Deploy ID wins over a retired venue with the same unit and retains t
   assert.equal(state().data.bookings.length, 2);
 });
 
-test('Unambiguous unit fallback preserves the booking, shared space and settings through a new Deploy ID', t => {
+test('A reused unit keeps its old booking, links and rules on the retired ID, including after another save', t => {
   const {state, publish, save} = fixture(t);
   const draft = state();
   const inherited = draft.data.rooms.find(r => r.id === hall.id);
@@ -686,9 +689,15 @@ test('Unambiguous unit fallback preserves the booking, shared space and settings
   const fresh = {...hall, id:crypto.randomUUID()};
   publish([lab, fresh]);
   const next = state(staff);
-  assert.equal(next.data.rooms.find(r => r.id === fresh.id).notes, 'Hall policy');
-  assert.equal(next.data.rooms.find(r => r.id === lab.id).link, fresh.id);
-  assert.equal(next.data.bookings[0].room, fresh.id);
+  const added=next.data.rooms.find(r=>r.id===fresh.id);
+  assert.equal(added.enabled,false);
+  assert.equal(added.notes,'');
+  assert.equal(next.data.rooms.find(r=>r.id===hall.id).notes,'Hall policy');
+  assert.equal(next.data.rooms.find(r=>r.id===lab.id).link,hall.id);
+  assert.equal(next.data.bookings[0].room,hall.id);
+  save(admin,state());
+  assert.equal(state().data.bookings[0].room,hall.id);
+  next.revision=state().revision;
   next.data.bookings.push(request(lab.id));
   assert.throws(() => save(staff, next), /unavailable/);
 });

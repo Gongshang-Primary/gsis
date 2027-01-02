@@ -71,7 +71,7 @@ function confirmPlan(ctx, action, plan) {
       {
         delete:
           'Move this plan to Trash? Administrators can recover it as a separate draft. Independent copies remain unchanged.',
-        refresh: 'Add missing default venues? Existing entries will be kept.',
+        refresh: 'Add missing rooms from the latest published Deploy inventory? Before the first publication, this uses the school starter list. Existing draft entries stay unchanged.',
       }[action],
     ),
   );

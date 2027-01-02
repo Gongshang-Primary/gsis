@@ -315,3 +315,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Queued school notices
 
 [Recheck the current mobile for unsent school notices](v2-contacts-queued-routing-516.md)
+
+### 3 January 2027 · Physical room identity
+
+[Keep booking rules on permanent Deploy room identities](v2-venues-physical-identity-517.md)

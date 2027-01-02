@@ -16,7 +16,7 @@ import { mergeSplits, mergeSpecifics } from './splits.mjs';
 import { typeRows, mergeTypes } from './types.mjs';
 import { loadRows, mergeLoads } from './loads.mjs';
 import { defaultSubjects } from './subjects.mjs';
-import { defaultVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
+import { publishedVenues, initialise, refreshVenues, mergeVenues } from './venues.mjs';
 import { ambiguousPal, setupPal, palAccess, changePalAccess, canEditPal, requirePalAdmin, permittedPlans, palPlan, palRows } from './pal.mjs';
 import { manualPal, canOverridePal, overridesPal } from '../public/ip-policy.js';
 import { mergeOrderedRows, Problem, string } from './classes.mjs';
@@ -426,7 +426,7 @@ export class Store {
           placements: original?.placements ?? {},
           ip: original?.ip ?? {},
           subjects: original?.subjects ?? defaultSubjects(),
-          venues: original?.venues ?? defaultVenues(),
+          venues: original?.venues ?? publishedVenues(published),
           venueSchema: 1,
           palFormTeachers: original?.palFormTeachers ?? false,
           audit: [],
@@ -591,7 +591,7 @@ export class Store {
         break;
       }
       case 'refresh': {
-        const venues = refreshVenues(plan.venues);
+        const venues = refreshVenues(plan.venues,published);
         detail = 'Added ' + (venues.length - plan.venues.length) + ' missing venues';
         plan.venues = venues;
         break;

@@ -32,12 +32,20 @@ function validate(rows) {
   if (issue) throw new Problem(issue.label);
   return rows;
 }
-export function refreshVenues(current) {
+// Seed only the first inventory. An intentionally empty published list
+// must not revive rooms from the original workbook.
+export function publishedVenues(published) {
+  if (!Array.isArray(published?.venues)) return defaultVenues();
+  const plan={venues:structuredClone(published.venues)};
+  if (plan.venues.length) initialise(plan);
+  return plan.venues;
+}
+export function refreshVenues(current,published) {
   const existing = new Set(current.map((v) => unitKey(v.unit)));
   const ids = new Set(current.map((v) => v.id));
   return validate([
     ...current,
-    ...defaultVenues().filter((v) => !existing.has(unitKey(v.unit)) && !ids.has(v.id)),
+    ...publishedVenues(published).filter((v) => !existing.has(unitKey(v.unit)) && !ids.has(v.id)),
   ]);
 }
 export function mergeVenues(current, edits, checkLock) {
