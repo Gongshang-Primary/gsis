@@ -227,3 +227,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Check availability
 
 [Restore common meeting periods for staff and duty officers](v2-common-free-494.md)
+
+### 2 January 2027 · Combined cancellation review
+
+[Exercise stale and confirmed absence cancellation dialogs](v2-cancellation-review-495.md)
