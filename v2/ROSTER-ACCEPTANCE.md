@@ -1,5 +1,9 @@
 # Roster release acceptance
 
+## Original STAPLER divider and rapid scrolling · 2 January 2027 SGT
+
+Move the divider right then left. Scroll the class grid in the same browser frame. Check that both panes follow the class position. Repeat in the teacher grid. Then move a card between panes, hide and restore each view, and check that the columns stay aligned. See the [regression tests](tests/stapler-workload.spec.js).
+
 ## Original STAPLER on small screens and restored lessons · 2 January 2027 SGT
 
 1. Delay the editor download in an isolated preview. Cancel loading by keyboard and by button. Reopen before the first download finishes. Verify that the preview acquired no editing lock and created no plan.

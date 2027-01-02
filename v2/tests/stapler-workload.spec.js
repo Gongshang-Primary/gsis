@@ -172,6 +172,23 @@ for(const hidden of ['class','teacher']) {
   });
 }
 
+test('Original STAPLER a newer pane scroll wins over queued divider events',async({page})=>{
+  const {divider,offsets}=await originalPanes(page);
+  for (const [pane,position] of [['class',310],['teacher',175]]) {
+    // Change the pane in the same frame, before the browser delivers the
+    // scroll events from the divider. Do not wait between these actions.
+    const initial=await divider.evaluate((bar,{pane,position})=>{
+      const doc=bar.ownerDocument;
+      for (const key of ['ArrowRight','ArrowLeft'])
+        bar.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));
+      doc.querySelector('[data-scroll="'+pane+'"]').scrollLeft=position;
+      return Array.from(doc.querySelectorAll('[data-scroll]'),p=>p.scrollLeft);
+    },{pane,position});
+    expect(initial).toEqual(pane==='class'?[0,310]:[175,310]);
+    await expect.poll(offsets).toEqual([position,position]);
+  }
+});
+
 test('Original STAPLER keyboard divider and scrolled cross pane moves stay aligned',async({page})=>{
   const {grid,cell,divider,offsets,frame}=await originalPanes(page);
   const card=(pane,n)=>cell(pane,n).locator('[data-tile]');
