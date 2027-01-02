@@ -21,6 +21,28 @@ function namesIn(row,classes) {
   return classNames(row).flatMap(name=>classes.has(classId(name)) ? [name] : plannerClassNames({className:name}));
 }
 const active=row=>!row.pit && !row.mat && !row.recess && !row.suspended;
+const splitId=(date,index,member,period)=>'classic_split_'+date+'_'+index+'_'+member+'_'+period;
+
+const slot=t=>t.teacherId+'|'+t.period;
+
+// An untouched parked block must include its own anchor. Never infer
+// membership from a matching subject or a teacher name alone.
+function parkedPeers(row,index,slots,date,groups,tiles,initialIds) {
+  const parked=new Map(), team=new Set(row.teachers);
+  for (const [member,teacherId] of row.teachers.entries()) for (const period of slots) {
+    const id=splitId(date,index,member,period), split=groups.get(id);
+    if (!split || initialIds.has(id)) continue;
+    const peers=split.map(key=>tiles.get(key));
+    if (!peers.some(t=>t.teacherId===teacherId && t.source.period===period) ||
+        !peers.every(t=>t.location==='pit' && !t.v2CoverFor && !t.v2CoverRef &&
+          team.has(t.teacherId) && slots.includes(t.source.period))) continue;
+    for (const tile of peers) {
+      const key=slot(tile.source);
+      parked.set(key,parked.has(key) ? null : tile);
+    }
+  }
+  return parked;
+}
 
 // A lesson removed from V2 has no Classic tile to retain in the Pit.
 // Keep its original cell for comparison without inventing an assignment.
@@ -29,11 +51,11 @@ function reference(plan,groups,data) {
   const classes=data.startLinksVerified===true && validClasses(data.initialClasses,1000)
     ? new Set(data.initialClasses.map(classId)) : new Set(plan.classes.map(c=>c.id));
   const staff=new Set(plan.teachers.map(t=>t.staffId));
-  const slot=t=>t.teacherId+'|'+t.period;
   const tiles=new Map(plan.tiles.map(t=>[t.id,t]));
   const activeSlots=new Map(plan.tiles.filter(t=>t.kind==='lesson' && t.location==='grid').map(t=>[slot(t),t]));
   const retained=[], comparison=[], used=new Set(), pending=[];
   const verified=data.startLinksVerified===true;
+  const hasParkedSplits=verified && data.lessons.some(r=>r.pit && r.id.startsWith('classic_split_'));
   const initialIds=new Set(starts.map(r=>r.id)), splitIds=new Map();
   const matches=(a,b)=>a.subject===b.subject && a.group===b.group && a.venue===b.venue && same(a.classIds,b.classIds);
   let missing=false, clockChanged=false;
@@ -55,6 +77,8 @@ function reference(plan,groups,data) {
     const exact=new Map(cards.map(t=>[slot(t.source),t]));
     const classIds=namesIn(row,classes).map(classId);
     const unmatched=[], slots=periods(row.periods);
+    const peers=hasParkedSplits && cards.length && !row.coverFor && slots.length*row.teachers.length>1
+      ? parkedPeers(row,index,slots,data.date,groups,tiles,initialIds) : null;
     let unchanged=0, retainedHere=0;
     for (const [member,teacherId] of row.teachers.entries()) for (const period of slots) {
       const current=plan.periods[period], prior=initial[period];
@@ -73,12 +97,14 @@ function reference(plan,groups,data) {
       // The dated source row, team position and period identify one cell.
       // Never persist a private staff ID, or trust the ID without the
       // unchanged remainder and matching lesson content on both sides.
-      if (verified && !row.coverFor) splitIds.set(original,'classic_split_'+data.date+'_'+index+'_'+member+'_'+period);
+      if (verified && !row.coverFor) splitIds.set(original,splitId(data.date,index,member,period));
       const intact=placed && matches(placed,source);
-      const match=intact ? placed : exact.get(key);
-      if (intact && !used.has(placed.id)) {
+      const sameRow=exact.get(key), peer=peers?.get(key);
+      const match=intact ? placed : sameRow ?? (peer && matches(peer,source) ? peer : null);
+      const inPit=match?.location==='pit' && !match.v2CoverFor && !match.v2CoverRef && matches(match,source);
+      if ((intact || inPit) && !used.has(match.id)) {
         unchanged++;
-        if (exact.get(key)===placed) retainedHere++;
+        if (sameRow===match) retainedHere++;
       }
       if (match && !used.has(match.id)) link(original,match);
       else unmatched.push(original);
@@ -91,27 +117,29 @@ function reference(plan,groups,data) {
     const rest=cards.filter(t=>!used.has(t.id));
     const compatible=t=>!t.v2CoverFor && !t.v2CoverRef && matches(t,unmatched[0]);
     if (!cards.every(compatible) || retainedHere+rest.length!==cards.length) continue;
-    // The old ID cannot claim a replacement when its split also remains.
-    if (rest.length && unmatched.some(o=>groups.has(splitIds.get(o)))) continue;
-    if (!rest.length) {
-      // A teammate may share the split row. Only its single displaced
-      // member is eligible. Never assign the next free card by list order.
-      for (const original of unmatched) {
-        const id=splitIds.get(original), split=groups.get(id);
-        if (!split || initialIds.has(id)) continue;
-        const members=split.map(key=>tiles.get(key));
-        const free=members.filter(t=>!used.has(t.id));
-        if (free.length===1 && members.every(compatible)) link(original,free[0]);
-      }
-    } else if (rest.length===1 && unmatched.length===1) {
-      const [original]=unmatched, [tile]=rest;
+    // Resolve proven split transfers first. The last parked card can
+    // move too, carrying the original row ID alongside earlier splits.
+    const transfers=new Map();
+    for (const original of unmatched) {
+      const id=splitIds.get(original), split=groups.get(id);
+      if (!split || initialIds.has(id)) continue;
+      const members=split.map(key=>tiles.get(key));
+      const free=members.filter(t=>!used.has(t.id));
+      if (free.length===1 && free[0].location==='grid' && members.every(compatible)) transfers.set(original,free[0]);
+    }
+    const remaining=unmatched.filter(o=>!transfers.has(o));
+    // Reject a duplicate or incomplete claim. Never assign by list order.
+    if (rest.length && (remaining.length!==rest.length || remaining.some(o=>groups.has(splitIds.get(o))))) continue;
+    for (const [original,tile] of transfers) link(original,tile);
+    if (rest.length===1) {
+      const [original]=remaining, [tile]=rest;
       if (tile.teacherId===original.teacherId || splitIds.has(original)) link(original,tile);
-    } else if (rest.length===unmatched.length) {
+    } else if (rest.length) {
       // An intact team can move together. One destination for each
       // original teacher is unambiguous, multiple periods are not.
       const byTeacher=new Map(rest.map(t=>[t.teacherId,t]));
-      if (byTeacher.size===rest.length && new Set(unmatched.map(o=>o.teacherId)).size===rest.length)
-        for (const original of unmatched) {
+      if (byTeacher.size===rest.length && new Set(remaining.map(o=>o.teacherId)).size===rest.length)
+        for (const original of remaining) {
           const tile=byTeacher.get(original.teacherId);
           if (tile) link(original,tile);
         }
@@ -361,7 +389,7 @@ function content(tile,classes,row,before) {
 
 // Partition a block by the resulting teacher team and content. Moving
 // one cell must not duplicate its former team, periods or suspension.
-function rebuild(row,ids,before,after,classes,nextId) {
+function rebuild(row,ids,before,after,classes,nextId,splitIds) {
   const unchanged=(old,tile)=>old.teacherId===tile.teacherId && old.period===tile.period &&
     old.location===tile.location && old.subject===tile.subject && old.venue===tile.venue &&
     old.group===tile.group && same(old.classIds,tile.classIds);
@@ -379,7 +407,8 @@ function rebuild(row,ids,before,after,classes,nextId) {
     const key=JSON.stringify([original,period,fields]);
     const entries=teams.get(key) || [];
     let team=entries.find(item=>!item.fields.teachers.includes(tile.teacherId));
-    if (!team) entries.push(team={fields:{...fields,teachers:[]},period,changed:[],transfer:false});
+    if (!team) entries.push(team={fields:{...fields,teachers:[]},period,changed:[],transfer:false,anchor:id});
+    if (splitIds.get(id)===row.id) team.anchor=id;
     team.fields.teachers.push(tile.teacherId);
     if (unchanged(old,tile)) hasRemainder=true;
     else team.changed.push(id);
@@ -387,18 +416,19 @@ function rebuild(row,ids,before,after,classes,nextId) {
     teams.set(key,entries);
   }
   const blocks=[];
-  for (const entries of teams.values()) for (const {fields,period,changed,transfer} of entries) {
+  for (const entries of teams.values()) for (const {fields,period,changed,transfer,anchor} of entries) {
     // Two transferred slots may arrive in reverse order. Keep their
     // source IDs distinct while preserving each simultaneous team.
     const key=JSON.stringify([fields,hasRemainder && transfer ? period : null]);
     let block=blocks.find(b=>b.key===key && !b.slots.includes(period));
-    if (!block) blocks.push(block={key,fields,slots:[],changed:[]});
+    if (!block) blocks.push(block={key,fields,slots:[],changed:[],anchor});
+    if (splitIds.get(anchor)===row.id) block.anchor=anchor;
     block.slots.push(period);
     block.changed.push(...changed);
   }
-  const retained=blocks.find(b=>!b.changed.length) || blocks[0];
+  const retained=blocks.find(b=>splitIds.get(b.anchor)===row.id) || blocks.find(b=>!b.changed.length) || blocks[0];
   return blocks.map(b=>({id:b===retained ? row.id :
-    nextId(b.changed.length===1 ? b.changed[0] : null),...b.fields,
+    nextId(b.changed.length===1 ? b.changed[0] : !b.changed.length && b.fields.pit ? b.anchor : null),...b.fields,
     periods:same(b.slots.sort((a,c)=>a-c),slots) ? row.periods : b.slots.join(',')}));
 }
 
@@ -448,7 +478,7 @@ export function fromClassic(plan,data,model) {
         lessons.push({...row,subject:mat.reason});
       }
     } else if (row.recess) lessons.push(breakRow(row,after.get(breaks.get(row.id)),model,plan));
-    else lessons.push(...rebuild(row,groups.get(row.id),before,after,classes,nextId));
+    else lessons.push(...rebuild(row,groups.get(row.id),before,after,classes,nextId,splitIds));
   }
   for (const tile of plan.tiles) if (!before.has(tile.id)) {
     check(tile.kind==='lesson' && !tile.importedRelief && !tile.offlineSource && !tile.v2CoverFor,

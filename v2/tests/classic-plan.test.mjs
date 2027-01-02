@@ -108,6 +108,50 @@ test('Two moves from the same team, teacher-only and period-only changes retain 
   assert.deepEqual(save(baseline),{lessons:[card]});
 });
 
+test('Placing a single parked team member retains every original cell through successive saves',()=>{
+  for (const member of ['T0','T1']) for (const period of [1,2,3]) {
+    let read={...data,lessons:[{...card,pit:true}]};
+    let plan=to(read);
+    const fields=p=>p.tiles.map(t=>[t.teacherId,t.period,t.location,t.source.teacherId,t.source.period,model.tileState(p,t)]).sort();
+    const order=[member,member==='T0'?'T1':'T0'].flatMap(who=>
+      [0,1,2].map(offset=>[who,(period+offset-1)%3+1]));
+    for (const [index,[who,slot]] of order.entries()) {
+      const tile=plan.tiles.find(t=>t.teacherId===who && t.source.period===slot);
+      const placed=move(plan,tile,9+index,{teacherId:'T2'});
+      const {lessons}=save(placed,read);
+      read={...read,version:read.version+1,lessons:copy(lessons).reverse()};
+      plan=to(read);
+      assert.equal(plan.v2ComparisonTiles.length,6);
+      assert.equal(plan.baseline.tiles.length,6,JSON.stringify(lessons));
+      assert.deepEqual(fields(plan),fields(placed));
+      assert.deepEqual(save(plan,read),{lessons:read.lessons});
+    }
+  }
+});
+
+test('A parked split needs its exact original anchor, unchanged content and a unique destination',()=>{
+  const read={...data,lessons:[{...card,pit:true}]};
+  const plan=to(read);
+  const {lessons}=save(move(plan,plan.tiles[0],9,{teacherId:'T2'}),read);
+  const peer=lessons.find(r=>r.pit && r.id!==card.id);
+  const other=lessons.filter(r=>r!==peer);
+  const variants=[
+    {teachers:['T2']},{periods:'12'},{venue:'Studio'},{subject:'Art'},
+    {className:'4A · Blue'},{id:peer.id.replace(date,'2099-01-06')},
+  ];
+  for (const patch of variants) {
+    const split={...peer,...patch};
+    const reopened=to({...read,lessons:[...other,split]});
+    const tile=reopened.tiles.find(t=>t.id==='block:'+split.id+':0');
+    assert.equal(tile.baselineId,null,JSON.stringify(patch));
+  }
+  for (const state of [{startLinksVerified:false},{startLinksVerified:undefined},
+    {lessons:lessons.filter(r=>r.id!==card.id)}]) {
+    const reopened=to({...read,lessons,...state});
+    assert.equal(reopened.tiles.find(t=>t.id==='block:'+peer.id+':0').baselineId,null);
+  }
+});
+
 test('Similar assignments, changed content, missing evidence and unverified links cannot claim a transfer',()=>{
   const {lessons}=save(transferFromP2(data));
   const moved=lessons.find(r=>r.periods==='8');

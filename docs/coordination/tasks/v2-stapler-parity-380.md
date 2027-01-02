@@ -127,3 +127,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Complete worksheet
 
 [Authoritative day](v2-stapler-authoritative-468.md) follows SRC 294. For these four days this supersedes retaining omitted lessons in either planner. Preserve the starting timetable for comparison.
+
+### 2 January 2027 · Placing a shared lesson from the Card Pit
+
+[Parked teams](v2-stapler-parked-split-469.md) covers original links after individual cards move from a parked team to another teacher and period.
