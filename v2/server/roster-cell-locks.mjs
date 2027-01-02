@@ -1,3 +1,4 @@
+import { reviewPeerCell } from './roster-manual.mjs';
 import { Problem } from './classes.mjs';
 import { reportIndex } from './suite-roster-storage.mjs';
 import { schedule } from '../public/suite-roster-policy.js';
@@ -76,7 +77,8 @@ export async function rosterSocket(school,ws,raw) {
   try { m=JSON.parse(raw); } catch { return; }
   if (m?.type!=='cell') return;
   const {date,id,demandId,action}=m;
-  const reply=(ok,message)=>send(ws,{type:'cellReply',id,ok,action,date,message});
+  let review;
+  const reply=(ok,message)=>send(ws,{type:'cellReply',id,ok,action,date,message,...(review && {review:review.details})});
   if (action==='leave') return releaseSocket(school,ws);
   if (typeof date!=='string' || !/^20\d\d-\d\d-\d\d$/.test(date) ||
       !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date)
@@ -114,9 +116,14 @@ export async function rosterSocket(school,ws,raw) {
         !schedule(day).demands.some(d=>d.id===demandId))
       return reply(false,'This lesson is no longer available. Refresh Roster.');
     const choice=cellValue(day,demandId);
-    if (choice?.protected || choice?.origin==='peer') return reply(false,'This duty is protected.');
+    if (choice?.protected) return reply(false,'This duty is protected.');
+    if (choice?.origin==='peer') {
+      if (typeof m.staffId!=='string' || !m.staffId) return reply(false,'This duty is protected. Choose a replacement for review.');
+      try { review=reviewPeerCell(school.sql,s,m,Date.now()); }
+      catch (error) { return reply(false,error instanceof Problem ? error.message : 'Refresh and check the peer agreement.'); }
+    }
     if (s.cells?.date!==date) releaseSocket(school,ws);
-    s.cells={date,lock:{demandId,id,until:Math.min(s.expires,Date.now()+lifetime)}};
+    s.cells={date,lock:{demandId,id,...(review && {review:review.stamp}),until:Math.min(s.expires,Date.now()+lifetime)}};
   } else return;
   ws.serializeAttachment(s);
   reply(true);
@@ -130,6 +137,7 @@ export function requireCellLock(school,identity,command) {
   for (const ws of sockets(school)) {
     const s=ws.deserializeAttachment(),lock=s?.cells?.lock;
     if (s?.module==='roster' && lock && lock.until>Date.now() && lock.id===command.id &&
+        lock.review===command.review &&
         lock.demandId===command.demandId && s.cells.date===command.date &&
         s.sessionId===identity.sessionId && s.email===identity.user.email && active(school,ws,s)) return ws;
   }

@@ -419,3 +419,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Peer request rehearsal and competing offers
 
 [Keep expired offers closed and rehearse peer agreements](v2-simulation-peers-542.md)
+
+### 3 January 2027 · One period peer review, historical agreement and recovery
+
+[Review and replace one period of peer cover](v2-roster-review-peer-543.md)

@@ -563,7 +563,9 @@ function personalLinks(table,projected,sql,links=table('roster_personal_links'))
 // matching draft value nor an unrelated edit at the same revision is proof.
 function manualReceipts(table,audit,data) {
   const decisions=new Map(audit.filter(row=>row.action?.startsWith('Manual relief · ')).map(row=>[row.revision,row]));
-  const receipts=new Map();
+  const receipts=new Map(),replaced=new Set();
+  const agreements=new Map();
+  for (const r of data.exchange?.requests || []) agreements.set(r.id,agreements.has(r.id)?null:r);
   const edits=new Map(table('roster_edits').filter(e=>decisions.has(e.revision)).map(e=>[e.revision,e]));
   for (const row of table('roster_manual_receipts')) {
     const log=decisions.get(row.revision), edit=edits.get(row.revision);
@@ -579,10 +581,37 @@ function manualReceipts(table,audit,data) {
     const detail=JSON.parse(edit.detail);
     check(detail.tracked && detail.change.endsWith('Receipt '+row.id) && receipt.event.revision===row.revision &&
       receipt.event.heading===detail.heading && same(receipt.event.rows,[{id:row.demand,lesson:detail.lesson,text:detail.change}]));
-    const after=receipt.after;
+    const {before,after,agreement}=receipt;
+    const peer=command.action==='replacePeer';
+    if (peer) {
+      const request=agreements.get(agreement?.id);
+      const key=JSON.stringify([agreement?.id,row.demand]);
+      check(prior===row.revision-1 && request?.status==='replaced' && request.date===row.date &&
+        request.rows.includes(row.demand) && !request.retainedRows?.includes(row.demand) &&
+        request.at===agreement.at && request.decidedAt===agreement.decidedAt &&
+        Date.parse(request.at)<=Date.parse(request.decidedAt) &&
+        Date.parse(request.decidedAt)<=Date.parse(request.retiredAt) && Date.parse(request.retiredAt)<=receipt.at &&
+        (request.expiresAt==null || Date.parse(request.decidedAt)<request.expiresAt) &&
+        before?.origin==='peer' && before.staffId===request.to && before.demandId===row.demand &&
+        after?.staffId && before.staffId!==after.staffId && (after.charge ?? 1)===1 &&
+        log.action==='Manual relief · '+row.date+' · P'+agreement.period+' · reassign' &&
+        Array.isArray(agreement.retainedPeriods) && !replaced.has(key));
+      replaced.add(key);
+      const kept=agreement.retainedPeriods;
+      check(kept.every((p,i)=>Number.isInteger(p) && p>=0 && p<=16 &&
+        p!==agreement.period && (!i || p>kept[i-1])) &&
+        detail.change.includes(kept.length?'Peer keeps '+kept.map(p=>'P'+p).join(', ') : 'No peer periods left in this agreement'));
+      const loads=receipt.accounting;
+      check(loads.length===2 && loads[0].staffId===before.staffId && loads[1].staffId===after.staffId);
+      for (const [i,{before:b,after:a}] of loads.entries()) {
+        const delta=i===0?-1:1;
+        check(a.charged===b.charged+delta && a.relief===b.relief+delta &&
+          (b.remaining===null ? a.remaining===null : Number.isFinite(b.remaining) && a.remaining===b.remaining-delta));
+      }
+    } else check(!agreement && before?.origin!=='peer');
     if (after?.staffId) {
       check(after.manualReceiptId===row.id && after.origin==='smc' && after.demandId===row.demand &&
-        command.staffId===after.staffId && command.action===(after.charge===0?'combine':'assign') &&
+        command.staffId===after.staffId && command.action===(peer?'replacePeer':after.charge===0?'combine':'assign') &&
         receipt.action===(after.charge===0?'combine':receipt.before?.staffId?'reassign':'assign'));
     } else {
       const expected={clear:'Manual blank',skip:'No relief',resume:null};

@@ -9,7 +9,8 @@ import { schoolInterval } from '../public/roster-period-time.js';
 import { absenceOwner } from './roster-duty-accounts.mjs';
 import { arrangementLinks, confirmationOwner } from './roster-arrangement-links.mjs';
 import { newSharedSources } from './roster-shared-sources.mjs';
-import { absenceBindings, sameBlock, retireLessons, continueNotes, boundTo } from './roster-lesson-lifecycle.mjs';
+import { retainedAgreement, demandPeriods, absenceBindings, sameBlock, retireLessons, continueNotes, boundTo } from './roster-lesson-lifecycle.mjs';
+import { dutyIdentities } from './roster-duty-identity.mjs';
 import { Problem } from './classes.mjs';
 import { fitsPeerCover } from './roster-caps.mjs';
 const unchanged = day => day;
@@ -466,6 +467,8 @@ function requestViews(data, user, me, people, starts, now, project, sql, onlyDat
     };
     row.status = past ? (r.status === 'pending' ? 'expired' : r.status)
       : status(data, r, now, starts, null, project, people, row);
+    if (past && row.status==='replaced' && r.retainedRows?.length && r.retainedPeriods)
+      row.retainedPeriods=r.retainedPeriods;
     if (row.status==='replaced' && r.retainedRows?.length && !past) {
       const day=data.days?.[r.date];
       if (day) {
@@ -690,7 +693,9 @@ export function decideExchange(data,contacts,user,input,starts,now,project,{sql,
       ...r.rows.map((demandId) => ({ demandId, staffId: me, origin: 'peer' })),
     ];
     const updated = { ...day, assignments };
-    schedule(updated);
+    const work=dutyIdentities(updated,schedule(updated));
+    const accepted=next.exchange.requests.find(item=>item.id===r.id && item.date===date);
+    accepted.acceptedWork=r.rows.map(id=>work.get(id).work);
     next.days = { ...data.days, [date]: updated };
   }
   return withPeerReservations(next, starts, now, project);
@@ -929,7 +934,7 @@ export function planExchange(data,before,day,{starts,now,project,originalProject
   const retiredAt=new Date(now).toISOString();
   const changed={...data,days:{...data.days,[date]:day}};
   const earlier=new Map(), later=new Map();
-  let priorState,nextState;
+  let priorState,nextState,numbers;
   function prior(id) {
     if (!earlier.has(id)) earlier.set(id,blocks(before,id,starts,priorState ??= peerSchedule(before,originalProject)));
     return earlier.get(id);
@@ -979,7 +984,7 @@ export function planExchange(data,before,day,{starts,now,project,originalProject
         return {...original,appliedBlocks:groups.map(b=>b.id)};
       }
     }
-    return {...r,status:'replaced',retiredAt:r.retiredAt || retiredAt,retainedRows};
+    return retainedAgreement(r,retainedRows,retiredAt,numbers ??= demandPeriods(nextState ??= peerSchedule(day,project)));
   });
   requireThat(approved.size===peers.size,'Review the original peer agreements.');
   return {...exchange,...(requests && {requests}),...(notes && {notes}),
@@ -1005,4 +1010,94 @@ export function verifiedPeerRows(data,day,project) {
     if (agreementAccounts(request,proposals.get(request.proposalId),people)) valid.add(demandId);
   }
   return valid;
+}
+// An accepted block records the original response. Replacement retires only
+// the named commitments. Never infer acceptance from the duty ID alone.
+function agreedRows(r) {
+  return r.status==='accepted' ? r.rows : r.status==='replaced' ? r.retainedRows || [] : [];
+}
+
+function trimAgreement(r,removed,periods,now) {
+  const retainedRows=agreedRows(r).filter(id=>!removed.has(id));
+  return retainedAgreement(r,retainedRows,new Date(now).toISOString(),periods);
+}
+
+// A full draft can release conflicting future cover only after the service
+// has checked the conflict. Preserve that outcome in later historical views.
+export function retireReleasedPeers(exchange,before,after,now) {
+  if (!exchange?.requests?.length) return exchange;
+  const changes=new Map();
+  for (const [date,day] of Object.entries(before || {})) {
+    const next=after?.[date];
+    if (!next || day===next) continue;
+    const prior=day.assignments?.filter(a=>a.origin==='peer') || [];
+    if (!prior.length) continue;
+    const current=new Map((next.assignments || []).filter(a=>a.origin==='peer').map(a=>[a.demandId,a.staffId]));
+    const removed=new Map(prior.filter(a=>current.get(a.demandId)!==a.staffId).map(a=>[a.demandId,a.staffId]));
+    if (removed.size) changes.set(date,{removed,day});
+  }
+  if (!changes.size) return exchange;
+  const requests=exchange.requests.map(r=>{
+    const change=changes.get(r.date);
+    if (!change) return r;
+    const removed=new Set(agreedRows(r).filter(id=>change.removed.get(id)===r.to));
+    if (!removed.size) return r;
+    change.periods ??= demandPeriods(schedule(change.day));
+    return trimAgreement(r,removed,change.periods,now);
+  });
+  return {...exchange,requests};
+}
+
+export function replaceAgreement(exchange,day,state,demand,starts,project,now) {
+  const active=(exchange?.requests || []).filter(r=>r.date===day.date && agreedRows(r).length);
+  const matches=active.filter(r=>agreedRows(r).includes(demand.id));
+  const r=matches[0];
+  const error='Review the original peer agreement, lesson and accounts before replacing cover.';
+  requireThat(day.schoolDay!==false && day.verified!==false && matches.length===1 && r.id &&
+    exchange.requests.filter(item=>item.id===r.id).length===1 &&
+    typeof r.at==='string' && typeof r.decidedAt==='string' &&
+    Date.parse(r.at)<=Date.parse(r.decidedAt) && Date.parse(r.decidedAt)<=now &&
+    (r.expiresAt==null || (Number.isFinite(r.expiresAt) && Date.parse(r.decidedAt)<r.expiresAt)) &&
+    r.bindings?.length && (r.status!=='accepted' || !r.retiredAt),error);
+  const parse=key=>{
+    let saved;
+    try { saved=JSON.parse(key); } catch { requireThat(false,error); }
+    requireThat(Array.isArray(saved?.[5]) && saved[0]===r.from,error);
+    return saved;
+  };
+  requireThat(JSON.stringify(parse(r.block)[5])===JSON.stringify(r.rows) &&
+    new Set(r.rows).size===r.rows.length,error);
+  const {people}=directory(project.profiles());
+  const proposals=exchange.proposals?.filter(p=>p.id===r.proposalId) || [];
+  requireThat((!r.proposalId || proposals.length===1) && agreementAccounts(r,proposals[0],people),error);
+  const rows=agreedRows(r);
+  const assignments=new Map(day.assignments.filter(a=>a.origin==='peer').map(a=>[a.demandId,a.staffId]));
+  const groups=blocks(day,r.from,starts,state);
+  const work=dutyIdentities(day,state);
+  const evidence=(r.appliedBlocks || [r.appliedBlock || r.block]).map(parse);
+  const applied=evidence.flatMap(saved=>saved[5]);
+  requireThat(applied.length===r.rows.length && new Set(applied).size===applied.length &&
+    r.rows.every(id=>applied.includes(id)),error);
+  const periods=new Map();
+  for (const id of rows) {
+    requireThat(r.rows.includes(id) && assignments.get(id)===r.to && !periods.has(id) &&
+      !active.some(other=>other!==r && agreedRows(other).includes(id)),error);
+    const group=groups.find(b=>b.rows.some(d=>d.id===id));
+    // On a partial release the original block may have split. Compare only
+    // this surviving lesson against its saved original or applied scope.
+    requireThat(group && boundTo({from:r.from,bindings:r.bindings,absenceId:r.absenceId},group),error);
+    const lesson=group.rows.find(d=>d.id===id);
+    // Earlier agreements retain their original block and absence checks.
+    // New acceptances also record the full team and shared lesson origin.
+    if (r.acceptedWork) requireThat(r.acceptedWork[r.rows.indexOf(id)]===work.get(id)?.work,error);
+    const single=describe(group,r.from,day,starts,[lesson]).id;
+    const saved=evidence.find(block=>block[5].includes(id)).slice();
+    saved[5]=[id];
+    requireThat(JSON.stringify(saved)===single,error);
+    periods.set(id,lesson.period);
+  }
+  const next=trimAgreement(r,new Set([demand.id]),periods,now);
+  return {exchange:{...exchange,requests:exchange.requests.map(item=>item===r ? next : item)},
+    agreement:{id:r.id,at:r.at,decidedAt:r.decidedAt,period:demand.period,
+      retainedPeriods:[...next.retainedPeriods].sort((a,b)=>a-b)}};
 }

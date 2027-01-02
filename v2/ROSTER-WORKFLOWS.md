@@ -452,3 +452,9 @@ Use Offer each period separately before adding an absence to test individual req
 Verify the simulated team independently under Simulated Duty SMC. Changing a simulated name grants no permissions. The teacher view uses the teacher's weekly visibility even when an administrator operates the page.
 
 In actual and simulated Roster, when a colleague takes a conflicting duty or reaches a verified hard weekly cap, the affected offer stays expired after the other duty is removed. An absence at the offered period also ends that offer. Make a new request if the lesson still needs cover. Other eligible periods stay open.
+## Replacing one period of agreed cover
+
+1. In Assign Relief, open the absent teacher and select the agreed period. Choose Review on a free teacher. Check the lesson, new teacher, any workload warning, R changes and the periods the original volunteer keeps.
+2. Confirm using the button naming both teachers and the period. Escape, Discard choice or leaving a peer review makes no change. To change a second period, start a fresh review. A started or protected period stays locked. Only the administrator or assigned officer can make this change.
+3. Wait for the saved revision. Retry an uncertain receipt with Retry decision. Review a changed roster from a fresh screen. Decision history shows the original choice, the revised cover and the effect on both teachers. R can go below zero. A daily helper has no R entitlement.
+4. Review and publish separately. Lesson cover records the agreement. My Relief Duties shows the published commitment. A reported conflict can still be released without a replacement. The untouched periods stay with the original volunteer.

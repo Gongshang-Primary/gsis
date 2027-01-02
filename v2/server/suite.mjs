@@ -24,7 +24,7 @@ import { rosterHealth, schedulerArchive, importBaseline, rosterPublication } fro
 import { calendarHelper, helperClientId, setupAllowed } from './calendar-helper.mjs';
 import { openingHistory, openingReplay, prepareOpening, recordOpening } from './roster-opening-ledger.mjs';
 import { recordAbsenceAccounts } from './roster-arrangement-links.mjs';
-import { retireCovered, guardPeerPublication, prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
+import { retireReleasedPeers, retireCovered, guardPeerPublication, prepareLessonRequests, exchangeAction, exchangeView, withPeerReservations } from './roster-exchange.mjs';
 import { planningClock, reviewClocks } from './roster-duty-times.mjs';
 import { ownCancellations } from './roster-cancellations.mjs';
 import { preferences } from './wa-settings.mjs';
@@ -610,7 +610,7 @@ export class Suite {
         markCalculatedOpenings(previous,data,body.quotaReview);
         if (!Object.hasOwn(body.data, 'releaseAbsence')) protectAbsences(previous, data);
         if (!reliefImpact && !Object.hasOwn(body.data, 'lessonAction') && !Object.hasOwn(body.data,'releaseAbsence')) {
-          if (previous.exchange) data = { ...data, exchange: previous.exchange };
+          if (previous.exchange) data = { ...data, exchange: retireReleasedPeers(previous.exchange,previous.days,data.days,Date.now()) };
           else if (Object.hasOwn(data, 'exchange'))
             throw new Problem('Save lesson actions separately.');
         }
