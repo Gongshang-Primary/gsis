@@ -162,7 +162,7 @@ test('Lesson previews include the configured day and never describe gaps as conf
   assert.match(nodes.at(-1).textContent,/No timetable/);
 });
 
-test('Manager compares reported gaps, relief, pending work and suspended classes without private details',t=>{
+test('Meeting preview ignores drafts and pending requests, retains absences and suspended gaps',t=>{
   const {ui,nodes}=controls(t);
   const day=fixture();
   for (const person of day.staff) person.available='0-16';
@@ -182,10 +182,11 @@ test('Manager compares reported gaps, relief, pending work and suspended classes
   const rows=box.children.find(n=>n.tag==='table').children[1].children;
   assert.equal(rows[0].children[0].children[0].textContent,'07:10 to 07:55');
   assert.equal(rows[16].children[0].children[0].textContent,'16:10 to 16:40');
-  assert.deepEqual(rows.slice(0,7).map(row=>row.className==='baseline-common-free'),[true,false,false,true,false,false,true]);
+  assert.deepEqual(rows.slice(0,7).map(row=>row.className==='baseline-common-free'),[true,false,false,true,false,true,true]);
   assert.equal(rows.some(row=>row.className==='common-free'),false);
-  assert.equal(rows[2].children[1].children[0].textContent,'0 of 2 free');
+  assert.equal(rows[2].children[1].children[0].textContent,'1 of 2 gaps · check first');
   assert.equal(rows[1].children[1].children.at(-1).textContent,'Unavailable · B');
+  assert.equal(rows[2].children[1].children.at(-1).textContent,'Unavailable · B');
   assert.equal(rows[4].children[1].children.at(-1).textContent,'Unavailable · C');
   assert.doesNotMatch(JSON.stringify(box),/absence|reported|private|peer|quota|teacherA|teacherB|teacherC/i);
   day.lessons.at(-1).periods='17-19';

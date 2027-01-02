@@ -8,7 +8,7 @@ Use the [SQLite tests](tests/roster-gap-authority.test.mjs), [shifted bell tests
 
 ## Meeting or lunch · Q226 and SRC 311 to 313
 
-Classic's common period check is the default for all staff. V2 checks the dated timetable, absences, pending colleague commitments, draft and issued cover and ad hoc commitments in one service. It returns only period status by visible timetable alias. A blue gap requires confirmation. The separate duty view handles allocation rules. See [service checks](tests/roster-meeting.test.mjs) and [role checks](tests/roster-staff-baseline.spec.js). Live verification remains open.
+Classic's common period check is the default for all staff. V2 checks the dated timetable, absences, relief released through Daily Notify and dated ad hoc commitments. A draft, hidden release or pending request cannot change the result, even for a duty officer. It returns only period status by visible timetable alias. A blue gap requires confirmation. The separate duty view handles allocation rules. See [service checks](tests/roster-meeting.test.mjs) and [role checks](tests/roster-staff-baseline.spec.js). Live verification remains open.
 
 ## Applied day visibility · SRC 296 and 298
 

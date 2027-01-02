@@ -194,8 +194,8 @@ function blockedPeriods(day, snapshot, numbers) {
     if (person?.dailyAdhoc) block(id,numbers.filter(p=>!person.available.includes(p)));
   }
   for (const row of snapshot.absences) block(row.staffId,row.periods);
-  for (const row of snapshot.assignments) block(row.staffId,[row.period]);
-  for (const row of snapshot.peerReservations) if (row.status==='pending') block(row.staffId,row.periods);
+  // A local snapshot carries draft relief. Only the dated meeting response
+  // can establish that a duty has been released to staff.
   return blocked;
 }
 
@@ -301,6 +301,7 @@ export function meetingAvailability(ui,day,options={}) {
     const source=timetableSource(day,ctx,!!snapshot);
     const checked=!expired && !!(meeting || (local && activeDay(day)));
     hint.replaceChildren(el('strong',source),' · ',checked ?
+      (meeting?'Includes released relief only. ':'Local lessons and absences only. ')+
       'Blue names have no recorded conflict. A timetable gap does not confirm availability.' :
       (ctx?.appliedVersion ? 'Applied lessons only. ' : ctx?.baselineTimetable ?
         'Baseline lessons only. ' : ctx?.offline ? 'Offline lessons only. ' : 'Published lessons only. ')+

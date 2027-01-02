@@ -41,7 +41,7 @@ test('same dated meeting status for staff, admin and duty team with blank R and 
   assert.deepEqual(b.busy,[5]);
   assert.deepEqual(b.free,[]);
   assert.deepEqual(c.free,[]);
-  assert.deepEqual(c.busy,[1]);
+  assert.deepEqual(c.busy,[]);
   assert.equal(get().meeting,undefined);
   assert.equal(compare('2027-01-11').day.lessons[0].subject,'Art');
   assert.equal(compare('2027-01-02').day,null);
@@ -59,7 +59,7 @@ test('historical hours and zero R neither confirm attendance nor block meetings'
   assert.deepEqual(b,{free:[],busy:[]});
   assert.deepEqual(c,{free:[],busy:[]});
 });
-test('published cover and a changed working assignment both block the affected period',t=>{
+test('only the released duty blocks a meeting as drafts change, are withheld and released',t=>{
   const {compare,update}=fixture(t);
   update((day,data)=>{
     for (const p of day.staff) p.available='0-16';
@@ -68,14 +68,25 @@ test('published cover and a changed working assignment both block the affected p
     data.published[monday]=[{coverStaffId:day.staff[2].id,period:1,reason:'secret'}];
   });
   const r=compare(),[a,b,c]=r.day.staff.map(s=>r.meeting[s.id]);
-  assert.ok(b.busy.includes(1) && c.busy.includes(1));
+  assert.ok(!b.busy.includes(1) && c.busy.includes(1));
+  update((day,data)=>{data.visibility[monday]=false;});
+  const hidden=compare();
+  assert.ok(hidden.day.staff.every(p=>!hidden.meeting[p.id].busy.includes(1)));
+  update((day,data)=>{
+    data.published[monday]=[{coverStaffId:day.staff[1].id,period:1}];
+  });
+  assert.deepEqual(compare(),hidden);
+  update((day,data)=>{data.visibility[monday]=true;});
+  const released=compare();
+  assert.deepEqual(released.meeting[released.day.staff[1].id].busy,[1]);
+  assert.deepEqual(released.meeting[released.day.staff[2].id].busy,[]);
   for (const state of [a,b,c]) assert.ok(!state.busy.includes(4) && !state.free.includes(4));
 });
-test('a pending colleague request blocks only the reserved period until withdrawn',async t=>{
+test('a pending colleague reservation and its withdrawal are invisible to the meeting view',async t=>{
   const {sql,compare,update}=fixture(t);
   const {exchangeAction,exchangeView}=await import('../server/roster-exchange.mjs');
   const {defaultPeriodStarts:starts}=await import('../server/wa-roster.mjs');
-  const now=Date.parse(monday+'T06:00:00+08:00');
+  const now=Date.parse(monday+'T05:59:00+08:00');
   t.mock.method(Date,'now',()=>now);
   update(day=>{
     for(const p of day.staff) Object.assign(p,{available:'0-16',quota:'6'});
@@ -87,6 +98,7 @@ test('a pending colleague request blocks only the reserved period until withdraw
   sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({teachers}));
   const [asker,,recipient]=contacts;
   const id=exchangeView(data,contacts,asker,starts,now)[monday].blocks[0].id;
+  const prior=compare();
   const asked=exchangeAction(data,contacts,asker,{date:monday,id,action:'ask',recipientId:recipient.id},starts,now);
   delete asked.days[monday].peerReservations;
   writeRoster(sql,asked);
@@ -94,9 +106,11 @@ test('a pending colleague request blocks only the reserved period until withdraw
     const r=compare();
     return r.meeting[r.day.staff[2].id];
   }
-  assert.deepEqual(third().busy,[1]);
+  assert.deepEqual(compare(),prior);
+  assert.deepEqual(third().busy,[]);
   const request=asked.exchange.requests[0];
   const withdrawn=exchangeAction(asked,contacts,asker,{date:monday,id:request.id,action:'withdraw'},starts,now+1);
   writeRoster(sql,withdrawn);
+  assert.deepEqual(compare(),prior);
   assert.deepEqual(third(),{busy:[],free:[]});
 });

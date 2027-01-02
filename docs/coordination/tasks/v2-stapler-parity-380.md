@@ -259,3 +259,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Officer assignment editor
 
 [Connect manual relief edits across officer views and show projected workload](v2-live-assign-relief-502.md)
+
+### 3 January 2027 · Meeting availability
+
+[Use only released relief for common meeting availability](v2-meeting-release-503.md)
