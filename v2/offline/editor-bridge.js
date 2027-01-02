@@ -60,13 +60,55 @@ function drawLease(s) {
   }
   drawSelection(s);
 }
+function highlightSelection(s) {
+  updatePitAction(s);
+  const selector='[data-tile].selected'+(s.selected?', [data-tile="'+CSS.escape(s.selected)+'"]':'');
+  for(const el of s.ctx.container.querySelectorAll(selector)) {
+    const selected=el.dataset.tile===s.selected;
+    el.classList.toggle('selected',selected);
+    el.setAttribute('aria-pressed',String(selected));
+  }
+}
 function clearSelection(s) {
   s.selected=null;
-  for(const el of s.ctx.container.querySelectorAll('[data-tile].selected')) {
-    el.classList.remove('selected');
-    el.setAttribute('aria-pressed','false');
-  }
+  highlightSelection(s);
   drawSelection(s);
+}
+
+function refreshTables(s,previous,moved) {
+  const available=s.data.comparisonAvailable;
+  drawComparison(s);
+  const before=moved && previous.tiles.find(t=>t.id===moved);
+  const after=moved && s.plan.tiles.find(t=>t.id===moved);
+  if(before?.kind!=='lesson' || after?.kind!=='lesson' || available!==s.data.comparisonAvailable)
+    return drawTables(s);
+
+  // A teacher's original class may differ from both ends of the move.
+  // Include that slot even when the move puts the original card back.
+  const endpoints=[before,after].filter(t=>t.location==='grid');
+  const affected=t=>endpoints.some(e=>t.teacherId===e.teacherId && t.period===e.period);
+  const originals=s.showComparison ? (s.data.comparisonTiles||[]).filter(affected) : [];
+  const cells=new Set();
+  for(const t of [...endpoints,...originals]) {
+    for(const [type,id] of [['teacher',t.teacherId],...t.classIds.map(id=>['class',id])]) {
+      const selector='td[data-target="'+type+'"][data-row="'+CSS.escape(id)+'"][data-period="'+t.period+'"]';
+      const cell=s.ctx.container.querySelector(selector);
+      // Filters and merged recesses can change the visible table structure.
+      if(!cell || cell.hasAttribute('data-periods')) return drawTables(s);
+      cells.add(cell);
+    }
+  }
+  const ghosts=comparisonGhosts(s);
+  const cards=s.plan.tiles.filter(t=>t.location==='grid' && t.kind==='lesson');
+  for(const cell of cells) {
+    const {target,row,period}=cell.dataset;
+    const here=t=>t.period===Number(period) && (target==='teacher'?t.teacherId===row:t.classIds.includes(row));
+    // Keep mat, break and absence markers as well as keyboard focus on the cell.
+    cell.querySelectorAll(':scope > .planner-tile:not(.recess)').forEach(el=>el.remove());
+    cell.insertAdjacentHTML('beforeend',ghosts.filter(here).map(t=>tileHtml(s,t,true)).join('')+
+      cards.filter(here).map(t=>tileHtml(s,t)).join(''));
+  }
+  if(before.location==='pit' || after.location==='pit') drawPit(s);
 }
 // A planner can deliberately find a destination by filtering away the
 // source row. Keep the chosen lesson identifiable across both filters.
@@ -241,7 +283,8 @@ function minimumWorkspaceHeight(workspace) {
 }
 function install(s,data) {
   s.data=data;
-  s.plan=data.plan;
+  // Initial load and Undo must have the same immutable model as a saved edit.
+  s.plan=model().canonical(data.plan);
   s.baseRevision=data.staplerRevision;
   s.dirty=!!data.dirty;
   s.nativeImport=!!s.plan.v2Import;
@@ -414,11 +457,11 @@ function moveLesson(s,tile,type,row,period) {
 }
 
 function keyboardDestination(s,id,cell) {
-  const pane=cell.dataset.target;
+  const pane=cell.dataset.target, previous=s.plan;
   destination(s,id,cell);
-  if(cell.isConnected) return;
+  if(s.plan===previous) return;
   const root=s.ctx.container.querySelector('[data-pane="'+pane+'"]');
-  const tile=[...root?.querySelectorAll('[data-tile]')||[]].find(el=>el.dataset.tile===id &&
+  const tile=[...root?.querySelectorAll('[data-tile="'+CSS.escape(id)+'"]')||[]].find(el=>
     (!cell.dataset.row || el.closest('[data-row]')?.dataset.row===cell.dataset.row));
   tile?.focus();
 }

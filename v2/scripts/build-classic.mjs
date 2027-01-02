@@ -52,6 +52,29 @@ function workspace(source,bridge) {
   // Do not advance undo history for an edit V2 cannot represent. In
   // particular, a protected cover must go through its linked review.
   replace("dateListCache=null;s.undo.push({plan:s.plan", "s.ctx.checkEdit(next);dateListCache=null;s.undo.push({plan:s.plan");
+  // Only Classic move and pit commands change exactly one lesson. Carry
+  // that fact along the history edge in either direction, never on a plan.
+  replace('mark(s,next);tell(s,(unplaced',
+    "mark(s,next,s.nativeImport,['move','pit'].includes(value.type)?value.tileId:null);tell(s,(unplaced");
+  replace('function mark(s,next,nativeImport=s.nativeImport){',
+    'function mark(s,next,nativeImport=s.nativeImport,moved=null){const previous=s.plan;');
+  replace('dateListCache=null;s.undo.push({plan:s.plan','dateListCache=null;s.undo.push({moved,plan:s.plan');
+  for(const [from,to] of [['undo','redo'],['redo','undo']]){
+    replace(`s.${to}.push({plan:s.plan,nativeImport:!!s.nativeImport});const restored=s.${from}.pop();`,
+      `const previous=s.plan,restored=s.${from}.pop(),moved=restored.moved;s.${to}.push({moved,plan:previous,nativeImport:!!s.nativeImport});`);
+  }
+  const redraw='persistDraft(s);drawComparison(s);drawTables(s);drawMeta(s);';
+  if(result.split(redraw).length!==4) throw Error('Review STAPLER edit and history rendering.');
+  result=result.replaceAll(redraw,'persistDraft(s);refreshTables(s,previous,moved);drawMeta(s);');
+  replace("root.querySelectorAll('[data-tile]').forEach(el=>{el.classList.toggle('selected',el.dataset.tile===s.selected);el.setAttribute('aria-pressed',String(el.dataset.tile===s.selected));});",
+    'highlightSelection(s);');
+  const pit="const pit=s.ctx.container.querySelector('[data-pit-selected]');if(pit)pit.disabled=!editable(s)||s.recessMode!=='individual'&&!!model().recessGroups(s.plan).find(g=>g.tileIds.includes(s.selected));";
+  replace(pit,'updatePitAction(s);');
+  replace('highlightSelection(s);drawMeta(s);return;',
+    'highlightSelection(s);drawSelection(s);return;');
+  replace('function drawSelection(s) {','function updatePitAction(s){'+pit+'}\nfunction drawSelection(s) {');
+  replace("root.querySelectorAll('[data-target=\"teacher\"][data-row][data-period]').forEach(cell=>",
+    "if(!slots.size)return;root.querySelectorAll('[data-target=\"teacher\"][data-row][data-period]').forEach(cell=>");
   // A V2 draft uses the same conversion as a file import. The verified
   // dated snapshot decides comparison eligibility.
   replace('if(!s.showComparison||s.nativeImport)return [];','if(!s.showComparison)return [];');
@@ -147,10 +170,29 @@ function workspace(source,bridge) {
 const bridge=await readFile(new URL('../offline/editor-bridge.js',import.meta.url),'utf8');
 const scripts=await Promise.all(['jszip.min.js','converter.js','roster-model.js','roster-export.js',
   'roster-stapler-model.js','roster-stapler-export.js'].map(read));
-scripts[4]=adaptBulkModel(scripts[4]);
+scripts[4]=adaptComparison(adaptBulkModel(scripts[4]));
 scripts.push(teacherPicker(await read('roster-operations-ui.js')));
 scripts.push(workspace(await read('roster-stapler-ui.js'),bridge));
 await write('js',scripts.join('\n;\n'));
+
+function adaptComparison(model) {
+  function change(anchor,value) {
+    if(model.split(anchor).length!==2) throw Error('Review STAPLER model near '+anchor);
+    model=model.replace(anchor,()=>value);
+  }
+  // Both outputs describe the same effective day. Resolve normalised class
+  // names once per comparison, including the first match used by Classic.
+  change('effective=new Map(effectiveDay(plan).teachers.map(t=>[t.staffId,t]));',
+    'current=effectiveDay(plan),effective=new Map(current.teachers.map(t=>[t.staffId,t])),byName=new Map();'+
+    'for(const row of plan.classes){const key=classKey(row.name);if(!byName.has(key))byName.set(key,row);}');
+  change('const cls=plan.classes.find(c=>classKey(c.name)===classKey(name));if(cls)classIds.push(cls.id);',
+    'const cls=byName.get(classKey(name));if(cls)classIds.push(cls.id);');
+  change('after=slots(effectiveDay(plan))','after=slots(current)');
+  // Rechecking a frozen history item against the V2 baseline must not
+  // discard its immutable status. Mutable imports still need fresh proof.
+  change('  return acceptStored(plan);','  return validated.get(plan)?.immutable?plan:acceptStored(plan);');
+  return model;
+}
 const css=await Promise.all(['roster.css','roster-operations.css','roster-stapler.css'].map(read));
 css.push(await readFile(new URL('../offline/editor-bridge.css',import.meta.url),'utf8'));
 await write('css',css.join('\n'));

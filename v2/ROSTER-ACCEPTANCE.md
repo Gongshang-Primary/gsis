@@ -615,3 +615,9 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 3. Use [the browser case](tests/roster-stapler.spec.js) to check correction of names and classes, fresh consent, Undo, Redo, independent preview, a single saved version, original grids and planning notes. No school records in fixtures.
 4. Check [server isolation](tests/roster-stapler.test.mjs) and [tab recovery](tests/stapler-tab.test.mjs). No planning instructions in the working day or staff messages. The roster remains unchanged by a draft save.
 5. Follow [the dated worksheet guide](ROSTER-WORKFLOWS.md#dated-changes-from-a-worksheet). Verify Classic source rows and exception counts before comparing V2. Confirming, applying and publishing are outside this task.
+
+## Original editor rendering at school size
+
+1. Run `npm run assets` followed by `STAPLER_BENCHMARK=5 npx playwright test tests/roster-stapler.spec.js -g 'Original STAPLER keeps 100 teachers'` with Singapore time. Compare the same Chromium environment and viewport. Record synchronous script, cumulative time through layout and the next frame callback in milliseconds. The next callback does not measure physical display latency.
+2. Check 480 lessons, 100 teachers, 40 classes and five shared recesses. Move P0 to P9 in either view. Undo, Redo and Undo again. Both views must show one selection and the expected grey original. Existing grid cells must remain connected. Recess movement must still refresh the full cohort.
+3. Use Enter and Space to move a lesson while local storage is full. Focus must reach the moved lesson. Verify the recovery warning, reentry, both differences and the original card. Check drag to Card Pit, return by click and save on synthetic records.
