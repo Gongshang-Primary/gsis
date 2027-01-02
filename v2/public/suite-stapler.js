@@ -1,7 +1,7 @@
 import {recessSnapshot} from './recess-snapshot.js';
 import { reportedAway } from './roster-confirm.js';
 import { el, modal } from './ui.js';
-import { emptyDay, schedule } from './suite-roster-policy.js';
+import { emptyDay, schedule, withReliefExclusions } from './suite-roster-policy.js';
 import { validateQuotaSettings } from './roster-quota.js';
 
 const fields = (item, keys) =>
@@ -20,8 +20,16 @@ export function staplerSnapshot(day, ctx = {}) {
     );
   const ids = aliases(day.staff, 's');
   const lessons = aliases(day.lessons, 'l');
+  // Resolve dated exceptions before replacing school IDs. A local copy
+  // may already have its own exclusions and no connection to Contacts.
+  const projected=withReliefExclusions(day,{
+    blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly),
+  });
+  const blocked=new Set([...(day.reliefExclusions || []),...(projected.reliefExclusions || [])]);
+  const reliefExclusions=day.staff.filter(p=>blocked.has(p.id)).map(p=>ids.get(p.id));
   const staff = day.staff.map((p) => ({
     id: ids.get(p.id),
+    ...(p.active===false ? {active:false} : {}),
     ...fields(p, [
       'name',
       'group',
@@ -44,6 +52,7 @@ export function staplerSnapshot(day, ctx = {}) {
   }
   const unavailable = day.reportedAway || reportedAway(day, ctx.data?.absenceCalendar, ctx.absenceContacts, ctx.periodStarts);
   const fresh = {
+    ...(reliefExclusions.length ? {reliefExclusions} : {}),
     ...(unavailable.length ? {reportedAway: unavailable.map(row => ({
       staffId:ids.get(row.staffId), periods:[...row.periods],
     }))} : {}),
@@ -144,7 +153,7 @@ export function downloadStapler(ctx, day, canInclude) {
   const info = el('p');
   const privacy = el(
     'p',
-    'Includes staff names, relief balances, lessons, absences and assignments. Keep this file private. Contact details and absence notes are excluded.',
+    'Includes staff names, relief eligibility, balances, lessons, absences and assignments. Keep this file private. Contact details and absence notes are excluded. Download a fresh copy if eligibility changes.',
   );
   dialog.add(selection, info);
   const include = canInclude ? dialog.field('Include the roster for ' + day.date, '', 'checkbox') : null;

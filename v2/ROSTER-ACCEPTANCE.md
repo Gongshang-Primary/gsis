@@ -541,3 +541,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 2. Move a lesson and return through Plan management. Open the local draft. Add and undo a guest. The lesson stays moved. Confirm and published linking still require a save. Reopen to check the pending lesson.
 3. Start a plan with no saved revision. Undo a move while the editing lock renews. The original lesson should be back. Saving the first revision is still available. Confirm stays unavailable.
 4. In Plan management edit a subject and undo. Move the lesson twice in the original planner. Return to management. Check that the old Redo is gone and one Undo returns to the original period. Repeat after an unsaved subject edit. The first Undo should keep that subject and the second should restore the original.
+
+## Offline relief eligibility · 2 January 2027 SGT
+
+1. Use [the synthetic allocation cases](tests/roster-offline-day.test.mjs). Report one absent teacher. Give two colleagues a positive R and a free period. Exclude one via Contacts and mark the other inactive. Auto must leave the lesson uncovered online, after download and after reopening JSON.
+2. Allow one eligible daily teacher for that period only. Check the same teacher is selected in both versions. The earlier copy must still show both restrictions. Check no account identifiers or other dates appear.
+3. Run [the browser download scenario](tests/suite-stapler.test.mjs). Check the Staff exclusion list after opening the HTML and again after restoring the local JSON. The blank tool must contain no staff or restrictions.

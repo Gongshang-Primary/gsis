@@ -22,11 +22,18 @@ export function ascDay(model, date, week, policy) {
 // hard caps, manual gaps, pending peer requests and recess supervision.
 export function standaloneDay(day) {
   const { date, policy, staff, lessons, started, absences, assignments } = day;
+  if ((day.reliefExclusions!==undefined && (!Array.isArray(day.reliefExclusions) ||
+      day.reliefExclusions.some(id=>typeof id!=='string'))) ||
+      staff.some(p=>p.active!==undefined && typeof p.active!=='boolean'))
+    throw Error('Check staff eligibility in this backup.');
+  const blocked=new Set(day.reliefExclusions);
+  const reliefExclusions=staff.filter(p=>blocked.has(p.id)).map(p=>p.id);
   const pick = keys => row =>
     Object.fromEntries(keys.filter(k => Object.hasOwn(row,k)).map(k => [k,row[k]]));
   const result = {
     date, policy, started,
-    staff: staff.map(pick(['id','name','group','available','quota','given','entitlement',
+    ...(reliefExclusions.length ? {reliefExclusions} : {}),
+    staff: staff.map(pick(['id','name','group','available','quota','given','entitlement','active',
       'annual','baseline','rotation','employmentCapRequired','actualWeeklyCap','actualWeeklyOccupied'])),
     lessons: lessons.map(pick(['id','teachers','className','groupOnly','periods','subject','venue','suspended'])),
     absences: absences.map(pick(['id','staff','periods','note'])),
