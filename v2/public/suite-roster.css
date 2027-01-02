@@ -389,7 +389,7 @@ body:has(#rosterHome) dialog form {
   padding: 0;
   margin: 0;
 }
-body:has(#rosterHome) dialog {
+body:has(#rosterHome) dialog:not(.stapler-fullscreen) {
   max-width: 96vw;
 }
 body:has(#rosterHome) button.primary:hover:enabled {

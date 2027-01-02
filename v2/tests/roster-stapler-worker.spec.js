@@ -32,6 +32,15 @@ test('The built original STAPLER editor saves through the local Worker and reope
     if(await standalone.isEnabled()) await standalone.check();
     await setup.getByLabel('Plan name').fill('Synthetic gallery visit');
     await setup.getByRole('button',{name:'Create plan'}).click();
+    // The production shell includes a width limit on ordinary Roster
+    // dialogs that is absent from the isolated planner fixture.
+    await expect(page.locator('dialog.stapler-fullscreen iframe')).toBeVisible();
+    for (const width of [1366,1920,1280]) {
+      const height=width===1920 ? 1080 : 768;
+      await page.setViewportSize({width,height});
+      await expect.poll(()=>frame.locator('body').evaluate(()=>[innerWidth,innerHeight])).toEqual([width,height]);
+    }
+    await page.setViewportSize({width:1366,height:768});
     await press('Add teacher');
     await frame.locator('[data-new-teacher]').click();
     await frame.getByLabel('Guest name').fill('Gallery guide');
