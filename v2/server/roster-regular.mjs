@@ -1,4 +1,3 @@
-import { schoolDay } from '../public/roster-working-periods.js';
 import { schoolInterval } from '../public/roster-period-time.js';
 import { calculateQuotas, quotaInputs, rosterGroup } from '../public/roster-quota.js';
 import { staffBaseline } from './roster-staff-baseline.mjs';
@@ -54,7 +53,14 @@ function directory(plan,inputs,profiles,settings) {
 // The browser receives eligible IDs and employment rules for authorised dates.
 // No default is written as contractual hours, an override or a quota.
 export function regularDefaults(sql,context={}) {
-  let people,review;
+  let people,review,cutoff;
+  // A school with a managed timetable must never fall back to fields on
+  // individual Staff records when the dated source is absent or damaged.
+  let managed;
+  function hasImports() {
+    const tables=[...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('roster_baselines','roster_baseline_versions','roster_baseline_reuse')")];
+    return tables.some(({name})=>[...sql.exec('SELECT 1 FROM '+name+' LIMIT 1')].length>0);
+  }
   const sources=new Map();
   function initialise() {
     const tables=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('publications','contact_profiles','wa_preferences')")].map(r=>r.name));
@@ -62,26 +68,30 @@ export function regularDefaults(sql,context={}) {
     const plan=context.plan ?? JSON.parse([...sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1')][0]?.data || 'null');
     if (!plan?.teachers?.length) return new Map();
     const starts=context.periodStarts ?? (tables.has('wa_preferences') && preferences(sql).timing.periodStarts);
-    for (let p=0;p<=16;p++) if (!schoolInterval(starts,p)) return new Map();
+    cutoff=16;
+    for (let p=0;p<=16;p++) {
+      const interval=schoolInterval(starts,p);
+      if (!interval) return new Map();
+      if (interval.slice(-5)>'13:30') cutoff=Math.min(cutoff,p-1);
+    }
     const settings=Object.hasOwn(context,'settings') ? context.settings : quotaPublications(sql).quotaSettings;
     return directory(plan,context.inputs ?? quotaInputs(plan),context.profiles ?? contacts(sql),settings);
   }
   return function defaults(day,blocked) {
-    if (!schoolDay(day) || !day.staff?.length) return;
+    if (!day?.staff?.length) return;
+    if (!day.staplerDate && !day.staff.some(p=>p.calculatedR) && !(managed ??= hasImports())) return;
+    if (day.verified===false || day.schoolDay===false || !day.lessons?.some(l=>!l.suspended)) return [];
     const rows=[];
     for (const p of day.staff) {
-      if ((!p.available && p.approvedFor) || p.active===false || p.baseline===false ||
+      if (p.active===false || p.baseline===false ||
           blocked.has(p.id) || p.group==='Daily ad hoc' || p.group==='Excluded') continue;
       const row=(people ??= initialise()).get(p.id);
       if (!row || row.name?.trim()!==p.name || rosterGroup(row)!==p.group) continue;
       const hold=!Number.isFinite(row.quota) || (p.calculatedR && Number(p.quota)>row.quota);
-      const evidence={id:p.id,group:p.group,...(row.employmentTags.length && {tags:row.employmentTags}),
-        ...(hold && {reviewR:true})};
-      if (p.available) {
-        // An override limits hours. It cannot cancel a second employment rule.
-        if (hold || row.employmentTags.some(tag=>tag!==p.group)) rows.push(evidence);
-        continue;
-      }
+      const tags=row.employmentTags || [];
+      const shortDay=[p.group,...tags].some(tag=>tag==='FAJT' || tag==='SRE');
+      const evidence={id:p.id,group:p.group,...(tags.length && {tags}),
+        ...(shortDay && {lastPeriod:cutoff}),...(hold && {reviewR:true})};
       const {date}=day;
       if (!sources.has(date)) {
         if (context.dates?.size>1 && !review) review=reviewImports(sql,context.dates);
@@ -91,6 +101,6 @@ export function regularDefaults(sql,context={}) {
       }
       if (sources.get(date).has(p.id)) rows.push(evidence);
     }
-    if (rows.length) return rows;
+    return rows;
   };
 }

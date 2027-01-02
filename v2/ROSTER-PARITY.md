@@ -1,14 +1,14 @@
 # Roster feature comparison
 
-## Regular staff and dated overrides · SRC 314
+## Regular relief eligibility · SRC 316 supersedes SRC 314
 
-Automatic relief uses Classic timetable gaps for regular teachers with verified dated membership, active accounts and current Deploy links. No advance entry of a working schedule is required. A confirmed day off, explicit periods and an unverified link are distinct. Roster controls R. The school’s configured limits and dated ad hoc activations remain separate.
+Roster checks actual dated timetable gaps, active identities and current Deploy links for regular staff. It retains earlier Staff period fields as history. Those fields cannot approve or refuse a duty on an imported or applied date. The regular form and workbook omit them. Daily ad hoc staff retain explicit date and period activation. The four fifths workload reduction never establishes a weekday off.
 
-Run the [SQLite tests](tests/roster-default-eligibility.test.mjs) and [Staff phone checks](tests/roster-transparency.spec.js). Confirm a saved decision survives refresh, publication and a later change of evidence. Verify the Staff form and workbook cannot reopen restrictions by erasing them. The [three person meeting tests](tests/roster-staff-baseline.spec.js) exercise P0, P13 and P16 independently of R. Authenticated production checks remain open.
+Use the [SQLite tests](tests/roster-gap-authority.test.mjs), [shifted bell tests](tests/roster-shifted-bell.test.mjs) and [phone checks](tests/roster-transparency.spec.js). Verify automatic, scheduled and manual decisions, pending arrangements, five weekdays, Staff edits and publication. The [meeting checks](tests/roster-staff-baseline.spec.js) cover P0, P13 and P16 independently of R. Authenticated verification remains open.
 
 ## Meeting or lunch · Q226 and SRC 311 to 313
 
-Classic's common period check is the default for all staff. V2 checks the dated timetable, absences, pending colleague commitments, working and issued cover and explicit restrictions in one service. It returns only period status by visible timetable alias. A blue gap requires confirmation. The separate duty view handles allocation rules. See [service checks](tests/roster-meeting.test.mjs) and [role checks](tests/roster-staff-baseline.spec.js). Live verification remains open.
+Classic's common period check is the default for all staff. V2 checks the dated timetable, absences, pending colleague commitments, draft and issued cover and ad hoc commitments in one service. It returns only period status by visible timetable alias. A blue gap requires confirmation. The separate duty view handles allocation rules. See [service checks](tests/roster-meeting.test.mjs) and [role checks](tests/roster-staff-baseline.spec.js). Live verification remains open.
 
 ## Applied day visibility · SRC 296 and 298
 
@@ -21,7 +21,7 @@ The [release record](../docs/coordination/tasks/v2-release-evidence-462.md) cove
 1. **Shared STAPLER** uses the original editor from `roster-update` with V2 access, locking, recovery and publication. The [workflow guide](ROSTER-WORKFLOWS.md) and [acceptance cases](ROSTER-ACCEPTANCE.md) cover the date list, SMC sponsorship, saved revisions, simultaneous grids, Card Pit, bulk edits, suspensions, recess, guests, JSON exchange and existing relief. Live tests used previews. All changes to plans were tested with synthetic records.
 2. **My Relief Duties** keeps Singapore today above the usual baseline, including when the working date differs. Both school scale rehearsals moved one Form lesson from P0 to P9 and matched all 17 period pairs. The school account check saw the empty Saturday comparison. It did not verify a real published cover change.
 3. **Report Absence** groups adjacent matching lessons. The review supports multiple teachers, period choices, optional instructions, colleague arrangements and an explicit choice to continue with unaffected teachers after an overlap. Synthetic checks followed shared lessons through approval, quiet publication and acknowledgement.
-4. **Availability** needs working periods and R. Dot 453A saw 96 matched staff IDs, 37 positive R proposals and 59 zero proposals for 4 January. All 96 saved working schedules and R values remained blank. An empty timetable cell cannot establish availability. Applying R alone leaves working periods unchanged.
+4. **Availability** opens with common meeting periods. The duty view uses Roster balances. Dot verified 96 matched staff on 4 January with 37 positive and 59 zero after Apply R. The new eligibility preview needs authenticated verification.
 5. **Earlier history** opens the official Google archive in a separate tab on My relief history. Choose My Calculations or Statistics in that tab. The earlier archive does not accept a starting view. The link does not transfer figures to V2. Keep published, acknowledged and completed work separate. No historical migration or cutover was performed.
 
 ## Acceptance map · 2 January 2027 SGT

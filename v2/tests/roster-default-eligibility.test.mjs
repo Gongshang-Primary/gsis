@@ -13,7 +13,7 @@ for(const [title,user,mode,override] of [
   ['duty officer default',duty,'fill-only'],
 ]) test('Auto Relief with '+title+' persists only the decision and reopens for publication',t=>{
   const f=defaultSchool(t);
-  if(override) f.approve(override);
+  if(override) f.historicalPeriods(override);
   const before=f.read().days[date];
   assert.equal(staff(before).available,override || '');
   f.allocate(user,mode);
@@ -35,7 +35,7 @@ for(const [title,user,mode,override] of [
 for(const [target,slot,override] of [[sunday,'16:00','2'],[sunday,'16:00'],[date,'06:29']])
   test('Scheduled '+slot+' '+(override?'explicit':'default')+' uses the same gap and never seeds hours',t=>{
     const f=defaultSchool(t);
-    if(override) f.approve(override);
+    if(override) f.historicalPeriods(override);
     const before=f.read();
     assert.equal(f.wake(target,slot),true);
     assert.equal(f.wake(target,slot),false);
@@ -57,9 +57,6 @@ test('A timetable gap is eligible for admin and SMC but a lesson still blocks it
 });
 
 for(const [title,options,change] of [
-  ['explicit NONE',{},f=>f.approve('NONE')],
-  ['approved periods outside P2',{},f=>f.approve('1,4')],
-  ['manual hours outside P2',{},f=>f.edit(day=>{staff(day).available='4';})],
   ['unactivated ad hoc',{busy:null},f=>f.edit(day=>Object.assign(staff(day),{baseline:false,group:'Daily ad hoc'}))],
   ['applied R with missing identity',{},f=>{f.plan.teachers[1].staffId='replacement';f.deploy();}],
   ['dated entry without a saved baseline',{},f=>f.sql.exec('DELETE FROM roster_baselines')],
@@ -97,7 +94,7 @@ test('Listed staff remain eligible on their day with no lessons',t=>{
 
 for(const explicit of [true,false]) test('Pending then accepted peer arrangement '+(explicit?'explicit':'default'),t=>{
   const f=defaultSchool(t);
-  if(explicit) f.approve('2');
+  if(explicit) f.historicalPeriods('2');
   const ctx=f.state({role:'user',email:'absent@gsps.edu.sg'});
   const [block]=ctx.exchange[date].blocks;
   assert.deepEqual(block.choices.map(p=>p.id),[provider]);
@@ -115,7 +112,7 @@ for(const explicit of [true,false]) test('Pending then accepted peer arrangement
 
 for(const explicit of [true,false]) test('Manual cover survives automatic rerun '+(explicit?'explicit':'default'),t=>{
   const f=defaultSchool(t);
-  if(explicit) f.approve('2');
+  if(explicit) f.historicalPeriods('2');
   f.edit(day=>updateChoice(day,schedule(day).demands[0].id,provider,'Use same subject','assign'));
   const before=f.read().days[date];
   assert.deepEqual(chosen(before),[[provider,'manual']]);
@@ -130,7 +127,7 @@ for(const employment of ['FAJT','SRE']) test(employment+' with published teachin
   assert.ok(!f.capacity(admin,13).green.includes(provider));
   f.edit(day=>{day.policy.employmentRestrictedPeriods[employment]=[2];});
   assert.deepEqual(f.capacity().green,[]);
-  assert.ok(f.capacity(admin,13).green.includes(provider));
+  assert.ok(!f.capacity(admin,13).green.includes(provider));
   f.allocate();
   assert.deepEqual(chosen(f.read().days[date]),[]);
   assert.equal(f.wake(),true);
@@ -139,7 +136,7 @@ for(const employment of ['FAJT','SRE']) test(employment+' with published teachin
 
 for(const explicit of [true,false]) test('Applied STAPLER day without a prior baseline '+(explicit?'explicit':'default'),t=>{
   const f=defaultSchool(t,{stapler:true});
-  if (explicit) f.approve('2');
+  if (explicit) f.historicalPeriods('2');
   const before=f.read().days[date];
   assert.equal(before.staplerDate,date);
   assert.deepEqual(f.capacity().green,[provider]);
@@ -200,30 +197,14 @@ for(const [name,change] of [
   assert.ok(!f.capacity().green.includes(provider));
 });
 
-test('the configured empty restriction list permits an otherwise eligible FAJT gap',t=>{
+test('a shifted or empty employment list cannot permit an FAJT duty past 13:30',t=>{
   const f=defaultSchool(t,{employment:'FAJT',required:13});
   f.edit(day=>{day.policy.employmentRestrictedPeriods.FAJT=[];});
-  assert.deepEqual(f.capacity().green,[provider]);
+  assert.deepEqual(f.capacity().green,[]);
   f.allocate();
-  assert.deepEqual(chosen(f.read().days[date]),[[provider,'automatic']]);
+  assert.deepEqual(chosen(f.read().days[date]),[]);
 });
 
-test('a period zero override is one period and cannot be silently cleared',async t=>{
-  const {staffPeriods}=await import('../public/roster-working-periods.js');
-  const f=defaultSchool(t);
-  f.approve('0');
-  const before=staff(f.read().days[date]);
-  assert.equal(before.available,'0');
-  assert.deepEqual(f.capacity().green,[]);
-  assert.ok(f.capacity(admin,0).green.includes(provider));
-  assert.throws(()=>staffPeriods({...before,available:''},before,date),/DEFAULT/);
-  f.edit(day=>{
-    const person=staff(day);
-    person.available='DEFAULT';
-    staffPeriods(person,before,date);
-  });
-  assert.deepEqual(f.capacity().green,[provider]);
-});
 test('whole review and single date evidence agree for reuse, pruned and missing days',async t=>{
   const {school}=await import('./staff-baseline-school.mjs');
   const {reviewImports}=await import('../server/roster-baselines.mjs');
@@ -259,7 +240,7 @@ for (const employment of ['SRE','FAJT']) test('a stale weekly balance cannot sup
 });
 for (const explicit of [false,true]) test('both employment tags apply even with explicit hours '+explicit,t=>{
   const f=defaultSchool(t,{employment:'FAJT'});
-  if(explicit) f.approve('2');
+  if(explicit) f.historicalPeriods('2');
   f.edit(day=>{day.policy.employmentRestrictedPeriods.SRE=[2];});
   f.plan.teachers[1].employmentIds='special,extra';
   f.plan.groups.push({id:'extra',short:'SRE',employment:true});
@@ -272,7 +253,7 @@ for (const explicit of [false,true]) test('both employment tags apply even with 
 });
 test('an explicit period override cannot revive missing SRE workload evidence',t=>{
   const f=defaultSchool(t,{employment:'SRE'});
-  f.approve('2');
+  f.historicalPeriods('2');
   f.plan.ip.assignments=f.plan.ip.assignments.slice(0,1);
   f.deploy();
   assert.deepEqual(f.capacity().green,[]);

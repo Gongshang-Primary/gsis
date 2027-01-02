@@ -40,14 +40,14 @@ test('same dated meeting status for staff, admin and duty team with blank R and 
   assert.deepEqual(a.free,[]);
   assert.deepEqual(b.busy,[5]);
   assert.deepEqual(b.free,[]);
-  assert.deepEqual(c.free,[2,3,4,8]);
-  assert.ok(c.busy.includes(1) && c.busy.includes(0));
+  assert.deepEqual(c.free,[]);
+  assert.deepEqual(c.busy,[1]);
   assert.equal(get().meeting,undefined);
   assert.equal(compare('2027-01-11').day.lessons[0].subject,'Art');
   assert.equal(compare('2027-01-02').day,null);
 });
 
-test('known time off differs from unknown hours and R never prevents a shared meeting',t=>{
+test('historical hours and zero R neither confirm attendance nor block meetings',t=>{
   const {compare,update}=fixture(t);
   update(day=>{
     day.staff[0].available='0-16';
@@ -55,8 +55,8 @@ test('known time off differs from unknown hours and R never prevents a shared me
     day.staff[1].approvedFor=monday;
   });
   const r=compare(),[a,b,c]=r.day.staff.map(s=>r.meeting[s.id]);
-  assert.ok(a.free.includes(0) && !a.free.includes(1) && !a.free.includes(2));
-  assert.equal(b.busy.length,16);
+  assert.deepEqual(a.free,[]);
+  assert.deepEqual(b,{free:[],busy:[]});
   assert.deepEqual(c,{free:[],busy:[]});
 });
 test('published cover and a changed working assignment both block the affected period',t=>{
@@ -69,7 +69,7 @@ test('published cover and a changed working assignment both block the affected p
   });
   const r=compare(),[a,b,c]=r.day.staff.map(s=>r.meeting[s.id]);
   assert.ok(b.busy.includes(1) && c.busy.includes(1));
-  assert.ok(a.free.includes(4) && b.free.includes(4) && c.free.includes(4));
+  for (const state of [a,b,c]) assert.ok(!state.busy.includes(4) && !state.free.includes(4));
 });
 test('a pending colleague request blocks only the reserved period until withdrawn',async t=>{
   const {sql,compare,update}=fixture(t);
@@ -82,6 +82,9 @@ test('a pending colleague request blocks only the reserved period until withdraw
   });
   const data=readRoster(sql);
   const contacts=data.days[monday].staff.map(({id},i)=>({id,email:[user.email,officer.email,'empty@gsps.edu.sg'][i]}));
+  // A pending request must still identify an eligible colleague in Deploy.
+  const teachers=data.days[monday].staff.map((p,i)=>({id:'deploy'+i,staffId:p.id,status:'Deploy',ttbName:p.name}));
+  sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({teachers}));
   const [asker,,recipient]=contacts;
   const id=exchangeView(data,contacts,asker,starts,now)[monday].blocks[0].id;
   const asked=exchangeAction(data,contacts,asker,{date:monday,id,action:'ask',recipientId:recipient.id},starts,now);
@@ -95,5 +98,5 @@ test('a pending colleague request blocks only the reserved period until withdraw
   const request=asked.exchange.requests[0];
   const withdrawn=exchangeAction(asked,contacts,asker,{date:monday,id:request.id,action:'withdraw'},starts,now+1);
   writeRoster(sql,withdrawn);
-  assert.ok(third().free.includes(1));
+  assert.deepEqual(third(),{busy:[],free:[]});
 });

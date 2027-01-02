@@ -800,9 +800,10 @@ test('unavailable STAPLER links block both free slots and combination offers for
   const view=review(0);
   assert.ok(!view.colleagues.some(c=>c.id==='local'));
   assert.deepEqual(review(1,{periods:[3]}).lessons,[]);
-  const single=review(0,{batch:undefined}).colleagues.find(c=>c.id==='local');
-  assert.deepEqual(single.available,[]);
-  assert.deepEqual(single.combine,[2]);
+  // A local label without an applied identity is not a verified colleague
+  // even when an old Staff field lists the period and they teach at P2.
+  const single=review(0,{batch:undefined}).colleagues;
+  assert.ok(!single.some(c=>c.id==='local'));
   for (const period of [2,3]) {
     const item={date,email:aliases[0],period,lessonId:'one',staffId:'local',combine:period===2};
     assert.throws(()=>save([item]),/cannot provide cover/);

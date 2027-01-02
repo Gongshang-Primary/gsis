@@ -307,15 +307,13 @@ A retained choice keeps its original run. Counts cover recorded checks at select
 Configure the verified staff group as reader. The daily log uses a separate folder from the published relief report. A domain reader alone is insufficient. Do not grant public access. An administrator must connect Drive in Roster. The browser checks the folder and saves a reservation for the date before writing. It checks the resulting file and records a receipt for each publication it contains. Earlier individual receipts do not change.
 
 A later release can extend only the exact earlier text. An independent edit, unexpected access or missing file version stops the update. After a lost response, use Retry pending with an administrator tab connected. If the bytes already match, the tab records the pending receipts. If replacement is unresolved, verify the remote version and contents with the administrator. Do not delete the reservation, force a second upload or replace an earlier file manually. Closing the tab stops retries. Hiding a date does not revoke downloaded or shared copies.
-### Dated working periods
+### Regular teachers and daily ad hoc staff
 
-Under SRC 314 regular teachers with verified membership use **Policy default**. It does not set contractual hours or prove availability for a meeting. Check the timetable, Deploy and Contacts if Staff shows **Check eligibility**. An ad hoc teacher still needs dated activation.
+Use the actual date. Roster checks the saved baseline or applied STAPLER timetable, current Deploy and Contacts links, absences, prior commitments, positive remaining R and configured limits. A blank lesson period alone does not authorise a duty. Roster counts teaching and relief together for consecutive limits. The configured break subject patterns still apply. FAJT and SRE cannot take P0 or a slot ending after 13:30, even if the bells move.
 
-For a verified school day the administrator or duty officer may choose **Review working periods**. Enter approved exceptions only. Use 0 for P0 or NONE for a confirmed day off. Blank leaves the existing rule unchanged. Use Edit and enter DEFAULT to remove a restriction. The Staff workbook uses the same choices. A blank cell cannot cancel an earlier restriction.
+A four fifths appointment reduces weekly workload. It does not imply a day off. Report absence if a teacher is away. Only daily ad hoc staff need activation for the date and periods. A meeting gap is independent of relief eligibility and does not confirm attendance.
 
 **Review R** means automatic relief needs a fresh workload check. A missing workload or a new calculated allowance below a recorded calculated opening withholds automatic cover. The saved balance stays intact. The server records the calculation source on changed Apply R values. Existing unmarked balances and intentional Staff edits retain their earlier treatment. Roster still checks the current employment cap.
-
-For several entries download a fresh template. Fill only Approved periods and keep the file inside approved school storage. Load it in the same review. Check all staff in Preview periods including any hidden by search, verify exceptions, confirm once and reload Staff. If Roster, Deploy or school bells changed, review against the current records. The server matches stable staff IDs and rejects the entire change if any row fails. A confirmed schedule applies only to that date. It does not copy forward, set R, grant relief eligibility by itself, publish or notify.
 
 Apply R separately for each date after earlier days are final. It subtracts earlier published relief in that week. The engine counts assignments on the working date. Review later openings again after correcting an earlier publication.
 ### Next day summary window

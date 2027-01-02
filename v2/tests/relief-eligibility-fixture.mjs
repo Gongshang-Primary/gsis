@@ -22,6 +22,9 @@ export function school(t,modifier,profile={},extra={}) {
   const contacts=(changes={})=>sql.exec('INSERT OR REPLACE INTO contact_profiles VALUES(?,?)','B',
     JSON.stringify({directoryName:'Teacher B',email:'b@gsps.edu.sg',...changes}));
   contacts(profile);
+  // Backup providers must also be current, uniquely linked contacts.
+  for (const id of ['A','C']) sql.exec('INSERT INTO contact_profiles VALUES(?,?)',id,
+    JSON.stringify({directoryName:'Teacher '+id,email:id.toLowerCase()+'@gsps.edu.sg'}));
   function publish(code) {
     sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify({
       groups:code?[{id:'group',short:code,employment:true}]:[],

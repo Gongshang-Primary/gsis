@@ -43,7 +43,7 @@ test('The R review matches stable IDs independently of names and excludes ad hoc
   sample.staff[0].quota='0';
   sample.staff[0].available='0';
   assert.deepEqual(quotaCoverage([...rows,{id:'f',quota:0}],sample),{
-    matched:2,unmatched:4,positive:4,zero:1,unavailable:1,blankR:0,blankPeriods:0,
+    matched:2,unmatched:4,positive:4,zero:1,unavailable:1,blankR:0,
   });
 });
 
