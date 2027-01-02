@@ -27,9 +27,22 @@ export function editor(options) {
   dialog.className='stapler-fullscreen';
   dialog.setAttribute('aria-label','STAPLER workspace');
   frame.title='Suspended Timetable Advance Planner';
-  dialog.append(frame);
+  const loading=document.createElement('div');
+  loading.className='stapler-loading';
+  const status=document.createElement('span'),cancel=document.createElement('button');
+  status.setAttribute('role','status');
+  status.textContent=options.preview ? 'Loading STAPLER preview…' : 'Loading STAPLER…';
+  cancel.type='button';
+  cancel.textContent='Cancel loading';
+  cancel.onclick=cancelLoading;
+  loading.append(status,cancel);
+  frame.inert=true;
+  frame.setAttribute('aria-busy','true');
+  dialog.append(loading,frame);
   options.page.append(dialog);
   dialog.showModal();
+  let finish;
+  const closed=new Promise(resolve=>{finish=resolve;});
   let files,review,ui,model,controls,unconverted='',snapshot;
   const active=()=>dialog.open && dialog.isConnected && options.live();
   const data=()=>active() ? options.read() : null;
@@ -81,12 +94,17 @@ export function editor(options) {
   function leave(where,date) {
     if(canLeave()) options.leave(where,date);
   }
+  function cancelLoading() {
+    try { leave('manage'); }
+    catch(error) { status.textContent=error.message; }
+  }
   function closePanels() {
     controls?.close();
     review?.close();
     files?.close();
   }
   function close() {
+    finish();
     closePanels();
     ui?.unmount();
     dialog.close();
@@ -94,13 +112,19 @@ export function editor(options) {
   }
   dialog.oncancel=event=>{
     event.preventDefault();
-    leave('manage');
+    if (loading.isConnected) cancelLoading();
+    else leave('manage');
   };
-  async function render() {
+  async function render(prepare) {
+    if (prepare && !await Promise.race([closed,prepare()])) return;
+    if (!active()) return;
     const doc=frame.contentDocument;
     doc.documentElement.lang='en';
     doc.body.append(doc.createElement('main'));
-    await Promise.all(['stapler-editor.css','stapler-editor.js'].map(name=>asset(doc,name)));
+    // A closed frame may never fire its asset callbacks. Release the
+    // opening guard even if a previous download is still pending.
+    const assets=Promise.all(['stapler-editor.css','stapler-editor.js'].map(name=>asset(doc,name)));
+    await Promise.race([closed,assets]);
     if(!active()) return;
     ui=frame.contentWindow.RosterStaplerUI;
     model=frame.contentWindow.GSISRosterStapler;
@@ -141,6 +165,9 @@ export function editor(options) {
         if(active()) return present();
       },
     },present());
+    loading.remove();
+    frame.inert=false;
+    frame.setAttribute('aria-busy','false');
     frame.focus();
   }
   return {render,close,canLeave,refreshWorkload:()=>ui?.refreshWorkload(),

@@ -145,6 +145,35 @@ export function describeCards(rows,people) {
   };
 }
 
+export const lessonKey = (row,includeId=true) => row && JSON.stringify([includeId && row.id,row.periods,row.subject,row.className,!!row.groupOnly,
+  row.venue || '',row.teachers,!!row.suspended,!!row.pit,row.mat,row.recess,row.defaultPeriods,row.coverFor,row.coverRefs]);
+
+// Restoring a covered period can give it a new card ID. Pair only an
+// unambiguous removal and addition with identical operational fields.
+// Keep both links on display. Never rewrite saved or proposed lessons.
+export function rosterChanges(before,after,delta) {
+  const unique=rows=>{
+    const index=new Map();
+    for (const row of rows) {
+      const key=lessonKey(row,false);
+      index.set(key,index.has(key) ? null : row);
+    }
+    return index;
+  };
+  const previous=unique(before), current=unique(after);
+  const removed=new Set(delta.filter(([,b])=>!b).map(([a])=>a));
+  const links=[], paired=new Set();
+  for (const [a,b] of delta) {
+    if (a || !b) continue;
+    const key=lessonKey(b,false), old=previous.get(key);
+    if (!old || current.get(key)!==b || !removed.has(old)) continue;
+    links.push([old,b]);
+    paired.add(old);
+    paired.add(b);
+  }
+  return {links,changes:delta.filter(([a,b])=>!paired.has(a || b))};
+}
+
 export function comparisonLabels(before,after,names,afterNames=names) {
   const earlier=describeCards(before,names), current=describeCards(after,afterNames);
   return ([a,b])=>{

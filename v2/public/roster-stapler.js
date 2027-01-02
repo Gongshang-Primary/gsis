@@ -11,7 +11,7 @@ import {guardCoverEdit,reviewCover,reliefLinks} from './stapler-review.js';
 import {plannerClassNames as classNames,membership,sharesClass,legacyClassKey,classLabel,plannerClassMap,resolvedClassNames} from './roster-membership.js';
 import { interchange, recoveryDownload } from './roster-stapler-interchange.js';
 import { bulkCards, suspendDialog, setupControls } from './roster-stapler-cards.js';
-import {originalSlots,cardStatus,alignIntervals,comparisonLabels} from './stapler-comparison.js';
+import {originalSlots,cardStatus,alignIntervals,comparisonLabels,lessonKey,rosterChanges} from './stapler-comparison.js';
 import {workspace,recessDialog} from './stapler-workspace.js';
 import {lessonFields} from './stapler-lesson.js';
 import {clock,planCount,planTime} from './stapler-times.js';
@@ -30,8 +30,6 @@ const drafts = new WeakMap();
 const time = ms => new Date(ms).toLocaleString('en-SG',{
   timeZone:'Asia/Singapore', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit',
 });
-const lessonKey = row => row && JSON.stringify([row.id,row.periods,row.subject,row.className,!!row.groupOnly,
-  row.venue || '',row.teachers,!!row.suspended,!!row.pit,row.mat,row.recess,row.defaultPeriods,row.coverFor,row.coverRefs]);
 function differences(before,after,names,afterNames) {
   const previous = new Map(before.map(row=>[row.id,row]));
   const result = [];
@@ -158,10 +156,23 @@ function setupPreview(host,setup,changes) {
 
 function comparison(host,before,after,names,title,afterNames=names) {
   const delta = differences(before,after,names,afterNames);
+  showChanges(host,delta,title,comparisonLabels(before,after,names,afterNames));
+}
+
+function rosterComparison(host,before,after,names) {
+  const {changes,links}=rosterChanges(before,after,differences(before,after,names,names));
+  const labels=comparisonLabels(before,after,names);
+  showChanges(host,changes,'Changes to Roster',labels);
+  if (links.length) {
+    host.append(el('p','The following lessons keep the same teachers, periods and lesson details. Their card links changed. Review existing relief before applying.','hint'));
+    showChanges(host,links,'Changed card links',labels);
+  }
+}
+
+function showChanges(host,delta,title,labels) {
   host.append(el('h3',title + ' · ' + delta.length));
   if (!delta.length) return;
   const body = table(host,['Before','After'],title);
-  const labels=comparisonLabels(before,after,names,afterNames);
   for (const pair of delta) {
     const row = body.insertRow();
     for (const text of labels(pair)) row.append(el('td',text));
@@ -1385,10 +1396,10 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   function applyPlan(names) {
     const d=dialog('Apply to Roster');
     const changes=el('div');
-    const labels=new Map([...(state.operationalStaff || []).map(row=>[row.id,row.name]),...names]);
+    const labels=new Map([...names,...(state.operationalStaff || []).map(row=>[row.id,row.name])]);
     const placed=state.lessons.filter(l=>!l.pit && !l.mat && !l.recess);
     reviewOverlaps(changes,placed,[...(state.customClasses || []),...(state.emptyClasses || [])]);
-    comparison(changes,state.operational,placed,labels,'Changes to Roster');
+    rosterComparison(changes,state.operational,placed,labels);
     supervision(changes,state.recessReview);
     d.add(el('p','Replace all lessons on '+date+' with confirmed version '+state.version+
       '? Existing absences stay. Staff publication stays separate.'),
@@ -1795,8 +1806,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       if (intervals.inferred && state.startLessons?.length)
         host.append(el('p','This earlier plan did not record its starting times. The comparison uses current school times.','hint'));
       if (state.canApply) {
-        const labels=new Map([...(state.operationalStaff || []).map(row=>[row.id,row.name]),...names]);
-        comparison(host,state.operational,proposed.filter(l=>!l.pit && !l.mat && !l.recess),labels,'Changes to Roster');
+        const labels=new Map([...names,...(state.operationalStaff || []).map(row=>[row.id,row.name])]);
+        rosterComparison(host,state.operational,proposed.filter(l=>!l.pit && !l.mat && !l.recess),labels);
         if (!changed() || checked) supervision(host,state.recessReview);
         else if (state.recessReview) host.append(el('p','Choose Preview draft to check the new supervision periods.'));
       }

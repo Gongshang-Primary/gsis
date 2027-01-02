@@ -163,6 +163,8 @@ function manageMarkers(s,action,id,target) {
 }
 function alignViews(s) {
   const root=s.ctx.container;
+  for (const button of root.querySelectorAll('[data-jump-pane]'))
+    button.disabled=!s.views[button.dataset.jumpPane];
   for(const grid of root.querySelectorAll('[data-scroll]')) {
     if(grid.clientWidth) grid.scrollLeft=s.scrollLeft;
   }
@@ -186,6 +188,33 @@ function dividerRatio(left,bar,ratio) {
   bar.setAttribute('aria-valuemax',String(Math.round(100*max)));
   return Math.min(max,Math.max(min,ratio));
 }
+// On a phone the legacy toolbar and checks can occupy an entire screen.
+// Move focus inside this frame without changing the URL, toggling views,
+// selecting a card or changing the scroll position within either grid.
+function plannerNavigation(s) {
+  const root=s.ctx.container, heading=root.querySelector('.planner-heading');
+  const nav=document.createElement('nav');
+  nav.className='planner-jumps';
+  nav.setAttribute('aria-label','Jump to planner section');
+  for (const [key,label] of [['','Controls'],['teacher','Teachers'],['class','Classes'],['pit','Pit']]) {
+    const target=key ? root.querySelector('[data-pane="'+key+'"]') : heading;
+    target.tabIndex=-1;
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=label;
+    if (key) {
+      button.dataset.jumpPane=key;
+      button.disabled=!s.views[key];
+    }
+    button.onclick=()=>{
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:'start',inline:'nearest'});
+    };
+    nav.append(button);
+  }
+  heading.after(nav);
+}
+
 function install(s,data) {
   s.data=data;
   s.plan=data.plan;
@@ -203,6 +232,7 @@ function install(s,data) {
   acceptAbsences(s,data);
   Object.assign(s.data,s.ctx.compare(s.plan));
   renderWorkspace(s);
+  plannerNavigation(s);
   if(data.canEdit) {
     const actions=s.ctx.container.querySelector('[data-reset-recess]').parentNode;
     for(const [label,action] of [['Manage recess','recess'],['Manage suspensions','mats']]) {

@@ -2220,6 +2220,39 @@ test('Original STAPLER reviews V2 linked relief and verifies an interrupted save
   } finally { model.db.close(); }
 });
 
+test('Officer review separates a restored lesson link from real timetable changes',async({page})=>{
+  const model=school();
+  try {
+    const act=(action,values)=>model.request(admin,'stapler',{date,action,revision:0,...values});
+    const plan=act('acquire',{version:0,copyLessons:true});
+    const {token}=plan, lesson=plan.lessons[0], beta=plan.staff.find(p=>p.name==='Beta');
+    const saved=act('save',{version:0,token,lessons:[
+      {...lesson,id:'restored'},
+      {...lesson,id:'extra',teachers:[beta.id],subject:'Art',className:'5B',venue:'Studio'},
+    ]});
+    const {version}=act('confirm',{version:saved.version,token});
+    act('release',{version,token});
+    const current=model.read();
+    current.days[date].staff[0].name='Alex current';
+    writeRoster(model.sql,current);
+    const officer=await open(page,model,duty);
+    await officer.click('Start editing');
+    await officer.click('Apply to Roster');
+    const dialog=page.locator('dialog[open]');
+    await expect(dialog.getByRole('heading',{name:'Changes to Roster · 1'})).toBeVisible();
+    const changes=dialog.getByRole('table',{name:'Changes to Roster',exact:true});
+    await expect(changes).toContainText('Art');
+    await expect(changes).not.toContainText('Math');
+    const links=dialog.getByRole('table',{name:'Changed card links'});
+    await expect(links).toContainText('P0 · 4A · Math · Room · Alex current');
+    await expect(links).toContainText('Card link changed');
+    await expect(dialog).not.toContainText('private_');
+    await officer.accept('Cancel');
+    expect(model.read().days[date].lessons).toHaveLength(1);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
 test('Original STAPLER only offers approved controls and closes when a date sponsor revokes access',async({page})=>{
   const model=school();
   try {
@@ -2673,6 +2706,118 @@ test('Original STAPLER compares a past day in preview without reopening the save
     expect(actions).toEqual(['dates','read','read','reviewHistory']);
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
+});
+
+for (const exit of ['button','Escape','slow read']) test('Upload preview announces a delayed workspace and closes with '+exit,async({page})=>{
+  const model=school([],true);
+  const pending=Promise.withResolvers();
+  try {
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    // Let the date read finish before intercepting the preview read.
+    await expect(page.getByRole('button',{name:'Preview upload',exact:true})).toBeEnabled();
+    const started=Promise.withResolvers();
+    await page.route(exit==='slow read'?'**/api/stapler':'**/stapler-editor.js',async route=>{
+      started.resolve();
+      await pending.promise;
+      await route.fallback();
+    },{times:1});
+    await click('Preview upload');
+    await started.promise;
+    const dialog=page.getByRole('dialog',{name:'STAPLER workspace'});
+    await expect(dialog.getByRole('status')).toContainText('Loading STAPLER preview');
+    await expect(dialog.locator('iframe')).toHaveAttribute('aria-busy','true');
+    await expect(dialog.getByRole('button',{name:'Cancel loading'})).toBeFocused();
+    if (exit!=='Escape') await dialog.getByRole('button',{name:'Cancel loading'}).click();
+    else await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await click('Preview upload');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    await expect(frame.locator('[data-pane=teacher]')).toContainText('Math');
+    pending.resolve();
+    await expect(dialog.locator('iframe')).toHaveAttribute('aria-busy','false');
+    await expect(dialog.getByRole('status')).toHaveCount(0);
+    await frame.getByRole('button',{name:'Close preview'}).click();
+    expect(model.request(admin,'stapler',{action:'read',date}).initialised).toBe(false);
+    expect(model.errors).toEqual([]);
+  } finally { pending.resolve(); model.db.close(); }
+});
+
+for (const [width,height] of [[320,568],[390,844],[844,390]]) test('Small screen STAPLER jumps between the original panes at '+width,async({page})=>{
+  const model=school([],true);
+  try {
+    await page.setViewportSize({width,height});
+    const {click}=await open(page,model,admin,date,true);
+    await click('Add new suspension date');
+    await click('Preview upload');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const nav=frame.getByRole('navigation',{name:'Jump to planner section'});
+    await expect(nav).toBeInViewport();
+    const jump=name=>nav.getByRole('button',{name,exact:true});
+    const pane=name=>frame.locator('[data-pane="'+name+'"]');
+    const view=frame.locator('[data-view="teacher"]');
+    await view.click();
+    await expect(jump('Teachers')).toBeDisabled();
+    await expect(jump('Classes')).toBeEnabled();
+    await view.click();
+    for (const [label,section] of [['Teachers','teacher'],['Classes','class'],['Pit','pit']]) {
+      await jump(label).press('Enter');
+      await expect(pane(section)).toBeFocused();
+      await expect(pane(section)).toBeInViewport();
+      // Chromium can report a fractional intersection for sticky content
+      // in an iframe. Check the actual edges rounded to CSS pixels too.
+      await expect(nav).toBeInViewport({ratio:.99});
+      const target=await pane(section).boundingBox(),bar=await nav.boundingBox();
+      expect(Math.round(bar.y)).toBeGreaterThanOrEqual(0);
+      expect(Math.round(bar.x)).toBeGreaterThanOrEqual(0);
+      expect(Math.round(bar.x+bar.width)).toBeLessThanOrEqual(width);
+      expect(Math.round(bar.y+bar.height)).toBeLessThanOrEqual(height);
+      expect(target.y).toBeGreaterThanOrEqual(bar.y+bar.height-1);
+      expect(target.y).toBeLessThan(height-80);
+    }
+    await jump('Controls').click();
+    await expect(view).toBeInViewport();
+    await expect(frame.locator('[data-save]')).toBeDisabled();
+    await expect(frame.locator('[data-editing-lock]')).toContainText('No editing lock taken.');
+    expect(await nav.evaluate(n=>n.ownerDocument.documentElement.scrollWidth)).toBe(width);
+    await page.setViewportSize({width:1366,height:768});
+    await expect(nav).toBeHidden();
+    await frame.getByRole('button',{name:'Close preview'}).click();
+    expect(model.request(admin,'stapler',{action:'read',date}).initialised).toBe(false);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+
+test('Small screen STAPLER retains a selected lesson through the Pit and back to class',async({page})=>{
+  const model=school([],true);
+  try {
+    await page.setViewportSize({width:320,height:568});
+    const {click}=await open(page,model,admin);
+    await startInManagement(page);
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const jump=name=>frame.getByRole('navigation',{name:'Jump to planner section'}).getByRole('button',{name,exact:true}).click();
+    const cell=(pane,period)=>frame.locator('[data-pane="'+pane+'"] tbody tr').first().locator('[data-period="'+period+'"]');
+    await jump('Teachers');
+    const lesson=cell('teacher',0).locator('[data-tile]');
+    await lesson.click();
+    await jump('Pit');
+    await expect(lesson).toHaveAttribute('aria-pressed','true');
+    await frame.locator('[data-pit-selected]').click();
+    const parked=frame.locator('[data-pit-cards] [data-tile]');
+    await expect(parked).toContainText('Math');
+    await jump('Classes');
+    await expect(parked).toHaveAttribute('aria-pressed','true');
+    await cell('class',1).click();
+    for (const pane of ['teacher','class']) await expect(cell(pane,1).locator('[data-tile]')).toContainText('Math');
+    await jump('Controls');
+    await frame.locator('[data-undo]').click();
+    await expect(parked).toContainText('Math');
+    await frame.locator('[data-undo]').click();
+    await expect(lesson).toContainText('Math');
+    expect(model.request(admin,'stapler',{action:'read',date}).version).toBe(0);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
 });
 
 for (const width of [390,1366]) test('A verified upload opens the original STAPLER grids directly at '+width,async({page})=>{

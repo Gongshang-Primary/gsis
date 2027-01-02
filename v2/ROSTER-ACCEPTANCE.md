@@ -1,5 +1,12 @@
 # Roster release acceptance
 
+## Original STAPLER on small screens and restored lessons · 2 January 2027 SGT
+
+1. Delay the editor download in an isolated preview. Cancel loading by keyboard and by button. Reopen before the first download finishes. Verify that the preview acquired no editing lock and created no plan.
+2. At 320 by 568, 390 by 844 and 844 by 390, jump to Teachers, Classes and Pit. Each pane must receive focus below the navigation. Hide a view, check that its shortcut is disabled, restore it, then use Controls. At 1366 by 768 keep the normal desktop heading.
+3. In a synthetic draft, select Math, go to the Pit, park it and move it into a class period. Check both grids and undo twice. The saved revision must stay unchanged.
+4. Restore a covered lesson with the original teacher, period and details plus one genuinely different lesson. Before applying, count one timetable change and one link change. Keep ambiguous copies, changed staff and changed details in the timetable count. No card IDs may be rewritten by the comparison.
+
 ## Dated weeks and historical reports · 2 January 2027 SGT
 
 1. In a synthetic school, apply a Monday STAPLER plan that has no linked weekly import. Keep the two comparison rows. Check the five dated rows in Calendar week, including a published Thursday. A teacher must see Unavailable on withheld dates. An authorised administrator may inspect the working week. A missing source must never produce a guessed Odd or Even export.

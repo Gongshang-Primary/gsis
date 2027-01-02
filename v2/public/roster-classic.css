@@ -454,6 +454,17 @@ dialog.stapler-fullscreen[open]{display:block;position:fixed;inset:0;margin:0;pa
 #content .stapler-fullscreen iframe,
 .stapler-fullscreen iframe{display:block;width:100%;height:100%;border:0}
 body:has(.stapler-fullscreen[open]){overflow:hidden}
+.stapler-fullscreen .stapler-loading {
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-items:center;
+  align-content:center;
+  gap:12px;
+  background:#f2f5f9;
+  color:#25394b;
+  font-weight:600;
+}
 .stapler-source {
   display:flex;align-items:center;justify-content:space-between;gap:10px 20px;flex-wrap:wrap;
   padding:12px 14px;margin:8px 0 12px;background:white;border:1px solid #cad9e6;border-radius:5px

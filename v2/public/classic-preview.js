@@ -39,14 +39,13 @@ export function previewPlan({page,ctx,day,live,close,fail,snapshot,version,uploa
   }
   return {
     async render() {
-      if (!await read()) return;
       panel=editor({
         page,live:active,preview:true,leave:close,read:()=>state,pending:()=>null,
         transact:action=>action==='read' && refresh(read),
         absences:online=>refresh(()=>ctx.stapler({action:'absences',date:day,...selection,
           version:online.version,reviewedStarts:online.schoolPeriodStarts})),
       });
-      await panel.render();
+      await panel.render(read);
     },
     close() {
       closed=true;

@@ -1597,6 +1597,24 @@ test('older school timing outside the planning day leaves review accessible with
   }
 });
 
+test('Operational comparison pairs only unique replacements with an unchanged lesson and teacher IDs',async()=>{
+  const {rosterChanges}=await import('../public/stapler-comparison.js');
+  const old={id:'prior',className:'3A',subject:'Math',teachers:['first'],periods:'3',venue:'Room'};
+  const next={...old,id:'next',suspended:false};
+  const delta=[[undefined,next],[old,null]];
+  assert.deepEqual(rosterChanges([old],[next],delta),{links:[[old,next]],changes:[]});
+  for (const change of [{teachers:['second']},{periods:'4'},{coverFor:['another']},
+    {groupOnly:true},{suspended:true},{className:'3B'},{subject:'Art'},{venue:'Lab'}]) {
+    const changed={...next,...change};
+    const different=[[undefined,changed],[old,null]];
+    assert.deepEqual(rosterChanges([old],[changed],different),{links:[],changes:different});
+  }
+  const copy={...old,id:'copy'};
+  for (const [before,after] of [[[old,copy],[next]],[[old],[next,copy]]])
+    assert.deepEqual(rosterChanges(before,after,delta),{links:[],changes:delta});
+  assert.deepEqual(rosterChanges([old],[next],[[old,next]]),{links:[],changes:[[old,next]]});
+});
+
 test('the version review explains parked periods, changed reset targets and links without exposing keys',async()=>{
   const {comparisonLabels}=await import('../public/stapler-comparison.js');
   const names=new Map([['private_1','One'],['private_2','Two'],['private_3','One']]);
