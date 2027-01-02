@@ -701,10 +701,43 @@ test('Narrowing an absence keeps exact matching dated instructions and an eligib
   } finally { f.close(); }
 });
 
+for (const reopen of [false,true]) test('A common note cannot follow a changed account · reopen '+reopen,async({page})=>{
+  const f=await harness(page,{batch:true,separateRooms:true});
+  try {
+    await page.goto(opener+'#Report');
+    const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+    await alias.fill('teacher');
+    await alias.press('Enter');
+    await expect(alias).toHaveValue('');
+    for (const p of [2,3]) await page.locator('button[data-period="'+p+'"]').click();
+    const review=()=>page.getByRole('button',{name:"I'm not available during the above selected periods"}).click();
+    await review();
+    await expect(page.getByLabel('Instructions for P2 to P3')).toBeVisible();
+    const general=page.getByLabel('General note for this absence');
+    await general.fill('Only applies to 2A');
+    f.sql.exec("UPDATE contact_profiles SET data=json_set(data,'$.email',CASE staff WHEN 'teacher' THEN 'second@gsps.edu.sg' ELSE 'teacher@gsps.edu.sg' END) WHERE staff IN ('teacher','second')");
+    if (reopen) {
+      await review();
+      await expect(general).toHaveValue('');
+      await expect(page.getByText(/earlier general note was cleared/)).toBeVisible();
+    } else {
+      f.releaseReport();
+      await page.getByRole('button',{name:'Submit absence'}).click();
+      await expect.poll(()=>f.errors.length+f.read().absenceCalendar.length).toBe(1);
+      expect(f.errors[0]).toMatch(/teacher.*changed/i);
+    }
+    expect(f.read().absenceCalendar).toEqual([]);
+  } finally { f.close(); }
+});
+
 for (const change of ['recipient','teachers','shared source','restart'])
   test('New batch review cannot revive a stale proposal after changing '+change,async({page})=>{
     const f=await harness(page,{batch:true});
-    page.on('dialog',dialog=>dialog.accept());
+    const prompts=[];
+    page.on('dialog',dialog=>{
+      prompts.push(dialog.message());
+      return change==='recipient' ? dialog.dismiss() : dialog.accept();
+    });
     try {
       await page.goto(opener+'#Report');
       const alias=page.getByLabel('School alias or @gsps.edu.sg email');
@@ -763,6 +796,11 @@ for (const change of ['recipient','teachers','shared source','restart'])
       await expect(page.getByRole('button',{name:'Refresh availability'})).toBeEnabled();
       await expect(page.locator('.arrange-chosen')).toHaveCount(0);
       await click('Close arrangements');
+      if (change==='recipient') {
+        f.releaseReport();
+        await click('Submit absence');
+        expect(prompts.at(-1)).toMatch(/arrangements/i);
+      }
       expect(f.read().absenceCalendar).toEqual([]);
       expect(f.errors).toEqual([]);
     } finally { f.close(); }
