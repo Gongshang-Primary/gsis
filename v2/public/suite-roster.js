@@ -370,7 +370,10 @@ export function mount(root, ctx) {
       });
     }
     const openingReason=admin && !offline ? await annualCorrection(old,day) : undefined;
-    const receipt=await ctx.save(next,choice,publication ? {date:day.date,id:publication.id} : undefined,openingReason);
+    // An Apply R review is tied to two revisions. Never rebase it as a
+    // manual assignment if another editor saves during the review.
+    const receipt=await ctx.save(next,choice?.quotaReview ? undefined : choice,
+      publication ? {date:day.date,id:publication.id} : undefined,openingReason,choice?.quotaReview);
     render();
     if (offline && report) ctx.status('Relief calculated. Download the text report from Runs.');
     else if (report || publication) {
@@ -1393,7 +1396,8 @@ export function mount(root, ctx) {
         );
         return ui.render('Relief calculations', [], [['name', 'Teacher']]);
       }
-      return quotaView({ ctx, ui, day, admin, visible: !viewer, save, render });
+      return quotaView({ ctx, ui, day, admin, visible: !viewer, render,
+        save:(updated,quotaReview)=>save(updated,null,null,false,null,{quotaReview}) });
     }
     if (!offline && ['Recess Regression', 'Manage Absence Type'].includes(tab)) {
       const target = el('section', null, 'roster-rules');

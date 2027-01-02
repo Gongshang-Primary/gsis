@@ -111,7 +111,36 @@ export function quotaPreview(rows, day, history, { add = false, overwrite = fals
   return { day: target, entries, changes, unknown };
 }
 
-function preview(rows, day, inputs, save) {
+export function quotaCoverage(rows,day) {
+  const staff=new Map(day.staff.map(p=>[p.id,p]));
+  const matched=rows.map(r=>staff.get(r.id)).filter(Boolean);
+  const baseline=matched.filter(p=>p.baseline!==false && !['Daily ad hoc','Excluded'].includes(p.group));
+  return {
+    matched:matched.length,unmatched:rows.length-matched.length,
+    positive:rows.filter(r=>r.quota>0).length,zero:rows.filter(r=>r.quota===0).length,
+    unavailable:rows.filter(r=>!Number.isFinite(r.quota)).length,
+    blankR:baseline.filter(p=>!known(p.quota)).length,
+    blankPeriods:baseline.filter(p=>!String(p.available??'').trim()).length,
+  };
+}
+
+function quotaSource(rows,day,inputs,review,saved) {
+  const {positive,zero,unavailable,matched,unmatched,blankR,blankPeriods}=quotaCoverage(rows,day);
+  const source=el('section',null,'quota-source');
+  source.setAttribute('aria-label','Relief calculation source');
+  const heading=review ? ['Latest published Deploy',inputs.planName,
+    review.edition?.replace('edition:','edition ') || 'Edition unavailable',
+    'Roster revision '+review.revision] : ['Offline workload',inputs.planName];
+  source.append(el('strong',heading.filter(Boolean).join(' · ')),
+    el('p',day.date+' · '+(saved?'Saved Roster settings':'Default Roster settings')+
+      ' · '+matched+' matched by staff ID · '+unmatched+' unmatched'),
+    el('p','Weekly R proposals · '+positive+' positive · '+zero+' zero · '+unavailable+' unavailable'),
+    el('p','Matched baseline staff · '+blankR+' blank R · '+blankPeriods+' blank working schedule'+
+      (blankPeriods===1?'':'s')+'. Applying R leaves working periods unchanged.','hint'));
+  return source;
+}
+
+function preview(rows, day, inputs, save, review, source) {
   const m = modal('Apply R · ' + day.date, true);
   const notice = el(
     'p',
@@ -132,7 +161,7 @@ function preview(rows, day, inputs, save) {
   const summary = el('strong'),
     grid = el('div', null, 'sheet-scroll');
   grid.style.maxHeight = '40vh';
-  m.add(notice, options, summary, grid);
+  m.add(source(),notice, options, summary, grid);
   function current() {
     return quotaPreview(rows, day, inputs.weeklyGivenByDate || {}, {
       add: add.checked,
@@ -161,7 +190,7 @@ function preview(rows, day, inputs, save) {
   m.submit('Confirm apply R', async () => {
     const result = current();
     if (!result.changes) throw Error('No records selected for change.');
-    await save(result.day);
+    await save(result.day,review);
   });
   m.show();
 }
@@ -348,6 +377,8 @@ export function personalCalculation(ctx,date,expanded,{explain=false}={}) {
 export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
   const inputs = visible ? ctx.quotaInputs : null;
   const settings = ctx.data.quotaSettings || defaultQuotaSettings();
+  const review=ctx.offline ? null : {date:day.date,revision:ctx.revision,edition:inputs?.revision};
+  const source=()=>quotaSource(rows,day,inputs,review,!!ctx.data.quotaSettings);
   const wrap = el('div');
   wrap.style.width = '100%';
   const form = el('form');
@@ -381,7 +412,7 @@ export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
   for (const label of ['PE', 'Art', 'Music']) control(label + ' SIUE %', label, true);
   const apply = el('button', 'Apply settings', 'primary');
   apply.type = 'submit';
-  const use = button('Apply R', () => preview(rows, day, inputs, save));
+  const use = button('Apply R', () => preview(rows, day, inputs, save, review, source));
   const reset = button('Reset fields', () => {
     form.reset();
     for (const { input, key, special } of controls)
@@ -446,7 +477,7 @@ export function quotaView({ ctx, ui, day, admin, visible, save, render }) {
     stat('Average', round(inputs.average)),
     stat('Unavailable', rows.filter((r) => r.quota === null).length),
   );
-  wrap.append(stats);
+  wrap.append(source(),stats);
   ui.render('Relief calculations', rows, [
     ['name', 'Teacher'],
     ['offload', 'OFᵢ', null, (r) => (known(r.offload) ? round(100 * r.offload) + '%' : '')],

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { quotaPreview } from '../public/suite-quota.js';
+import { quotaPreview, quotaCoverage } from '../public/suite-quota.js';
 const rows = [
   { id: 'a', name: 'Original name', quota: 8 },
   { id: 'b', name: 'Missing', quota: 4, employment: '4/5' },
@@ -38,6 +38,15 @@ test('R application honours stable IDs, protects manual values, and deducts this
   assert.equal(quotaPreview(rows, applied.day, history, { add: true, overwrite: true }).changes, 0);
   assert.equal(day.staff[0].quota, '2');
 });
+test('The R review matches stable IDs independently of names and excludes ad hoc gaps from baseline counts',()=>{
+  const sample=structuredClone(day);
+  sample.staff[0].quota='0';
+  sample.staff[0].available='0';
+  assert.deepEqual(quotaCoverage([...rows,{id:'f',quota:0}],sample),{
+    matched:2,unmatched:4,positive:4,zero:1,unavailable:1,blankR:0,blankPeriods:0,
+  });
+});
+
 test('Unavailable historical IDs prevent overwriting any opening balances', () => {
   assert.equal(quotaPreview(rows, day, { '2027-01-04': null }, { add: true, overwrite: true }).changes, 0);
 });

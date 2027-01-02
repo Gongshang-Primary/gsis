@@ -344,11 +344,11 @@ export function calculateQuotas(inputs, settings = defaultQuotaSettings()) {
       ') = ' +
       show(weight) +
       '. Normal R = floor(max(0, ' +
-      show(factor) +
+      (adjunct ? '1' : '('+cfg.timetablePeriods+' / '+cfg.weeklyPeriods+')') +
       ' × (' +
-      show(budget) +
+      budget +
       ' − ' +
-      show(weight) +
+      weight +
       '))) = ' +
       normalQuota +
       '.' +

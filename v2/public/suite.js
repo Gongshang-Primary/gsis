@@ -78,7 +78,7 @@ async function start() {
     alert: status,
     whatsapp: (operation, values = {}) =>
       api('whatsapp', { ...values, operation, expectedActor: user.email }),
-    save: async (data, choice, publication, openingReason) => {
+    save: async (data, choice, publication, openingReason, quotaReview) => {
       if (roster && ctx.rosterSaving) throw Error('Wait for the current save.');
       if (roster) ctx.rosterSaving = true;
       try {
@@ -91,6 +91,7 @@ async function start() {
           ...(operationId && {operationId}),
           expectedActor:user.email,revision,data,
           ...(roster && openingReason ? {openingReason} : {}),
+          ...(roster && quotaReview ? {quotaReview} : {}),
           ...(roster ? {expectedRole:user.role,reviewDate} : {}),
           ...(roster && data.confirmRelief
             ? {confirmationPatch:true,reviewed:choice?.reviewed} : {}),

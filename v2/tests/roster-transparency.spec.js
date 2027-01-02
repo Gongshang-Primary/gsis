@@ -3,19 +3,23 @@ import { fileURLToPath } from 'node:url';
 import { quotaFixture, monday, tuesday, wednesday, owner, admin } from './roster-quota-fixture.mjs';
 import { writeRoster } from '../server/suite-roster-storage.mjs';
 import { defaultPolicy } from '../public/suite-roster-engine.js';
+import { emptyDay } from '../public/suite-roster-policy.js';
 import { publicationLabel } from '../public/roster-publication-label.js';
 
 const root='https://roster.test/v2/roster/';
 const next='2099-01-12';
 
-async function open(page,user,tab,{failFirst=false,holdFirst,configure}={}) {
+async function open(page,user,tab,{failFirst=false,holdFirst,configure,onSave,history=true}={}) {
   const fixture=quotaFixture();
   const {suite,publish,data,sql}=fixture;
-  const hidden=publish(monday,'8',false);
-  const visible=publish(monday,'7.5',true,'2');
-  publish(tuesday,'0',true,'');
-  publish(wednesday,'4',false);
-  publish(next,'1');
+  let hidden,visible;
+  if (history) {
+    hidden=publish(monday,'8',false);
+    visible=publish(monday,'7.5',true,'2');
+    publish(tuesday,'0',true,'');
+    publish(wednesday,'4',false);
+    publish(next,'1');
+  } else data.days[monday]=emptyDay(monday);
   data.policy=defaultPolicy();
   data.policy.employmentRestrictedPeriods={EO:[4,6]};
   data.days[monday].policy.employmentRestrictedPeriods={EO:[2]};
@@ -32,6 +36,12 @@ async function open(page,user,tab,{failFirst=false,holdFirst,configure}={}) {
     if (/^[\w.-]+\.(js|css|svg|html)$/.test(name))
       return route.fulfill({path:fileURLToPath(new URL('../public/'+name,import.meta.url))});
     if (name==='api/state') return route.fulfill({json:suite.run('roster','state',user)});
+    if (name==='api/save' && onSave) {
+      const body=request.postDataJSON();
+      onSave(body);
+      try {return route.fulfill({json:suite.run('roster','save',user,body)});}
+      catch (e) {return route.fulfill({status:e.status||400,json:{error:e.message}});}
+    }
     if (name!=='api/personal-quota') return route.abort();
     const body=request.postDataJSON();
     attempts.push(body);
@@ -43,6 +53,59 @@ async function open(page,user,tab,{failFirst=false,holdFirst,configure}={}) {
   await page.goto(root+'?date='+monday+'#'+encodeURIComponent(tab));
   return {hidden,visible,attempts,errors,suite};
 }
+
+test('Apply R names the reviewed edition and stops a newer publication before changing staff',async({page})=>{
+  const saves=[];
+  let republish;
+  const {errors}=await open(page,admin,'Relief calculations',{configure({deploy,data}){
+    republish=deploy;
+    data.days[monday].staff[0].quota='';
+    data.days[monday].staff[1].available='';
+  },onSave:body=>saves.push(body)});
+  await expect(page.locator('main')).toContainText('Latest published Deploy · Private marker · edition 1');
+  await page.getByRole('button',{name:'Apply R',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:/Apply R/});
+  await expect(dialog).toContainText('edition 1 · Roster revision 0');
+  await expect(dialog).toContainText('2 matched');
+  await expect(dialog).toContainText('1 blank working schedule');
+  await expect(dialog).toContainText('1 blank R');
+  expect(saves).toEqual([]);
+  republish();
+  await dialog.getByRole('button',{name:'Confirm apply R'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('Published Deploy changed');
+  expect(saves.map(s=>s.quotaReview)).toEqual([{date:monday,revision:0,edition:'edition:1'}]);
+  expect(errors).toEqual([]);
+});
+
+test('A dated review distinguishes zero R from blank for 96 teachers without authorising working periods',async({page})=>{
+  const saves=[];
+  await page.setViewportSize({width:390,height:844});
+  const {errors,suite}=await open(page,admin,'Relief calculations',{history:false,configure({deploy,data,plan}){
+    plan.teachers=Array.from({length:96},(_,i)=>({id:'row'+i,staffId:'staff'+i,ttbName:'Synthetic '+i,status:'Deploy'}));
+    plan.ip.assignments=plan.teachers.map((t,i)=>({teacherId:t.id,subjectId:'EL',weeklyPeriods:i<37?10:48}));
+    deploy();
+    data.days[monday].staff=plan.teachers.map(p=>({id:p.staffId,name:p.ttbName,group:'EO',baseline:true,available:'',quota:''}));
+  },onSave:body=>saves.push(body)});
+  const click=()=>page.getByRole('button',{name:'Apply R',exact:true}).click();
+  await click();
+  const dialog=page.getByRole('dialog',{name:/Apply R/});
+  await expect(dialog).toContainText('96 matched by staff ID · 0 unmatched');
+  await expect(dialog).toContainText('37 positive · 59 zero · 0 unavailable');
+  await expect(dialog).toContainText('96 blank R · 96 blank working schedules');
+  await expect(dialog).toContainText('96 staff records will change');
+  await expect(dialog.locator('tbody tr')).toHaveCount(96);
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  expect(saves).toEqual([]);
+  await click();
+  await dialog.getByRole('button',{name:'Confirm apply R'}).click();
+  await expect(dialog).toHaveCount(0);
+  expect(saves).toHaveLength(1);
+  const day=suite.run('roster','state',admin).data.days[monday];
+  expect(day.staff.filter(p=>p.quota==='0')).toHaveLength(59);
+  expect(day.staff.filter(p=>Number(p.quota)>0)).toHaveLength(37);
+  expect(day.staff.every(p=>p.available==='')).toBe(true);
+  expect(errors).toEqual([]);
+});
 
 test('How relief works uses the school rules and retries an account bound calculation on a phone',async({page})=>{
   await page.setViewportSize({width:360,height:780});
