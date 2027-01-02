@@ -387,3 +387,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Subject rule settings
 
 [Review teaching group exceptions against the published Deploy edition](v2-roster-subject-settings-534.md)
+
+### 3 January 2027 · Uncertain duty summary retry
+
+[Hold duty summaries while a linked retry remains uncertain](v2-duty-summary-retry-535.md)

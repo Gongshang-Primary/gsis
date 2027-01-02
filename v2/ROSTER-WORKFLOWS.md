@@ -413,3 +413,6 @@ Administrators can open Assign Relief, Settings, System rules, Subject families 
 Expand Teaching group exceptions and inspect the source. Select Use published teaching groups to review the current Deploy edition. Search by subject or group name. Choose a family independently of the relief rule. A group decision wins over an inherited default. Set both choices to Inherit to remove an exception. A group with no unique subject needs review in Deploy. Missing groups can be removed here.
 
 Check the scope for new dates and Save changes. If Deploy changed, refresh and review again. Reopen the date and verify the rule on a lesson. Existing dates keep their reviewed catalogue. Published duties do not change when rules are edited.
+### Duty summary retries
+
+A rejected summary may have one authorised retry. The history keeps both records. A retry still sending or with an uncertain result holds subsequent summaries for that officer and date, even if peer cover changes. Review the provider result first. Never repeat an uncertain send. A later slot can send a material update to other verified officers.

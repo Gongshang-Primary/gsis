@@ -822,3 +822,6 @@ Run the subject and eligibility suites with synthetic classes. Match Classic on 
 ### Review teaching group settings
 
 Run the teaching group service suite and relief eligibility browser checks at 360 and 1280 pixels. Check family creation, code normalization, duplicate rejection, linked removal, search, exception counts, both inheritance selectors and reload. A different publication, including a reissue, must block a stale group update. A staff view must omit the school group catalogue. Verify that an unrelated absence edit retains the previous dated rules.
+### Duty summary retry isolation
+
+With the local transport only, simulate a rejected evening summary and a manual retry. In separate runs accept, reject and lose the retry reply. Check that unchanged counts with identical details produce no duplicate. Change peer cover and add another officer. The uncertain recipient stays held while the other officer receives exactly one summary. No production recipients.

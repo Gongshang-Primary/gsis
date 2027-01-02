@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Suite } from '../server/suite.mjs';
 import { emptyDay, schedule, display } from '../public/suite-roster-policy.js';
 import { rosterNotices } from '../server/wa-roster.mjs';
-import { dispatch } from '../server/wa.mjs';
+import { dispatch, whatsapp } from '../server/wa.mjs';
 import { readRoster, writeRoster } from '../server/suite-roster-storage.mjs';
 const date = '2027-01-04',
   sunday = '2027-01-03';
@@ -97,6 +97,7 @@ function setup(t) {
           name: m.template.name,
           body: m.template.components[0].parameters.map((p) => p.text),
         });
+        if (fail==='rejected') return Response.json({error:{code:100}},{status:400});
         if (fail) throw Error('interrupted');
         return Response.json({ messages: [{ id: crypto.randomUUID() }] });
       },
@@ -430,4 +431,19 @@ for (const changed of [false,true]) test('Earlier version already sent a Monday 
   if(changed) f.assign(null);
   assert.deepEqual(targets(await f.tick('16:00')),changed?['6580000003']:[]);
   assert.deepEqual(targets(await f.tick('16:30')),[]);
+});
+for (const outcome of ['accepted','rejected','uncertain']) test('An administrator retry with status '+outcome+' is scoped to the original officer and date',async t=>{
+  const f=setup(t);
+  assert.deepEqual((await f.tick('16:00','rejected')).history,['rejected']);
+  const [{id}]=f.sql.exec('SELECT id FROM wa_retry');
+  const admin={role:'admin',email:email('admin')};
+  await whatsapp(f.school,admin,{operation:'retry',expectedActor:admin.email,id,requestId:crypto.randomUUID()},()=>assert.fail());
+  const replay=await f.tick('16:01',outcome==='uncertain' ? true : outcome==='rejected' ? 'rejected' : false);
+  assert.deepEqual(replay.history,['rejected',outcome]);
+  assert.deepEqual(targets(await f.tick('16:30')),[]);
+  f.data.onDuty[date].push(email('T'));
+  f.assign('C','peer');
+  const changed=await f.tick('17:00');
+  assert.deepEqual(targets(changed),outcome==='uncertain' ? ['6580000004'] : ['6580000003','6580000004']);
+  assert.deepEqual(targets(await f.tick('17:30')),[]);
 });

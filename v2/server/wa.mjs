@@ -506,8 +506,14 @@ export function changeNotices(sql, module, data, previous, actor, revision, now 
 // Only a fingerprint survives in the job ID after the payload is cleared.
 function stageSummary(sql,job,digest) {
   const prefix='duty-summary:'+job.date+':'+encodeURIComponent(job.recipient.id)+':';
-  const prior=first(sql,`SELECT id,status FROM wa_jobs WHERE id>=? AND id<?
-    AND status NOT IN ('queued','cancelled','blocked') ORDER BY rowid DESC LIMIT 1`,prefix,prefix+'~');
+  // Retries have separate IDs. Keep the original content key but check the
+  // linked submission. An unresolved attempt holds this officer and date,
+  // including after a deployment that already staged a newer summary.
+  const prior=first(sql,`SELECT j.id,coalesce(a.status,j.status) AS status
+    FROM wa_jobs j LEFT JOIN wa_retry_attempts l ON l.original=j.id
+    LEFT JOIN wa_jobs a ON a.id=l.attempt
+    WHERE j.id>=? AND j.id<? AND j.status NOT IN ('queued','cancelled','blocked')
+    ORDER BY coalesce(a.status,j.status) IN ('sending','uncertain') DESC,j.rowid DESC LIMIT 1`,prefix,prefix+'~');
   const state=prefix+digest+':';
   job.summaryId=state+job.dueAt;
   sql.exec(`UPDATE wa_jobs SET status='cancelled',payload=NULL,detail='Summary superseded.'
