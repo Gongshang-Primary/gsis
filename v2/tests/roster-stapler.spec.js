@@ -174,6 +174,8 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     await expect(page.getByRole('table',{name:'Changes to the saved plan'})).toContainText('Art');
     await teacher.click('Save draft');
     await teacher.click('Confirm plan');
+    await expect(page.getByRole('dialog')).toContainText('for '+date+' as version 2');
+    await expect(page.getByRole('dialog')).toContainText('records agreement only');
     await teacher.accept('Confirm plan');
     await expect(page.locator('main')).toContainText('Confirmed v2');
     await expect(page.getByRole('button',{name:'Apply to Roster'})).toHaveCount(0);
@@ -184,9 +186,14 @@ test('A sponsored planner confirms a draft. Only the duty officer applies it, wi
     await expect(other.locator('main')).toContainText('Confirmed v2');
     await officer.click('Start editing');
     await officer.click('Apply to Roster');
+    await expect(other.getByRole('dialog')).toContainText('All Roster users will see it immediately');
     await expect(other.locator('dialog[open]').getByText(/can cancel confirmed venue bookings/)).toBeVisible();
     await officer.accept('Apply to Roster');
     await expect(other.locator('main')).toContainText('Applied v2');
+    await expect(other.getByRole('list',{name:'Plan stages for '+date})).toContainText('Visible v2');
+    const reader=model.request({email:'reader@gsps.edu.sg',role:'user'},'timetable',{date});
+    expect(reader.appliedVersion).toBe(2);
+    expect(reader.day.lessons[0].subject).toBe('Art');
     expect(model.read().days[date].lessons[0].subject).toBe('Art');
     expect(model.read().published).toEqual({});
     expect(model.errors).toEqual([]);
@@ -980,6 +987,13 @@ test('phone planner keeps the grid within reach and secondary controls accessibl
     const teachers=page.getByRole('table',{name:'Teachers timetable'});
     await expect(teachers).toBeVisible();
     expect(await teachers.evaluate(t=>t.getBoundingClientRect().top+window.scrollY)).toBeLessThan(700);
+    const stages=page.getByText('Plan stages · Not applied',{exact:true});
+    const size=await stages.boundingBox();
+    expect(size.height).toBeGreaterThanOrEqual(44);
+    expect(size.height).toBeLessThan(55);
+    await stages.click();
+    await expect(page.getByRole('list',{name:'Plan stages for '+date})).toBeVisible();
+    await stages.click();
     for (const [menu,control] of [['Edit cards','Edit multiple cards'],['Grid and absences','Refresh absences'],
         ['Plan tools','Refresh plan']]) {
       const link=page.getByText(menu,{exact:true});

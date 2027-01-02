@@ -147,7 +147,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
   const directory=ctx.teacherPattern ?
     ctx.teacherPattern(day.date,undefined,'directory').then(result=>result.names).catch(()=>null) : null;
   if (!readOnly) ui.tools.append(button('Edit lessons', () => go('Lessons')));
-  const datedSource=readOnly ? 'Published' : 'Working';
+  const datedSource=readOnly ? (ctx.appliedVersion ? 'Applied' : 'Published') : 'Working';
   function projection(type, names) {
     const chosen = visibleFields(type,settings.hidden[type]);
     const numbers = Array.from({ length: Number(last.value) + 1 }, (_, n) => n);
@@ -197,7 +197,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     toggles.replaceChildren();
     if (!hasTimetable) {
       result.append(
-        el('p', readOnly ? 'No published timetable for this date.' :
+        el('p', readOnly ? (ctx.appliedVersion ? 'No lessons in the applied timetable.' : 'No published timetable for this date.') :
           'No timetable for this date. Use Edit lessons to add or import lessons.', 'empty-state'),
       );
       return;
@@ -207,7 +207,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
       toggles.append(el('p', 'Uses the field selections for each view.', 'hint'));
       const box = el('section', null, 'export-panel');
       box.append(el('h3', 'Export all timetables'), el('p',
-        (readOnly ? 'Published timetable · ' : 'Current roster · ') + day.date));
+        (readOnly ? datedSource+' timetable · ' : 'Current roster · ') + day.date));
       for (const [key, label] of [
         ['teacher', 'All teachers'],
         ['class', 'All classes'],

@@ -1,3 +1,26 @@
+.stapler-stages {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 1px;
+  width: 100%;
+  margin: .6rem 0 .25rem;
+  padding: 1px;
+  border-radius: 6px;
+  background: #bfd1e1;
+  overflow: hidden;
+}
+.stapler-stages li {
+  padding: .6rem;
+  background: #f4f9fd;
+  color: #234664;
+  list-style-position: inside;
+  font-size: .9rem;
+}
+.stapler-stages span { display: block; margin-top: .2rem; }
+@media (max-width: 540px) {
+  .stapler-stages { grid-template-columns: 1fr; }
+  .stapler-stages span { display: inline; margin-left: .75rem; }
+}
 .roster-planner {
   order: 20;
   flex: 1 1 100%;

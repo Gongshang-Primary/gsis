@@ -124,7 +124,7 @@ In the officer comparison, a uniquely matched replacement with identical lesson 
 3. Apply a change to a period. Class POV includes cards with a class. Teacher POV also includes classless lessons and standalone groups. Search does not limit the operation. Check the scope and select **Preview changes** before applying. Inspect the new and unchanged counts.
 4. Check workload notes after editing and undoing. If week evidence or access is missing, no total can establish eligibility. A manager can suspend a dated teacher even when the starting timetable is blank. Review the mat, reason and Pit before saving.
 5. Export Excel for the day. For a verified week an administrator can also use **Export week Excel**. Inspect the selected day against the current draft and the other days against the matching imported week. A workbook does not save or confirm a plan.
-6. Save, refresh and confirm a test revision. Try the row and period controls after each step. Check for a recovery warning in the planner before closing a draft. Confirmation and operational Apply are separate actions.
+6. Save, refresh and confirm a test revision. Try the row and period controls after each step. Check for a recovery warning in the planner before closing a draft. Confirm records agreement without changing the working day. Only an administrator or the assigned duty officer may apply the current confirmed version. Apply immediately shows the timetable for that date to all Roster users. It can affect venue bookings. New drafts, restores and confirmations leave the applied version visible. Daily Notify releases relief separately.
 
 ## Personal and absence records
 

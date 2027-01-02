@@ -1,13 +1,18 @@
 import { test,expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { personalFixture,user,monday } from './roster-personal-fixture.mjs';
+import { appliedFixture } from './roster-personal-applied.mjs';
 
-for(const scenario of ['visible','ordinary','withheld','unlinked']) {
+for(const scenario of ['visible','applied','ordinary','withheld','unlinked']) {
   test('My suspended timetable on suspension dates · '+scenario,async({page})=>{
     const actor=scenario==='unlinked'?{...user,email:'unlinked@gsps.edu.sg'}:user;
-    const fixture=personalFixture(), calls=[];
+    const applied=scenario==='applied', visible=applied || scenario==='visible';
+    const fixture=applied ? appliedFixture() : personalFixture(), calls=[];
     try {
-      fixture.publish({visible:scenario!=='withheld',stapler:scenario!=='ordinary'});
+      if(applied) {
+        fixture.publish({releaseRelief:false});
+        expect(fixture.read().publication).toBeUndefined();
+      } else fixture.publish({visible:scenario!=='withheld',stapler:scenario!=='ordinary'});
       await page.route('**/*',route=>{
         const url=new URL(route.request().url());
         if (url.origin!=='https://roster.test') return route.abort();
@@ -29,9 +34,9 @@ for(const scenario of ['visible','ordinary','withheld','unlinked']) {
             return {today:date,dates:[],publishedDates:dates};
           }
         },date);
-      },{user:actor,date:monday,dates:scenario==='visible'?[monday]:[]});
-      const released=page.getByRole('heading',{name:'My published suspensions'});
-      if(scenario==='visible') {
+      },{user:actor,date:monday,dates:visible?[monday]:[]});
+      const released=page.getByRole('heading',{name:'My suspended timetables'});
+      if(visible) {
         await expect(released).toBeVisible();
         await page.getByLabel('Suspension date').fill('2027-01-07');
         await page.getByRole('button',{name:/Today ·/}).click();
@@ -40,8 +45,13 @@ for(const scenario of ['visible','ordinary','withheld','unlinked']) {
         await page.getByRole('button',{name:'My suspended timetable'}).click();
       }
       const dialog=page.getByRole('dialog',{name:'My suspended timetable'});
-      if(scenario==='visible') {
-        await expect(dialog.locator('tbody tr').first()).toContainText('Switched Science');
+      if(visible) {
+        if(applied) {
+          await expect(dialog).toContainText('Relief assignments are released separately');
+          await expect(dialog.locator('tbody tr').first().locator('td').nth(5)).toContainText('Math');
+          await expect(dialog.locator('tbody tr').last().locator('td').nth(3)).toContainText('Math');
+          await expect(dialog).not.toContainText('Private lesson');
+        } else await expect(dialog.locator('tbody tr').first()).toContainText('Switched Science');
         await expect(dialog.locator('tbody tr').last()).toContainText('Math');
         await expect(dialog.locator('thead th')).toHaveCount(18);
       } else {

@@ -4,7 +4,7 @@ import {recessClassKeys,recessForms} from '../public/roster-rules.js';
 import {appliedBreaks,checkBreaks,checkMoveBreaks,reviewBreaks,seedBreaks} from './stapler-recess.mjs';
 import {sourceWeeks,checkedImportDay} from './roster-baselines.mjs';
 import {plannerOrder} from './stapler-order.mjs';
-import {mySuspensions,teacherPattern} from './roster-public-timetable.mjs';
+import {mySuspensions,saveAppliedTimetable,teacherPattern} from './roster-public-timetable.mjs';
 import {validateCoverRefs,remapCoverRefs} from '../public/roster-stapler-relief.js';
 import {placementIssue} from '../public/stapler-placement.js';
 import {planTiming,sameBreakMinutes} from '../public/stapler-times.js';
@@ -1247,6 +1247,7 @@ export function applyStapler(sql,previous,user,command,revision,now=Date.now()) 
   try { schedule(updated); }
   catch (e) { throw new Problem(e.message); }
   sql.exec('INSERT INTO stapler_applied VALUES(?,?,?,?)',date,state.version,user.email,now);
+  saveAppliedTimetable(sql,updated,state.version,command.reviewedStarts);
   sql.exec('DELETE FROM stapler_locks WHERE day=?',date);
   return {...previous,days:{...previous.days,[date]:updated}};
 }

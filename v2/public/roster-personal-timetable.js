@@ -14,9 +14,10 @@ const currentRelease = (ctx,date) =>
 
 // The two rows share one set of period columns, as in Classic renderDaily.
 // Do not present an unknown baseline as a change to a free period.
-function render(body,daily) {
+function render(body,daily,appliedVersion,publication) {
   const {date,periods,baseline,modified,baselineKnown,linked} = daily;
-  const label = date===today() ? 'Today’s published timetable' : 'Published timetable';
+  const label = appliedVersion && !publication ? (date===today() ? 'Today’s applied timetable' : 'Applied timetable')+' · v'+appliedVersion :
+    date===today() ? 'Today’s published timetable' : 'Published timetable';
   const wrap = el('div',null,'table-scroll');
   const table = el('table',null,'ops-teacher-overlay ops-daily-overlay');
   table.append(el('caption',(daily.name || 'Your timetable')+' · '+date));
@@ -55,21 +56,23 @@ function render(body,daily) {
     }
   }
   wrap.append(table);
-  body.replaceChildren(wrap,el('p',label+' includes suspended timetable, absence and relief changes. '+
-    'The usual baseline is aligned below for comparison.','hint'));
+  const message=appliedVersion ? 'Applied timetable v'+appliedVersion+' is visible to Roster users. '+
+    (publication ? 'This view also includes released absences and relief.' : 'Relief assignments are released separately.') :
+    label+' includes suspended timetable, absence and relief changes.';
+  body.replaceChildren(wrap,el('p',message+' The usual baseline is aligned below for comparison.','hint'));
   const hints=[];
   if (linked && baselineKnown) {
     if (daily.baselineSource==='upload')
-      hints.push('Usual baseline shows the uploaded timetable saved with this publication.');
+      hints.push(appliedVersion && !publication ? 'Usual baseline shows the upload used to start this plan.' : 'Usual baseline shows the uploaded timetable saved with this publication.');
     else if (daily.baselineSource==='working')
       hints.push('Usual baseline shows the working timetable used to start this STAPLER plan.');
-    else hints.push('Usual baseline was saved with this publication. Its source could not be verified.');
+    else hints.push(appliedVersion ? 'The starting timetable source could not be verified.' : 'Usual baseline was saved with this publication. Its source could not be verified.');
   }
   if (!linked) hints.push('No verified publication for this account and date. Blank cells do not confirm availability.');
-  else if (!baselineKnown) hints.push('The original baseline was not recorded for this publication.');
+  else if (!baselineKnown) hints.push(appliedVersion ? 'The original baseline is unavailable for this plan.' : 'The original baseline was not recorded for this publication.');
   else if (unmatched.size) hints.push('School times changed or could not be verified. Only periods with the same start and end times are compared.');
   else if (![...modified.cells,...baseline.cells].some(cell=>cell.some(Boolean)))
-    hints.push('This publication has no lessons, absences or relief for you.');
+    hints.push(appliedVersion ? 'No lessons or released changes are shown for you.' : 'This publication has no lessons, absences or relief for you.');
   if (daily.clock==='reference') hints.push('Current school times are shown for reference.');
   if (hints.length) body.append(el('p',hints.join(' '),'hint'));
   installTableScroll(wrap,table);
@@ -90,14 +93,15 @@ export function personalTimetable(content,ctx,date,expected=currentRelease(ctx,d
           currentRelease(ctx,date)!==expected || (expected && reply.publication!==expected) ||
           (reply.daily && reply.daily.date!==date) || (reply.day && reply.day.date!==date))
         return body.replaceChildren(el('p','The roster changed. Refresh before comparing your timetable.','hint'));
-      if (suspensionOnly && (!reply.suspendedTimetable || !reply.daily?.linked || !reply.publication))
+      const applied=Number.isSafeInteger(reply.appliedVersion) && reply.appliedVersion>0 ? reply.appliedVersion : null;
+      if (suspensionOnly && (!reply.suspendedTimetable || !reply.daily?.linked || !(reply.publication || applied)))
         return body.replaceChildren(el('p','No published suspended timetable is linked to your account for this date.','hint'));
       // Older servers return the same authorised personal view without a
       // comparison. Do not infer an original row from a modified one.
       const duty=ctx.waDuties?.[date];
       const daily=reply.daily || personalDay({date,day:reply.day,duties:duty?.periods,
         periodTimes:duty?.periodTimes,starts:ctx.periodStarts});
-      render(body,daily);
+      render(body,daily,applied,reply.publication);
     } catch {
       if (host.isConnected) body.replaceChildren(el('p','The timetable could not load.','hint'),
         button('Retry timetable',load));

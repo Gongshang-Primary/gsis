@@ -13,7 +13,7 @@ function updateConfirm(s) {
     !s.data.canConfirm ? 'Confirmation is unavailable.' : '');
   root.querySelector('[data-confirm]').disabled=!!reason;
   root.querySelector('[data-confirm-hint]').textContent=
-    guestWarning(s)+reason+' The duty team applies a confirmed plan separately. Confirmation does not publish it.';
+    guestWarning(s)+reason+' Confirm records agreement. An admin or duty officer must apply it to change the timetable for all Roster users.';
   root.querySelector('[data-save]').disabled=!s.data.canEdit || !!s.accessBlocked ||
     (!s.dirty && !!s.data.staplerRevision);
 }
@@ -389,7 +389,7 @@ async function transact(s,action) {
   if(!live(s)||s.busy||s.accessBlocked) return;
   if(action!=='read' && !editable(s)) return;
   if(action==='confirm' && (s.dirty||!s.data.canConfirm||s.data.confirmed)) return;
-  if(action==='confirm' && !confirm(guestWarning(s)+'Confirm saved revision '+s.baseRevision+' for '+s.date+'? The duty team applies it separately.')) return;
+  if(action==='confirm' && !confirm(guestWarning(s)+'Confirm saved revision '+s.baseRevision+' for '+s.date+' as revision '+(s.baseRevision+1)+'? The visible timetable stays unchanged until an admin or duty officer applies it.')) return;
   if(action==='read' && s.dirty) {
     tell(s,'Your local draft is open. Save it or review it in Plan management before reloading.',true);
     return;

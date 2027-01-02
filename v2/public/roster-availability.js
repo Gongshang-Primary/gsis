@@ -9,7 +9,8 @@ export { availabilityPeriods };
 const selections = new WeakMap();
 const dayLabel=new Intl.DateTimeFormat('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Singapore'});
 function timetableSource(day,ctx,editor) {
-  const source=ctx?.offline ? 'Offline timetable' : editor ? 'Working timetable' : 'Published timetable';
+  const source=ctx?.offline ? 'Offline timetable' : editor ? 'Working timetable' :
+    ctx?.appliedVersion ? 'Applied timetable · v'+ctx.appliedVersion : 'Published timetable';
   return [source,dayLabel.format(new Date(day.date)),day.staplerDate===day.date && 'Applied STAPLER'].filter(Boolean).join(' · ');
 }
 
@@ -287,7 +288,8 @@ export function meetingAvailability(ui, day, options={}) {
     const full = current && !lessonsOnly;
     hint.replaceChildren(el('strong',timetableSource(day,ctx,editor)), ' · ', full ?
       'Roster snapshot. Checks lessons, working periods, absences, relief and pending arrangements. Check relief eligibility separately.' :
-      (editor ? 'Saved lessons only. Working periods, absences, relief and pending arrangements are excluded. ' : 'Published lessons only. ') +
+      (editor ? 'Saved lessons only. Working periods, absences, relief and pending arrangements are excluded. ' :
+        ctx?.appliedVersion ? 'Applied lessons only. ' : 'Published lessons only. ') +
       'A timetable gap does not confirm availability. Check with the teacher.');
     box.replaceChildren();
     if (!ids.length) {
