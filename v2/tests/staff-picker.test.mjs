@@ -133,7 +133,7 @@ test('WhatsApp routing only assigns after selection and retains the last message
   await page.evaluate(async () => {
     const { whatsappInbox } = await import('./suite-whatsapp-inbox.js');
     const host = document.querySelector('main');
-    const thread = { phone: 'demo', name: 'Example', assignedTo: '' };
+    const thread = { phone: 'demo', name: 'Example', assignedTo: '', actionCount: 3 };
     const ctx = {
       user: { role: 'power', email: 'router@example.test' },
       async whatsapp(action, payload) {
@@ -154,6 +154,6 @@ test('WhatsApp routing only assigns after selection and retains the last message
   await search.press('Enter');
   await expect(owner).toHaveValue('beta@example.test');
   assert.deepEqual(await page.evaluate(() => window.changes), [
-    ['inboxAssign', { phone: 'demo', through: 'last', assignedTo: 'beta@example.test' }],
+    ['inboxAssign', { phone: 'demo', through: 'last', actionCount: 3, assignedTo: 'beta@example.test' }],
   ]);
 });
