@@ -172,6 +172,11 @@ function teacherPicker(input, ctx, existing = '', draft) {
     if (e.key === 'Escape') matches.replaceChildren();
   };
   search();
+  if (draft) return people => {
+    draft.teachers = people;
+    renderChips();
+    change('');
+  };
 }
 
 function dateField(date, label, min = '2000-01-01') {
@@ -1216,7 +1221,7 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
   const teacher = el('div');
   teacher.dataset.absenceTeacher = '';
   teacher.append(field('Absent teacher(s)', alias));
-  teacherPicker(alias, ctx, '', draft);
+  const replaceTeachers = teacherPicker(alias, ctx, '', draft);
   top.append(teacher, firstField, lastField);
   draft.reliefRequired ??= true;
   const relief = pick('Is relief required?', ['Yes','No'], draft.reliefRequired ? 'Yes' : 'No',
@@ -1456,7 +1461,32 @@ export function absenceCalendar(ctx, ui, date, select, tab, until = date, draft 
           button('View',()=>viewReport(row)),button('Edit existing',()=>edit(row)));
         list.append(item);
       }
-      choices.append(list,button('Edit new report',()=>{clearError();alias.focus();}));
+      choices.append(list);
+      const blocked = new Set(conflicts.map(({person}) => person.email));
+      const remaining = teachers.filter(person => !blocked.has(person.email));
+      if (replaceTeachers && remaining.length) {
+        const revision = ctx.revision;
+        const kept = remaining.length + (remaining.length === 1 ? ' teacher' : ' teachers');
+        choices.append(button('Review remaining teachers', () => {
+          const dialog = mergeDialog = modal('Change the teacher selection?');
+          const span = dates.length === 1 ? date : date + ' to ' + dates.at(-1);
+          dialog.add(el('p', 'Remove the following teachers from this draft for every selected date, ' + span + '.'),
+            el('strong', [...blocked].join(', ')),
+            el('p', 'Keep ' + kept + ' for the same dates and periods.'),
+            el('strong', remaining.map(p => p.email).join(', ')),
+            el('p', 'Existing reports stay unchanged. Review the remaining lessons before you submit. No absence will be saved now.'));
+          dialog.submit('Keep ' + kept, () => {
+            if (!list.isConnected || command.pending() || date < today() || revision !== ctx.revision ||
+                !dates.every(canManage) || !conflicts.every(({row}) => currentReport(row)))
+              throw Error('The selection or records changed. Cancel and check the report again.');
+            mergeDialog = undefined;
+            replaceTeachers(remaining);
+            choices.append(el('p', 'Kept ' + kept + '. Check the selected periods and continue to review. Nothing saved.', 'hint'));
+          });
+          dialog.show();
+        }));
+      }
+      choices.append(button('Edit new report',()=>{clearError();alias.focus();}));
       return;
     }
     if (input.otherReason) {

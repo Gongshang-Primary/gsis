@@ -55,6 +55,7 @@ async function open(page,{role='admin',tab='School',absenceCalendar=[],groups=fa
     window.writes=[];
     const ctx={data,user:{role,email},periodStarts:starts,issuedByDate,revision:5,absenceContacts:people,
       status(){},save(data){window.writes.push(data);}};
+    window.advanceRevision=()=>ctx.revision++;
     const ui={tools:document.querySelector('main')};
     const select=(date,draft)=>absenceCalendar(ctx,ui,date,select,tab,second,draft);
     select(first);
@@ -156,6 +157,22 @@ test('filtered school selection and Excel span matching pages but exclude other 
   expect(await page.evaluate(()=>window.writes)).toEqual([]);
 });
 
+test('clash review rejects a stale selection and keeps both teachers',async({page})=>{
+  await open(page,{tab:'Report',absenceCalendar:[report('one',first,'a')]});
+  const input=page.getByPlaceholder('Search and add teachers');
+  for(const name of ['one','two']) {await input.fill(name);await input.press('Enter');}
+  await page.locator('[data-period="2"]').click();
+  await click(page,"I'm not available during the above selected periods");
+  await click(page,'Review remaining teachers');
+  const dialog=page.getByRole('dialog');
+  await page.evaluate(()=>window.advanceRevision());
+  await click(dialog,'Keep 1 teacher');
+  await expect(dialog.getByRole('alert')).toContainText('records changed');
+  await click(dialog,'Cancel');
+  await expect(page.getByRole('button',{name:/Remove .*@gsps/})).toHaveCount(2);
+  expect(await page.evaluate(()=>window.writes)).toEqual([]);
+});
+
 test('all matching teachers and dates are listed without private reasons or an automatic merge',async({page})=>{
   const reports=[report('one',first,'a'),report('one',second,'b'),report('two',second,'c'),
     report('two',second,'d',[4]),report('other',first,'e')];
@@ -167,6 +184,7 @@ test('all matching teachers and dates are listed without private reasons or an a
   await click(page,"I'm not available during the above selected periods");
   const list=page.getByRole('list',{name:'Conflicting reports'});
   await expect(list.getByRole('listitem')).toHaveCount(3);
+  await expect(page.getByRole('button',{name:'Review remaining teachers'})).toHaveCount(0);
   await expect(list).toContainText('two@gsps.edu.sg');
   await expect(list).not.toContainText(/Private|other@|P4/);
   await expect(page.getByRole('button',{name:'Merge into existing'})).toHaveCount(0);

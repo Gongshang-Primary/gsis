@@ -588,3 +588,10 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 1. Use [synthetic offers](tests/roster-exchange.test.mjs) with a P2 start of 08:05 Singapore. Check the room, hours and 2 R for P2 and P3. Check an earlier saved deadline and a request with no saved deadline.
 2. Open [My Relief Duties and Lesson cover](tests/roster-personal-duties.spec.js). Read the deadline and weekly R impact before accepting. Cancel. Enter a private reason in Decline and leave it open until the first bell.
 3. Check the deadline both with the page open and when the tab regains focus. Keep the draft text, block submission and remove Accept, Decline and Withdraw. Update the reply count once. The service must also reject the late reply.
+
+## Report Absence with overlapping teachers · 2 January 2027 Singapore
+
+1. In [the shared review fixture](tests/roster-review.spec.js), select two teachers for two dates and two periods. Leave one as a typed address. An existing report overlaps one period on one date.
+2. Open **Review remaining teachers**. Check the removed and remaining teachers, the full date span and the warning that exclusion applies to every selected date. Cancel and check that the selection is unchanged.
+3. Keep the remaining teacher. Review periods again. Cancel the two day save. Check for zero requests. Confirm the next save and check one request, two new records and the original report unchanged.
+4. Use [the conflict list](tests/roster-daily-assignments.spec.js) to verify an intervening revision blocks the selection change. When everyone conflicts, no exclusion action appears. View and edit still require a separate selection.

@@ -101,3 +101,5 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 2 January 2027 at 15:42 Singapore. [Shared absence and personal duties](v2-absence-to-duties-454.md) follows PR 455. All 33 local report checks passed. Verify the distinction between a shared general note, a private teacher note and published lesson instructions.
 
 2 January 2027 at 15:43 Singapore. [Peer request cutoffs](v2-request-expiry-456.md) follows PR 456. Keep lesson times and R charges visible before the teacher accepts cover.
+
+2 January 2027 at 15:59 Singapore. [Absence conflict review](v2-report-conflicts-458.md) follows PR 458. Review teachers with overlaps before continuing with the unaffected teachers. Preserve existing reports.
