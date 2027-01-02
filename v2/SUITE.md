@@ -128,6 +128,8 @@ Check the chosen calendar, dates and selected events before confirming. The pare
 
 ## Room owners in Venues
 
+In **Room settings**, find the unit and choose **Edit**. Check the unit number even if the name matches another room. Choose **Room ownership**. For **Assigned owners**, select current Venues Power Users and choose the booking policy. Set **Open for bookings** to **Yes** when the room is ready. Save and reopen the unit to verify. New rooms from Deploy start closed.
+
 Each room can use any of these options for teacher bookings. Existing approval requests remain pending when a room changes policy. Only a current assigned owner or an administrator can decide a pending request. Check the booking date and any timetable conflicts before confirming a request.
 
 | Room setting | First date in a new booking, if available | Later dates in the series |
@@ -135,6 +137,8 @@ Each room can use any of these options for teacher bookings. Existing approval r
 | No owner | Confirm immediately | Confirm each available date |
 | Confirm and notify owners | Confirm the first date and show it in Owner notices | Require approval |
 | Require owner approval | Wait for an owner | Require approval |
+
+Use **Purpose or preparation** to tell the owner what equipment or setup you need. Current owners can read these details in **Owner notices** for active or upcoming confirmations and in **Approvals** for requests needing a decision. A pending request that has ended can only be declined. An ended confirmation retains its details for the booker and administrators. Room changes record the unit, stable identifier, booking policy and any owner change in the audit. Preparation notes stay out of the audit.
 
 ## Messaging release and recovery
 

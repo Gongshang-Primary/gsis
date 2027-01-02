@@ -89,7 +89,8 @@ test('A rejected reorder writes no revision or decision and only a fresh explici
   const reviewed = await call(admin, 'state');
   assert.equal(reviewed.revision, 2);
   assert.deepEqual(reviewed.data.bookings, [first, later]);
-  assert.deepEqual(reviewed.history.map(entry => entry.action), ['save', 'save']);
+  const setup='Venue A ('+rooms[0].id+') new to notify, owners changed · Venue B ('+rooms[1].id+') new to free';
+  assert.deepEqual(reviewed.history.map(entry => entry.action), ['save', setup]);
   const amended = { ...later, purpose: 'Updated practice' };
   const change = await call(user, 'save', { revision: 2, data: { rooms:visible, bookings: [first, amended] } });
   assert.equal(change.revision, 3);
@@ -101,7 +102,7 @@ test('A rejected reorder writes no revision or decision and only a fresh explici
   assert.equal((await call(admin, 'save', { revision: 3, data: latest.data })).revision, 4);
   const final = await call(admin, 'state');
   assert.equal(final.history[0].actor, admin.email);
-  assert.deepEqual(final.history.map(entry => entry.action), ['Confirmed ' + later.id, 'save', 'save', 'save']);
+  assert.deepEqual(final.history.map(entry => entry.action), ['Confirmed ' + later.id, 'save', 'save', setup]);
 });
 
 test('Thirty staff requests for a shared room leave one booking and 29 stale revisions', async (t) => {

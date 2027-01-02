@@ -279,3 +279,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Sponsored activation and recovery
 
 [Verify the approved planner and preserve the activation evidence](v2-stapler-approved-apply-507.md)
+
+### 3 January 2027 · Room controls, audit and privacy
+
+[Protect ended booking details and record room policy changes](v2-venues-owner-history-508.md)
