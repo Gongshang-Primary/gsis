@@ -7,7 +7,7 @@ import { rosterMailConnected } from './roster-mail.mjs';
 import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
 import { stapler, applyStapler, guardStapler, retireDutyRequests } from './roster-stapler.mjs';
 import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
-import { saveTimetable, publishedTimetable, teacherPattern, dailyTimetable } from './roster-public-timetable.mjs';
+import { saveTimetable, operationalTimetable, teacherPattern, dailyTimetable } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
 import { verifyCaps } from './roster-caps.mjs';
 import { personalHistory } from './roster-personal-history.mjs';
@@ -403,7 +403,7 @@ export class Suite {
     if (app === 'roster' && action === 'timetable' && body?.daily===true && body.type==='mine')
       return dailyTimetable(this.sql,user,body.date,body.teacher,revision);
     if (app === 'roster' && action === 'timetable' && body)
-      return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) : publishedTimetable(this.sql,body.date);
+      return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) : operationalTimetable(this.sql,body.date);
     if (app === 'roster' && action === 'stapler' && body)
       return stapler(this.sql,user,body,revision);
     if (app === 'roster' && action === 'personal-history')

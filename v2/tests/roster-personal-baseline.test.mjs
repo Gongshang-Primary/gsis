@@ -49,8 +49,11 @@ function ordinary(t,date=monday) {
 for (const date of [monday,'2026-12-21']) test('Ordinary comparison freezes only the linked teacher’s imported day from '+date,t=>{
   const {read,sql,publish,day,contact}=ordinary(t,date);
   const unpublished=read();
-  assert.equal(unpublished.daily.linked,false);
-  assert.ok(blank(unpublished.daily.baseline) && blank(unpublished.daily.modified));
+  assert.equal(unpublished.daily.linked,true);
+  assert.equal(unpublished.source,'baseline');
+  assert.equal(unpublished.daily.baseline.cells[1][0],'Original');
+  assert.equal(unpublished.daily.modified.cells[1][0],'Original');
+  assert.doesNotMatch(JSON.stringify(unpublished),/Amended|Private|Another original|Absent|Studio|@/);
   publish({visible:false});
   assert.deepEqual(read(),unpublished);
   publish();
@@ -87,7 +90,9 @@ for (const date of [monday,'2026-12-21']) test('Ordinary comparison freezes only
   assert.equal(restored.modified.cells[2][0],'Amended');
   contact(teacher,as('replacement').email);
   assert.equal(read().daily.linked,false);
-  assert.deepEqual(read(monday,as('replacement')),unpublished);
+  const replacement=read(monday,as('replacement'));
+  assert.equal(replacement.daily.linked,false);
+  assert.ok(blank(replacement.daily.baseline) && blank(replacement.daily.modified));
 });
 
 test('An earlier ordinary release never acquires an imported baseline after publication',t=>{

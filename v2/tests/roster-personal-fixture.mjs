@@ -61,5 +61,5 @@ export function personalFixture() {
     writeRoster(sql,data);
     return {id,data};
   }
-  return {db,sql,read,publish,contact,state:who=>suite.run('roster','state',who)};
+  return {db,sql,suite,read,publish,contact,state:who=>suite.run('roster','state',who)};
 }

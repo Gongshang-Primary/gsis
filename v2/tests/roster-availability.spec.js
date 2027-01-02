@@ -87,7 +87,7 @@ test('Applied timetable shows the frozen school times before any relief release'
   const errors=await open(page,'user');
   await page.evaluate(()=>{window.state='applied';});
   await click(page,'Refresh availability');
-  await expect(page.getByText('Applied timetable · v4 · Mon, 4 Jan 2027 · Applied STAPLER')).toBeVisible();
+  await expect(page.getByText('Applied suspended timetable · v4 · Mon, 4 Jan 2027 · Applied STAPLER')).toBeVisible();
   await choose(page);
   const rows=page.locator('.availability-table tbody tr');
   await expect(rows.first()).toContainText('07:10 to 07:40');
@@ -125,7 +125,7 @@ test('Published gaps never certify availability and compare only against the mat
   await expect(page.locator('.teacher-chip')).toContainText('Blair');
   await expect(page.locator('.availability-table')).not.toContainText(/Alex|Casey/);
   await page.locator('input[type=date]').first().fill('2027-01-05');
-  await expect(page.getByText('No published timetable for this date.')).toBeVisible();
+  await expect(page.getByText('Timetable not yet available for this date.')).toBeVisible();
   await expect(page.locator('.teacher-chip,.availability-table')).toHaveCount(0);
   expect(await page.evaluate(()=>window.reads)).toEqual(Array(3).fill('published '+date).concat('published 2027-01-05'));
   expect(errors).toEqual([]);
@@ -142,7 +142,7 @@ test('Staff can retry an expired read without retaining lessons after withdrawal
   await expect(page.locator('.availability-table,.teacher-chip')).toHaveCount(0);
   await page.evaluate(()=>{window.state='hidden';});
   await click(page,'Try again');
-  await expect(page.getByText('No published timetable for this date.')).toBeVisible();
+  await expect(page.getByText('Timetable not yet available for this date.')).toBeVisible();
   await expect(page.locator('main')).not.toContainText(/Alex|Blair/);
   expect(await page.evaluate(()=>window.reads)).toEqual(Array(3).fill('published '+date));
   expect(errors).toEqual([]);

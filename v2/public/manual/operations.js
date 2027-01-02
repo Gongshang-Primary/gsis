@@ -290,7 +290,7 @@ const roster = {
     chapter('availability', 'Find a common period or an eligible teacher', staff, 'Roster › Check availability',
       'Meeting times compare lessons. Relief eligibility also considers the rules for assigning cover.', [
         'Choose the date. Read Eligible teachers and Exclusions for the period you need. Select several teachers to compare All selected eligible.',
-        'Select Find meeting time if that option appears. Choose each participant. Staff see gaps in published lessons only. A duty officer can also check working periods, absences, cover and pending arrangements.',
+        'Select Find meeting time if that option appears. Choose each participant. All signed in staff can check gaps in the saved timetable. An applied STAPLER plan replaces the lessons for its date. A duty officer can also check working periods, absences, cover and pending arrangements.',
         'Use Compare baseline to check the original lessons where available. Choose Refresh availability after an update. Confirm with the teacher before reserving time.',
         'Choose Check relief eligibility to return to the cover check. Ask the duty officer to confirm any working changes before assigning relief.'
       ], ['A suspended lesson does not block a meeting slot in this view. A common free period does not reserve anyone’s time.']),
@@ -355,21 +355,21 @@ const roster = {
         'Check the published hours. Older duties may show reference times. After a change to the start or end of your period, review the new hours and acknowledge the updated publication. Check uncertain hours with the duty officer.',
         'Select the date and check each period, class, room and instruction. Contact the SMC officer on duty if a duty conflicts with your timetable.',
         'Check cancellations separately. A cancelled period is no longer a duty. If the clock changed, check the published hours before using the current school timetable.',
-        'Check Today, Upcoming and Past duties. Assigned by shows a recorded source where available. If the account link has changed, ask the duty team to check it before relying on an earlier duty or request. Your timetable requires a verified account link for today’s release. A missing link does not mean a free day.',
+        'Check Today, Upcoming and Past duties. Assigned by shows a recorded source where available. With a verified account link, Your timetable can show today’s saved lessons or applied plan before relief is issued. If the link has changed or is missing, ask the duty team to check it. A missing link does not mean a free day.',
         'Open My published duty history for earlier visible V2 assignments. A receipt covers the duties in that publication. It does not prove message delivery. Earlier Google records and previous teaching notes are separate.',
         'Review requests from colleagues and requests you sent. If you decline, give a reason for the requester. Leave personal details out.',
         'Select Acknowledge my duties. Read the full list and choose Acknowledge.',
         'Look for My duties · Acknowledged. If a later correction changes your duties, review the revised list and acknowledge again.'
       ], ['One acknowledgement covers the listed duties for that date.']),
     chapter('timetable', 'Look up or print a timetable', staff, 'Roster › Timetable',
-      'A teacher can inspect lessons released with the visible timetable. Duty officers can also check the working day.', [
+      'All signed in staff can see the saved timetable for dates it covers. An applied STAPLER plan takes priority for its date. Lessons are visible before Daily Notify releases relief duties.', [
         'Set the date. Choose Teacher, Class or TG. Search for a timetable name or class and select the correct match. Choose a teaching group by class, or by level for a numbered language group. Unspecified level means the file gave a group without a matching class. A class label alone does not identify a teaching group.',
         'In a teacher’s weekly grid, read Monday to Friday down the left. Read the times above the period numbers. Check the subject, class, venue and group in each lesson. For a suspended day, check the working lessons against the baseline first. Review both Odd week and Even week if the timetable alternates. Only dates you can access appear with lesson details.',
         'If a suspended day has no linked weekly pattern, use Calendar week below the comparison. The five weekday rows show the dates you can check. Unavailable does not mean the teacher is free. This view cannot identify an Odd or Even week.',
         'For an imported timetable, an administrator can also use Saved timetables › View timetable or Preview lessons during upload. Select Teacher and Week beginning. For an alternating timetable, check the odd or even label beside the date.',
         'Choose the fields and periods to display. Check the room and any shared teaching group.',
         'Use Save PDF / Print or the Excel option. Check the date in the output before circulating it.'
-      ], ['If the date has no visible timetable, ask the duty team whether a release is available.']),
+      ], ['If no timetable appears, ask the duty team to check which saved timetable covers the date.']),
     chapter('stapler', 'Find suspension dates and open a plan', 'Admin, duty officer or approved planner', 'Roster › Shared STAPLER',
       'Choose Shared STAPLER in the upper section of Roster Home to plan online. Download STAPLER in the lower section is for offline use. A STAPLER plan holds the full timetable for one date. Later baseline changes cannot edit it.', [
         'Select Refresh dates to see the latest plans you can access. Check the date, saved version, confirmation and access. Ordinary timetable dates alone do not appear.',

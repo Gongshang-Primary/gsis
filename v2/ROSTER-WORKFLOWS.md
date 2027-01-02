@@ -329,3 +329,9 @@ In Report Absence choose the dates, teachers and periods. If existing periods ov
 4. Confirmation, publication, existing duties and charges stay separate. Calendar changes alone do not release a colleague, replace published instructions or publish relief. Check **Lesson cover** for confirmed periods. Keep cover while any valid report needs it.
 
 The date, teacher and period identify unavailable time. A partial clock interval can block a period without covering the entire period. Where Contacts provides a unique school identity, a new report records that identity. Earlier records without a verified identity retain their original account evidence.
+## What staff can see on a school date
+
+1. Open **Timetable** or **Check availability**. A valid saved baseline for the selected date appears immediately to every signed in Roster user. No separate publication or permission switch is needed. Choose a teacher, class or teaching group to see the weekly patterns. The current date and timetable source appear above the grid.
+2. A saved or confirmed STAPLER draft stays within planning. **Apply** makes the dated suspended timetable visible to staff. The original weekly pattern remains available for comparison. An unrelated date still shows its own baseline.
+3. **Daily Notify** controls relief publication. It does not unlock the timetable. Only released personal changes belong in My Relief Duties. An authenticated timetable view shows lesson gaps. Check with the teacher before arranging a meeting. A gap does not show that the teacher is on duty or eligible for relief.
+4. Refresh availability to keep the same dated selection where the teacher IDs and names still match. Select teachers again on another date. If the date has no verified timetable, the page says it is not yet available. Never publish relief simply to make lessons visible.

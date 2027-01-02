@@ -211,3 +211,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Overlapping absence reports
 
 [Review overlapping absence contributions against current school records](v2-absence-reconcile-490.md)
+
+### 2 January 2027 · Ordinary staff visibility
+
+[Read the saved weekly timetable before Daily Notify](v2-staff-baseline-491.md)

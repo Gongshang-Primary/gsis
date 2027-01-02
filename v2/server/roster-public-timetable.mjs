@@ -11,6 +11,7 @@ import { personalDay } from '../public/roster-personal-day.js';
 import { publishedTimes } from './roster-duty-times.mjs';
 import { preferences } from './wa-settings.mjs';
 import { contacts } from './wa-directory.mjs';
+import { staffBaseline } from './roster-staff-baseline.mjs';
 
 function checkDate(date) {
   if (typeof date !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(date) ||
@@ -150,8 +151,19 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const empty = {day:null};
   if (!staff) return empty;
   const data = noticeRoster(sql,date,date,true);
-  const {day,baselineSource:planSource,appliedVersion,periodTimes}=visibleDay(sql,date,data,comparison);
-  if (!day) return empty;
+  const appliedGrid=appliedDay(sql,date,comparison);
+  if (appliedGrid && !appliedGrid.day) return empty;
+  const {day,baselineSource:planSource,appliedVersion,periodTimes}=appliedGrid || releasedDay(sql,date,data,comparison);
+  if (!day) {
+    const baseline=staffBaseline(sql,date);
+    if (!baseline || !baseline.day.staff.some(p=>p.id===staff)) return empty;
+    const lessons=baseline.day.lessons.filter(l=>l.teachers.includes(staff))
+      .map(({className,subject,venue,periods,groupOnly})=>({
+        className,subject,venue,periods,suspended:false,...(groupOnly && {groupOnly:true})}));
+    return {source:'baseline',lastPeriod:Math.max(16,baseline.maxPeriod ?? 0,
+      ...lessons.map(l=>periods(l.periods).at(-1))),
+      day:{date,absent:[],lessons,...(comparison && {baseline:lessons,baselineSource:'upload'})}};
+  }
   const released=data.visibility?.[date] && data.archive?.findLast(row=>row.date===date)?.id;
   const hasLinks=released && [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length;
   const [saved]=hasLinks ? sql.exec('SELECT detail FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
@@ -201,14 +213,14 @@ export function dailyTimetable(sql,user,date,name,revision) {
   checkOwn(user,name);
   const staff=verifiedContacts(sql).get(user.email);
   const displayName=staff && contacts(sql).find(row=>row.id===staff)?.name;
-  const {publication,day,lastPeriod,suspendedTimetable,appliedVersion,periodTimes:appliedTimes}=linkedDay(sql,user,date,staff,true);
+  const {publication,day,lastPeriod,suspendedTimetable,appliedVersion,periodTimes:appliedTimes,source}=linkedDay(sql,user,date,staff,true);
   const duties=publication ? publicationSnapshot(sql,date,publication).rows
     .filter(row=>row.coverStaffId===staff) : [];
   const periodTimes=appliedTimes || (publication && publishedTimes(sql,publication));
   const starts=periodTimes ? undefined : preferences(sql).timing.periodStarts;
   const daily=personalDay({date,name:displayName,day,duties,periodTimes,starts,lastPeriod});
   if(appliedVersion)daily.clock='applied';
-  return {revision,...(publication && {publication}),...(appliedVersion && {appliedVersion}),
+  return {revision,...(source && {source}),...(publication && {publication}),...(appliedVersion && {appliedVersion}),
     ...(suspendedTimetable && {suspendedTimetable}),daily};
 }
 
@@ -328,7 +340,10 @@ function appliedDay(sql,date,comparison) {
     chunks.push(row.content);
     appliedVersion=row.version;
   }
-  if(!chunks.length)return;
+  if(!chunks.length) {
+    if ([...sql.exec('SELECT 1 FROM stapler_applied WHERE day=? LIMIT 1',date)].length) return {day:null};
+    return;
+  }
   try {
     const {snapshot,periodTimes}=JSON.parse(chunks.join(''));
     const {baselineSource,...day}=snapshot;
@@ -373,6 +388,17 @@ export function publishedTimetable(sql,date) {
   return visibleDay(sql,date,noticeRoster(sql,date,date,true));
 }
 
+// Staff lesson grids are independent of relief release. Retain an older
+// public snapshot only for dates without a saved or applied source.
+export function operationalTimetable(sql,date) {
+  checkDate(date);
+  const applied=appliedDay(sql,date,false);
+  if (applied) return applied;
+  const baseline=staffBaseline(sql,date);
+  if (baseline) return {day:projection(baseline.day,{includeImportStaff:true}),source:'baseline'};
+  return releasedDay(sql,date,noticeRoster(sql,date,date,true));
+}
+
 // A damaged historical comparison must not conceal a valid issued day
 // or turn an unknown original lesson into a free period.
 function usableBaseline(grid,date) {
@@ -384,8 +410,10 @@ function usableBaseline(grid,date) {
 }
 
 function visibleDay(sql,date,data,comparison=false) {
-  const applied=appliedDay(sql,date,comparison);
-  if(applied)return applied;
+  return appliedDay(sql,date,comparison) || releasedDay(sql,date,data,comparison);
+}
+
+function releasedDay(sql,date,data,comparison=false) {
   if (data.visibility?.[date] !== true) return {day:null};
   const latest = data.archive?.findLast(row=>row.date === date);
   if (!latest || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_public_timetables'")].length)
@@ -418,11 +446,14 @@ export function teacherPattern(sql,user,date,name,type='teacher',verifiedSource)
   if (!directory && !all && (!['teacher','class','tg'].includes(type) || typeof name!=='string' || !name.trim()))
     throw new Problem('Choose a teacher, class or TG.');
   const headers = noticeRoster(sql,date,date,true);
-  const current = admin ? noticeRoster(sql,date,date).days?.[date] : visibleDay(sql,date,headers).day;
+  const regular=admin ? undefined : staffBaseline(sql,date);
+  const current = admin ? noticeRoster(sql,date,date).days?.[date] :
+    (appliedDay(sql,date,false) || regular || releasedDay(sql,date,headers)).day;
   if (!current) return directory ? {names:{teacher:[],class:[],tg:[]}} : {days:[]};
   // The administrator STAPLER export verifies the immutable import first.
   // Its cached loader is private to the same transaction, never a request field.
-  const source = admin && all && verifiedSource ? verifiedSource : sourceWeeks(sql,date);
+  const source = regular ? {sources:regular.dates} :
+    admin && all && verifiedSource ? verifiedSource : sourceWeeks(sql,date);
   const saved = admin && source ? source.load() : null;
   const people = saved?.staffIds.map((id,i)=>({id,name:saved.names?.[i] || current.staff.find(p=>p.id===id)?.name}));
   const days = [];
@@ -475,6 +506,12 @@ export function teacherPattern(sql,user,date,name,type='teacher',verifiedSource)
     if (!admin && row.fallbackOriginal) continue;
     const key = row.week + '/' + new Date(row.date).getUTCDay();
     if (slots.has(key)) continue;
+    if (regular) {
+      const grid=regular.at(row.date);
+      if (grid) add(grid,row.week,true,false);
+      slots.add(key);
+      continue;
+    }
     const day = row.date===date ? current : saved ? null : visibleDay(sql,row.date,headers).day;
     const imported = saved?.days.find(d=>d.date===row.date);
     // A blank or copied plan's initial grid is not this date's import.
@@ -488,9 +525,9 @@ export function teacherPattern(sql,user,date,name,type='teacher',verifiedSource)
   // A guessed or hidden-only label must not manufacture a week of free days.
   const visible=groupView && !knownGroup ? [] : days;
   const selected=visible.find(row=>row.date===date);
-  const patternSource=saved ? 'Original import' : admin && !source ? 'Working timetable' : 'Published week';
+  const patternSource=regular ? 'Baseline timetable' : saved ? 'Original import' : admin && !source ? 'Working timetable' : 'Published week';
   const comparisonSource=!selected ? 'Unavailable' : selected.dayStart ? 'Day start' : patternSource;
   return {days:visible,active:current.staplerDate===date,patternSource,comparisonSource,
-    ...(saved?.maxPeriod!==undefined ? {maxPeriod:saved.maxPeriod} : {}),
+    ...((regular || saved)?.maxPeriod!==undefined ? {maxPeriod:(regular || saved).maxPeriod} : {}),
     week:source?.sources.find(row=>row.date===date)?.week};
 }

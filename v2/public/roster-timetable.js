@@ -147,7 +147,8 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
   const directory=ctx.teacherPattern ?
     ctx.teacherPattern(day.date,undefined,'directory').then(result=>result.names).catch(()=>null) : null;
   if (!readOnly) ui.tools.append(button('Edit lessons', () => go('Lessons')));
-  const datedSource=readOnly ? (ctx.appliedVersion ? 'Applied' : 'Published') : 'Working';
+  const datedSource=readOnly ? (ctx.appliedVersion ? 'Applied suspended' :
+    ctx.baselineTimetable ? 'Baseline' : 'Published') : 'Working';
   function projection(type, names) {
     const chosen = visibleFields(type,settings.hidden[type]);
     const numbers = Array.from({ length: Number(last.value) + 1 }, (_, n) => n);
@@ -197,7 +198,7 @@ export function timetable({ ui, day, ctx, go, readOnly = false }) {
     toggles.replaceChildren();
     if (!hasTimetable) {
       result.append(
-        el('p', readOnly ? (ctx.appliedVersion ? 'No lessons in the applied timetable.' : 'No published timetable for this date.') :
+        el('p', readOnly ? (ctx.appliedVersion ? 'No lessons in the applied timetable.' : 'Timetable not yet available for this date.') :
           'No timetable for this date. Use Edit lessons to add or import lessons.', 'empty-state'),
       );
       return;

@@ -374,7 +374,7 @@ test('A blank staff publication can show authorised weekly TGs while omitted dat
   await page.getByRole('button',{name:'Export',exact:true}).click();
   await expect(page.getByRole('button',{name:'Show weekly exports'})).toHaveCount(0);
   await page.locator('input[type=date]').first().fill('2027-01-06');
-  await expect(page.getByText('No published timetable for this date.')).toBeVisible();
+  await expect(page.getByText('Timetable not yet available for this date.')).toBeVisible();
   await expect(page.locator('#nameSearch')).toHaveCount(0);
   expect(await page.evaluate(()=>window.reads)).toEqual([
     ['2027-01-05',undefined,'directory'],['2027-01-05','P4 · CL1','tg'],
