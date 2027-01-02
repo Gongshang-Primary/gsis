@@ -282,7 +282,8 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
     schedule.head.append(tools);
     const side = el('aside', null, 'side-column');
     const details = panel('Selected', 'Click a booking or movement bar.', 'detail-panel');
-    details.body.append(el('p', 'Nothing selected.', 'empty-state'));
+    const clearSelection = () => details.body.replaceChildren(el('p', 'Nothing selected.', 'empty-state'));
+    clearSelection();
     const alerts = panel('Action required', 'Open loans, unresolved issues and jobs under review.', 'alert-panel');
     let selectBooking;
     const select = (b, type) => {
@@ -349,6 +350,7 @@ export function dashboard(area, ctx, { day, followToday, controls, change, inven
       selectBooking.onchange = () => {
         const row = rows.find(b => b.id === selectBooking.value);
         if (row) select(row);
+        else clearSelection();
       };
       details.head.style.flexWrap = 'wrap';
       details.head.append(selectBooking);
