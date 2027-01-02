@@ -1,7 +1,7 @@
 import { button,el } from './ui.js';
 import { loadText,warningText } from './roster-manual-ranks.js';
 
-export function observeDuties(cells,date,root,changed,notice=()=>{}) {
+export function observeDuties(cells,date,root,changed,notice=()=>{},waiting=()=>false) {
   let locks=[],expiry;
   function paint() {
     clearTimeout(expiry);
@@ -15,12 +15,14 @@ export function observeDuties(cells,date,root,changed,notice=()=>{}) {
     }
     for (const panel of root.querySelectorAll('[data-edit-duty]')) {
       const editor=byId.get(panel.dataset.editDuty);
-      const other=editor && !cells.editing(panel.dataset.editDuty);
+      // A socket redraw may arrive before this tab's save receipt. New
+      // controls obey the same hold as the ones they replace.
+      const held=waiting() || (editor && !cells.editing(panel.dataset.editDuty));
       for (const control of panel.querySelectorAll('[data-pick]')) {
-        if (other && !control.disabled) {
+        if (held && !control.disabled) {
           control.dataset.locked='true';
           control.disabled=true;
-        } else if (!other && control.dataset.locked) {
+        } else if (!held && control.dataset.locked) {
           delete control.dataset.locked;
           control.disabled=false;
         }
@@ -52,7 +54,7 @@ export function cellEditor(cells,date,root,area,changed) {
   function tell(message) {
     status.textContent=message;
     cancel.hidden=!active || writing;
-    retry.hidden=!cells.uncertain();
+    retry.hidden=writing || !cells.uncertain();
     bar.hidden=!message && retry.hidden;
   }
   function mark() {
@@ -67,7 +69,7 @@ export function cellEditor(cells,date,root,area,changed) {
   const observer=observeDuties(cells,date,root,changed,event=>{
     if (event.type==='accessLost') release('Your duty access changed. Refresh Roster.');
     if (event.type==='released' && !writing) release(event.message);
-  });
+  },()=>writing || cells.uncertain());
   function pick(row,action,person,rank) {
     if (writing || cells.uncertain()) {
       tell(writing?'Applying the previous decision. Choose again when it finishes.':'Check the last decision before continuing.');
@@ -94,6 +96,7 @@ export function cellEditor(cells,date,root,area,changed) {
     if (writing || (!active && !replay)) return;
     const draft=active;
     writing=true;
+    observer.paint();
     tell(replay?'Checking receipt…':'Applying '+draft.text+'…');
     try {
       if (!replay) {
@@ -109,7 +112,10 @@ export function cellEditor(cells,date,root,area,changed) {
       release(error.message);
     } finally {
       writing=false;
-      if (!closed) tell(status.textContent);
+      if (!closed) {
+        observer.paint();
+        tell(status.textContent);
+      }
     }
   }
   function leave(event) {

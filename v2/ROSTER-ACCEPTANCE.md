@@ -825,3 +825,6 @@ Run the teaching group service suite and relief eligibility browser checks at 36
 ### Duty summary retry isolation
 
 With the local transport only, simulate a rejected evening summary and a manual retry. In separate runs accept, reject and lose the retry reply. Check that unchanged counts with identical details produce no duplicate. Change peer cover and add another officer. The uncertain recipient stays held while the other officer receives exactly one summary. No production recipients.
+### A duty update before its receipt
+
+Run the two session Worker case in tests/roster-live.spec.js. Hold only the HTTP response to No relief needed after the Worker accepts it. Check that the other session sees the saved choice and the first receives the new count. Return to auto and candidate buttons must remain disabled until the receipt arrives. Then restore the duty, combine classes and verify the exact saved sequence and count.

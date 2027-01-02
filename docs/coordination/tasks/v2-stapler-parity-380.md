@@ -391,3 +391,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Uncertain duty summary retry
 
 [Hold duty summaries while a linked retry remains uncertain](v2-duty-summary-retry-535.md)
+
+### 3 January 2027 · Duty edit receipt
+
+[Hold relief choices until the previous save receipt arrives](v2-duty-receipt-gate-536.md)

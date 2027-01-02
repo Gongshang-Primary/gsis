@@ -327,6 +327,7 @@ const roster = {
       'Protect completed work first. Fill gaps keeps existing choices unless a new absence removes automatic cover. Auto relief can replace automatic choices.', [
         'Choose the absent teacher and period. A confirmed absence needs an active lesson to generate a duty. A recess duty can appear without an absent teacher. Check the class, room and any cover already in place. Use All teachers or All periods to widen the view.',
         'Review the candidate’s day and choose Assign. Confirm the details. Use Combine only if the classes can be taught together. Record the reason.',
+        'After leaving a period, wait for Duty saved and the revision. Another officer can see the change before your receipt arrives. The next choice becomes available after confirmation. If offered, use Retry decision to check the same request.',
         'To edit subject groups, open Settings in Assign Relief. Choose System rules, then Subject families and teaching groups. Add a family, list codes separated by commas and choose the default relief rule. A code can belong to one family only.',
         'Open Teaching group exceptions. Review the published Deploy source and choose Use published teaching groups. Search by group or subject. Choose a family and a relief rule separately. Inherit follows the family unless you set an explicit group decision.',
         'Clear linked exceptions before removing a family. Missing groups stay visible for review. Check Use these rules for new dates too before saving. Other saved dates keep their earlier rules.',
