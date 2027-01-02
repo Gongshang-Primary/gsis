@@ -1,5 +1,12 @@
 # Roster release acceptance
 
+## Reading incomplete allocation evidence · 2 January 2027 SGT
+
+1. Use [My Relief Duties](tests/roster-personal-day.spec.js) on a released test day. Compare the upper row against the dated duty table. Both must show the same P3 lesson. Read the ordinary timetable below it. Do not treat a blank weekend as a working date.
+2. In the [allocation test](tests/roster-allocation-log.test.mjs) remove or shorten the saved reasons. Confirm both lessons still display and no reason shifts. Release only P2. Check that P4 remains and the original stored evidence has not changed.
+3. Supply a duplicate or incomplete assigning officer in a [personal record](tests/roster-personal-day.test.mjs). The lesson must remain visible without attributing an officer. A verified name must still come from the original issue.
+4. [Rehearse](tests/roster-recovery.test.mjs) older records with no reasons, then malformed lists and names for unknown lessons. Preserve the older data and reject malformed evidence. Never perform these changes on school records.
+
 Use [the nested v0.9.9y paths](ROSTER-WORKFLOWS.md) for each numbered row. Each row inherits every control and exception in that path. Dot sampled legacy pages on 1 January 2027. The earlier hosted V2 session expired before these candidates were released. A sampled screen proves access only.
 
 | Legacy function | Candidate scope and required checks | Legacy browser | Hosted candidate | End to end |

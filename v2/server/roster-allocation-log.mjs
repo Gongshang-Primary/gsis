@@ -177,10 +177,33 @@ function explain(sql, data, record) {
   return {decisions, assignedBy};
 }
 
+// Saved reasons are positional. If any row is missing, even the first
+// surviving reason may describe a different lesson.
+export function alignedDecisions(rows,decisions) {
+  return Array.isArray(decisions) && decisions.length===rows.length &&
+    decisions.every(value=>typeof value==='string');
+}
+
+// The assigning officer is saved by demand ID. Conflicting names cannot
+// be resolved using today's duty team or by taking the last entry.
+export function publicationAuthors(entries) {
+  if (!Array.isArray(entries)) return;
+  const authors=new Map();
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || entry.length!==2 ||
+        !entry.every(value=>typeof value==='string' && value.trim()) || authors.has(entry[0])) return;
+    authors.set(entry[0],entry[1]);
+  }
+  return authors;
+}
+
 function stored(sql, id) {
   const [row] = sql.exec('SELECT shared,detail FROM roster_logs WHERE id=?', id);
   return row && { shared: row.shared, ...JSON.parse(row.detail) };
 }
+
+const publicationHeading = value => typeof value==='string' && value.trim()
+  ? value : 'Limited evidence. The publication details were not recorded.';
 
 const legacy = (record) => ({
   header: 'Limited evidence. This publication predates decision tracking.',
@@ -219,9 +242,11 @@ export function recordAllocationLogs(sql, before, data, user, revision, command)
       const saved = old && stored(sql, old.id);
       periodTimes = saved?.periodTimes;
       accountLinks = saved?.accountLinks === true;
-      const byId = new Map(old?.rows.map((r, i) => [r.id, saved?.decisions[i]]) || []);
+      const byId = new Map();
+      if (old && alignedDecisions(old.rows,saved?.decisions))
+        old.rows.forEach((row,i)=>byId.set(row.id,saved.decisions[i]));
       decisions = record.rows.map((r) => byId.get(r.id) || 'Limited evidence.');
-      const authors = new Map(saved?.assignedBy || []);
+      const authors = publicationAuthors(saved?.assignedBy) ?? new Map();
       assignedBy = record.rows.filter(r => authors.has(r.id)).map(r => [r.id, authors.get(r.id)]);
     } else {
       ({decisions, assignedBy} = explain(sql, data, record));
@@ -310,7 +335,7 @@ function reviewerTrail(sql, data, user) {
     const removed = (previous.get(date) || []).filter(r => !current.has(r.id));
     previous.set(date,rows);
     trail[date].push({
-      publication:true, id, publishedAt:saved.publishedAt, revision:saved.revision ?? null, heading:saved.header,
+      publication:true, id, publishedAt:saved.publishedAt, revision:saved.revision ?? null, heading:publicationHeading(saved.header),
       reference:'Publication ' + clean(id) + ' · ' + (saved.staffVisible == null ?
         'Original visibility unknown' : saved.staffVisible ? 'Visible at publication' : 'Hidden at publication'),
       rows:[
@@ -336,9 +361,11 @@ export function allocationView(sql, data, user) {
     const { id, date, at, rows } = record;
     if (!visible(data, date)) continue;
     if (!shared.has(id) && current.get(date) !== record) continue;
-    const { header, decisions, publishedAt } = shared.has(id) ? JSON.parse(shared.get(id)) : legacy(record);
-    const lines = ['GSiS Roster | ' + date + ' | Publication ' + id, header];
-    for (const [i, row] of rows.entries()) lines.push('', line(row), decisions[i]);
+    const { header, decisions, publishedAt } = shared.has(id) ? (JSON.parse(shared.get(id)) ?? {}) : legacy(record);
+    const lines = ['GSiS Roster | ' + date + ' | Publication ' + id, publicationHeading(header)];
+    const aligned = alignedDecisions(rows,decisions);
+    if (!aligned) lines.push('Limited evidence. The saved reasons cannot be matched to these lessons.');
+    for (const [i, row] of rows.entries()) lines.push('', line(row), aligned ? decisions[i] : '');
     allocationLogs.push({ id, date, at, ...(publishedAt && {publishedAt}), text: lines.join('\n') + '\n', file: data.allocationDrive?.[id]?.file || '' });
   }
   return { allocationLogs: allocationLogs.reverse(), allocationFolderId: data.allocationFolderId || '',

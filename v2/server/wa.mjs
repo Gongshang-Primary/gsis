@@ -1,4 +1,5 @@
 import { configuredSchoolDay } from './suite-roster-days.mjs';
+import { publicationAuthors } from './roster-allocation-log.mjs';
 import { dutyAudience, linkedPublication, uniqueAccounts } from './roster-duty-accounts.mjs';
 import { lessonLabel } from '../public/roster-arrangements.js';
 import { dutyStarts, publishedTimes, readTimes, readInterval } from './roster-duty-times.mjs';
@@ -81,7 +82,9 @@ export function ownDuties(sql, data, email, directory) {
     const saved = new Map();
     for (const row of sql.exec(
       `WITH selected(publication) AS (VALUES ${marks}), target(staff) AS (VALUES (?))
-       SELECT s.publication, d.rules, CASE WHEN l.shared=1 AND json_valid(l.detail) THEN json_extract(l.detail,'$.assignedBy') END AS authors,
+       SELECT s.publication, d.rules, CASE WHEN l.shared=1 AND json_valid(l.detail) THEN
+           CASE WHEN json_type(l.detail,'$.assignedBy')='array' THEN json_extract(l.detail,'$.assignedBy') END
+         END AS authors,
          CASE WHEN l.shared=1 AND json_valid(l.detail) THEN json_extract(l.detail,'$.publishedAt') END AS publishedAt,
          CASE WHEN l.shared=1 AND json_valid(l.detail) THEN
            CASE WHEN json_type(l.detail,'$.periodTimes')='array' THEN json_extract(l.detail,'$.periodTimes') END
@@ -104,12 +107,12 @@ export function ownDuties(sql, data, email, directory) {
       const state = saved.get(publication);
       if (state.linked ? state.linkedEmail !== email : state.frozen && state.legacyEmail !== email) continue;
       const rules = state.rules ? JSON.parse(state.rules) : [];
-      const authors = new Map(state.authors ? JSON.parse(state.authors) : []);
+      const authors = state.authors ? publicationAuthors(JSON.parse(state.authors)) : undefined;
       const periods = assigned.map((row) => {
         const { period, subject, venue } = row;
         const assignedBy = row.origin === 'peer' ? 'Peer arrangement' :
           row.origin === 'automatic' ? 'Auto allocation' :
-          ['manual','smc'].includes(row.origin) ? authors.get(row.id) : undefined;
+          ['manual','smc'].includes(row.origin) ? authors?.get(row.id) : undefined;
         const instruction = instructions(data, date, row)
           .map((n) => n.fromName + ' · ' + n.text)
           .concat(directions(rules, row).map(text => 'SMC · ' + text))
