@@ -98,6 +98,11 @@ function reportLinks(table,data,revisions) {
       check(Array.isArray(link.shared) && link.shared.length>1 && unique(link.shared));
   }
   const staffByDate=new Map();
+  for (const {date:day,absence,staff,report} of table('roster_confirmed_reports')) {
+    check(date(day) && text(absence) && text(staff) && text(report));
+    const row=data.days?.[day]?.absences?.find(r=>r.id===absence);
+    if (row) check(row.staff===staff);
+  }
   for (const {date:day,id,staff,email} of table('roster_absence_accounts')) {
     check(date(day) && text(id) && text(staff) && (email==='' || account(email)));
     if (!staffByDate.has(day)) staffByDate.set(day,

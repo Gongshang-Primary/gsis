@@ -28,7 +28,7 @@ function comparison(change,input) {
   section.append(table);
   if (change.unchanged) section.append(el('p','Already covered. No new record for this teacher and date.','hint'));
   if (change.different) section.append(el('p',
-    'Details differ. Saving keeps the other report, including its reason, instructions and relief choice. '+
+    'The reason, notes, arrangements or relief choice differ. Saving keeps the other report intact. '+
     'To correct that report, go back and choose Edit existing.','ops-warning'));
   if (change.removed.length) section.append(el('p',
     'These periods will no longer be reported absent. Confirmed cover stays in place.','ops-warning'));
