@@ -2,7 +2,7 @@
 // on the teaching timetable. Match published keys, never display names.
 import {groupIds,ids} from '../public/teacher-policy.js';
 
-function excludedRole(value,classification=true) {
+export function excludedRole(value,classification=true) {
   // Contacts can show several roles, including acting appointments.
   // Use complete classification tokens so English words such as
   // “Saturday” and subject labels such as “P1” do not determine status.
@@ -68,7 +68,8 @@ export function reliefExclusions(sql) {
   // A typed row is not a verified identity. Hold an exact name collision
   // for review. Do not return hidden names or infer the person's identity.
   const restrictedNames=new Set([...blocked].map(id=>key(names.get(id))).filter(Boolean));
-  const collision=person=>person.group==='Daily ad hoc' && !names.has(person.id) &&
-    restrictedNames.has(key(person.name));
+  const collision=person=>person.group==='Daily ad hoc' && (names.has(person.id)
+    ? !!names.get(person.id) && key(person.name)!==key(names.get(person.id))
+    : restrictedNames.has(key(person.name)));
   return {blocked:new Set([...blocked,...inactive]),datedOnly,collision};
 }

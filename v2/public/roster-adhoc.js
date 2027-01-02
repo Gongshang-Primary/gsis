@@ -109,6 +109,8 @@ export function checkAdHoc(ctx,day,before,after,revision) {
 
 export function adHocStatus(ctx,date,person) {
   if (date<today()) return el('small','Past date · private links expired');
+  if (ctx.reliefIdentityHolds?.[date]?.includes(person.id)) return el('small','Check identity in Contacts before assigning relief.');
+  if (ctx.datedReliefOnly?.includes(person.id)) return el('small','Inactive Contact · Available on this date only');
   return el('small',ctx.adHocContacts?.some(row=>row.id===person.id)
     ? 'Linked to Contacts' : 'No verified Contacts match');
 }
@@ -123,15 +125,25 @@ export function matchAdHoc(basic,modifier,contacts) {
   return {name,rows};
 }
 
-// The separately authorised Contacts page owns inactive records, mobile
-// checks and creation. The local list is only a first pass at duplicates.
-export function newAdHocContact(ctx,day,choose) {
+// Creation commits only the private Contact. The next form asks the
+// officer to review this date and the exact periods before activation.
+export function newAdHocContact(ctx,day,choose,directory) {
   const dialog=modal('Add new contact');
-  dialog.add(el('p','Check for an existing teacher first. Only a Contacts administrator can add a person or verify a mobile number.'));
+  const revision=ctx.revision, date=day.date;
+  dialog.add(el('p',directory ?
+    'Check existing names first. Create an inactive teacher in Contacts, then review availability for '+date+'.' :
+    'Check existing teachers or open Contacts to verify a new profile.'));
   const basic=dialog.field('Basic name'), modifier=dialog.field('Employment modifier','SRE');
   basic.maxLength=80;
   basic.autocomplete='off';
-  modifier.maxLength=40;
+  modifier.maxLength=32;
+  const mobile=directory && dialog.field('Singapore mobile number','','tel');
+  if (mobile) {
+    basic.required=modifier.required=mobile.required=true;
+    mobile.maxLength=40;
+    mobile.autocomplete='off';
+    mobile.placeholder='91234567 or +65 9123 4567';
+  }
   const options=el('datalist');
   options.id='adhoc-employment';
   for (const tag of ['SRE','FAJT','RET']) options.append(new Option(tag,tag));
@@ -146,10 +158,13 @@ export function newAdHocContact(ctx,day,choose) {
   link.href='/contacts/';
   link.target='_blank';
   link.rel='noopener noreferrer';
-  instructions.append(link,el('p','In Edit Info, check inactive staff and mobile numbers first. For a new contact, use the TTb name above as the display name. Return here, refresh Roster and select Add from Contacts. Only active contacts with a unique mobile appear.','hint'));
+  instructions.append(link,el('p',directory ?
+    'Creating a Contact is permanent. It does not assign relief. If you close the next form, use Add from Contacts to resume.' :
+    'Refresh Roster after updating Contacts.','hint'));
   dialog.add(preview,list,confirm,instructions);
+  let pending,send,checkSimilar=false;
   function draw() {
-    const {name,rows}=matchAdHoc(basic.value,modifier.value,ctx.adHocContacts || []);
+    const {name,rows}=matchAdHoc(basic.value,modifier.value,directory?.people || ctx.adHocContacts || []);
     preview.textContent=name ? 'TTb name · '+name : 'Enter a name to check for matches.';
     list.replaceChildren();
     const blocked=rows.some(row=>row.exact);
@@ -162,14 +177,50 @@ export function newAdHocContact(ctx,day,choose) {
         line.append(el('small','Already listed for this date. Check Staff.'));
       else line.append(button(existing?'Edit availability':'Use existing contact',()=>{
         dialog.close();
-        choose(row.id,existing);
+        choose(row.id,existing,directory);
       }));
       list.append(line);
     }
-    confirm.hidden=blocked || !rows.length;
+    confirm.hidden=blocked || (!rows.length && !checkSimilar);
     instructions.hidden=!name || blocked || (!confirm.hidden && !distinct.checked);
+    if (send) send.disabled=blocked || !name || (!confirm.hidden && !distinct.checked);
   }
-  basic.oninput=modifier.oninput=()=>{ distinct.checked=false; draw(); };
+  if (directory) {
+    const controls=[basic,modifier,mobile,distinct];
+    send=dialog.submit('Create inactive teacher',async()=>{
+      if (!confirm.hidden && !distinct.checked) throw Error('Review the similar names before continuing.');
+      requireThat(ctx.revision===revision,'Roster changed. Check the current duty date.');
+      pending??={operation:'create',date,revision,source:directory.source,edition:directory.edition,
+        provisional:{name:basic.value.trim(),modifier:modifier.value.trim(),mobile:mobile.value.trim(),
+          confirmDistinct:distinct.checked,requestId:crypto.randomUUID()}};
+      for (const input of controls) input.disabled=true;
+      list.inert=true;
+      let current;
+      try {
+        current=await ctx.adHocContact(pending);
+      } catch (error) {
+        if (error.status>=400 && error.status<500) {
+          pending=undefined;
+          list.inert=false;
+          for (const input of controls) input.disabled=false;
+          send.textContent='Create inactive teacher';
+          if (/similar name/i.test(error.message)) {
+            checkSimilar=true;
+            distinct.checked=false;
+            draw();
+          }
+          throw error;
+        }
+        send.textContent='Retry same creation';
+        throw Error('The result is uncertain. Retry the same creation or check Add from Contacts before starting again.');
+      }
+      mobile.value='';
+      pending=undefined;
+      choose(current.created.id,null,current);
+    });
+    mobile.oninput=()=>{distinct.checked=false; draw();};
+  }
+  basic.oninput=modifier.oninput=()=>{ checkSimilar=false; distinct.checked=false; draw(); };
   distinct.onchange=draw;
   draw();
   dialog.show();

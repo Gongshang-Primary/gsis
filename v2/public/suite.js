@@ -79,7 +79,7 @@ async function start() {
     alert: status,
     whatsapp: (operation, values = {}) =>
       api('whatsapp', { ...values, operation, expectedActor: user.email }),
-    save: async (data, choice, publication, openingReason, quotaReview) => {
+    save: async (data, choice, publication, openingReason, quotaReview, adHocReview) => {
       if (roster && ctx.rosterSaving) throw Error('Wait for the current save.');
       if (roster) ctx.rosterSaving = true;
       try {
@@ -94,6 +94,7 @@ async function start() {
           expectedActor:user.email,revision,data,
           ...(roster && openingReason ? {openingReason} : {}),
           ...(roster && quotaReview ? {quotaReview} : {}),
+          ...(roster && adHocReview ? {adHocReview} : {}),
           ...(roster ? {expectedRole:user.role,reviewDate,reviewUntil} : {}),
           ...(roster && data.confirmRelief
             ? {confirmationPatch:true,reviewed:choice?.reviewed} : {}),
@@ -178,6 +179,7 @@ async function start() {
           ctx.reliefDefaults = saved.reliefDefaults || {};
           ctx.rosterPeriodLimits = saved.rosterPeriodLimits || {};
           ctx.datedReliefOnly = saved.datedReliefOnly || [];
+          ctx.reliefIdentityHolds = saved.reliefIdentityHolds || {};
           ctx.staff = saved.staff || [];
           ctx.adHocContacts = saved.adHocContacts || [];
           ctx.absenceContacts = saved.absenceContacts || [];
@@ -256,7 +258,7 @@ async function start() {
           status('Roster changed. Open the page again.');
           return false;
         }
-        Object.assign(ctx,{brief:false,absenceContacts:[],reliefExclusions:[],reliefDefaults:{},rosterPeriodLimits:{},datedReliefOnly:[],state:fresh},fresh);
+        Object.assign(ctx,{brief:false,absenceContacts:[],reliefExclusions:[],reliefDefaults:{},rosterPeriodLimits:{},datedReliefOnly:[],reliefIdentityHolds:{},state:fresh},fresh);
         return true;
       } catch (e) {
         if (e.status===403) clearSession();
@@ -283,6 +285,7 @@ async function start() {
       if (page?.leaveReport?.('logout') === false) return;
       await signOut();
     };
+    ctx.adHocContact = input => api('adhoc-contact',{...input,expectedActor:user.email,expectedRole:user.role});
     ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});
     ctx.personalHistory = (revision,after) => api('personal-history',{
       revision,after,expectedActor:user.email,expectedRole:user.role,

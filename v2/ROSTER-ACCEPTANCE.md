@@ -841,3 +841,8 @@ Use a planning teacher and a school teacher with the same name. Test a real Clas
 ### Convert an existing guest when creating a Contact
 
 With synthetic records only, create an inactive teacher for an existing guest with an exact name and with a changed suffix. Check that altering a field resets the identity review. Save, reopen and verify one dated row with the same cards and the original private instructions set aside. Test a denied planner, stale directory, lost reply, changed guest on retry and rollback after a failed revision. Check that Apply cannot use the inactive person or grant relief eligibility.
+### Manage ad hoc relief and Contacts
+
+1. Use synthetic Contacts, a duty officer, an unrelated officer, an administrator and two dates. Check the eligible picker includes active, deployed and inactive teachers, excluding restricted roles, ambiguous identities and duplicate mobile numbers.
+2. Create an inactive teacher with a unique mobile. Test exact and similar names, stale source, employment exclusions, rollback, and identical replay after a lost reply. Check no school timetable, R, duties or delivery changed.
+3. Reopen the dated picker. Add P2 only. Verify other periods, dates, hidden support roles and private delivery remain protected. An identity change between steps blocks stale activation. An older mismatched row stays held on its original date and the correct later name remains usable. Test the offline copy too.

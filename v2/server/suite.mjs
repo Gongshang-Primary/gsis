@@ -1,3 +1,4 @@
+import { adHocContact, checkAdHocChanges } from './roster-adhoc.mjs';
 import {teachingGroupSource,guardTeachingGroups} from './roster-teaching-groups.mjs';
 import { checkDecision, decisionReceipt, visibleAction } from './roster-decision.mjs';
 import { requireCellLock,committedCell,guardLockedDraft,guardAppliedCells } from './roster-cell-locks.mjs';
@@ -161,15 +162,15 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
   const rosterPeriodLimits={};
   const defaults=regularDefaults(sql,{periodStarts,plan,inputs,profiles,dates,rosterPeriodLimits,settings:state.quotaSettings});
   const reliefDefaults={};
-  const visibleIds=new Set(inputs.staff.map(p=>p.id)), datedIds=new Set();
+  const visibleIds=new Set(inputs.staff.map(p=>p.id)), datedIds=new Set(), reliefIdentityHolds={};
   for (const day of Object.values(state.days || {})) {
     if (user.role!=='admin' && !state.onDuty?.[day.date]?.includes(user.email)) continue;
     const eligible=defaults(day,excluded);
     if (eligible) reliefDefaults[day.date]=eligible;
     for (const person of day.staff || []) {
       visibleIds.add(person.id);
-      if (collision(person)) excluded.add(person.id);
-      if (person.group==='Daily ad hoc' && datedOnly.has(person.id)) datedIds.add(person.id);
+      if (collision(person)) (reliefIdentityHolds[day.date]??=[]).push(person.id);
+      else if (person.group==='Daily ad hoc' && datedOnly.has(person.id)) datedIds.add(person.id);
     }
   }
   const blocked=[...excluded].filter(id=>visibleIds.has(id));
@@ -189,6 +190,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
     ...(blocked.length ? {reliefExclusions:blocked} : {}),
     ...(Object.keys(rosterPeriodLimits).length ? {rosterPeriodLimits} : {}),
     ...(Object.keys(reliefDefaults).length ? {reliefDefaults} : {}),
+    ...(Object.keys(reliefIdentityHolds).length ? {reliefIdentityHolds} : {}),
     ...(datedIds.size ? {datedReliefOnly:[...datedIds]} : {}),
     periodStarts,
     issuedClock: planningClock(sql,state,Date.now(),user),
@@ -423,6 +425,8 @@ export class Suite {
     if (app === 'roster' && action === 'timetable' && body)
       return body.weekly === true ? teacherPattern(this.sql,user,body.date,body.teacher,body.type) :
         operationalTimetable(this.sql,body.date,body.meeting===true);
+    if (app==='roster' && action==='adhoc-contact' && body)
+      return adHocContact(this.sql,user,body,revision,Date.now());
     if (app === 'roster' && action === 'stapler' && body)
       return stapler(this.sql,user,body,revision);
     if (app === 'roster' && action === 'personal-history')
@@ -573,6 +577,7 @@ export class Suite {
         } else if (app === 'roster') {
           data = roster.apply(data, previous, user, preferences(this.sql).timing.periodStarts, project,
             planningClock(this.sql,previous));
+          checkAdHocChanges(this.sql,previous,data,body.adHocReview);
         } else if (handler.apply) data = handler.apply(data, previous, user, app);
         else {
           handler.validate(data, previous, user, context);
