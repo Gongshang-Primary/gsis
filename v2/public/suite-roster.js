@@ -28,6 +28,7 @@ import { absenceCalendar } from './suite-absence-calendar.js';
 import { downloadStapler } from './suite-stapler.js';
 import { whatsappView } from './suite-whatsapp.js';
 import { personalCalculation, quotaView } from './suite-quota.js';
+import { workingPeriodButton } from './roster-working-ui.js';
 import { annualCorrection } from './roster-opening-ui.js';
 import { copyDialog } from './suite-roster-copy.js';
 import { editSetting } from './suite-roster-settings.js';
@@ -473,6 +474,7 @@ export function mount(root, ctx) {
         async (values) => {
           const next = dayAt();
           const rec = decode({ ...row, id: row?.id || id(), ...values });
+          if (kind==='staff' && rec.available!==row?.available) delete rec.approvedFor;
           if (adhoc) checkDay(next,row,rec);
           next[kind] = row
             ? next[kind].map((x) => (x.id === row.id ? rec : x))
@@ -519,7 +521,9 @@ export function mount(root, ctx) {
         enhanceStaffSelect(list);
       }
     }
-    const cols = selected.map(([k, label]) => [k, label]);
+    const cols = selected.map(([k, label]) => kind==='staff' && k==='available' ?
+      [k,label,r=>el('span',r.approvedFor===day.date && !r.available ? 'None confirmed' : r.available)] :
+      [k, label]);
     cols.push([
       'actions',
       'Actions',
@@ -574,6 +578,7 @@ export function mount(root, ctx) {
           seen.add(record.id);
           checkDay(next,existing,record);
         }
+        if (existing && kind==='staff' && model.available!==existing.available) delete existing.approvedFor;
         if (existing) Object.assign(existing, model);
         else next[kind].push(record);
       }
@@ -1596,6 +1601,8 @@ export function mount(root, ctx) {
       return editRows('absences');
     }
     if (tab==='Staff' && canPublish()) {
+      if (!offline && date>=today() && ctx.quotaInputs?.revision && ctx.data.days?.[date])
+        ui.tools.append(workingPeriodButton(day,ctx,render));
       const blocked=withReports(day);
       const people=day.staff.filter(p=>excludedFromRelief(blocked,p.id));
       if (people.length) {

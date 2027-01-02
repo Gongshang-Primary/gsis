@@ -4386,3 +4386,85 @@ test('A planner can write a private day note and one team period without a works
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
+test('Blank STAPLER orders the unsaved Classic import and keeps the aSc order when reopened',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const {classicPlan}=await import('../public/roster-stapler-classic.js');
+  const model=school([],true,day=>{
+    day.staff[0].name='Zed';
+    day.staff[1].name='Aster';
+    day.lessons=['2A','1A','2Z','1Z','Blue','TG10','TG2'].map((className,i)=>({
+      id:'lesson'+i,subject:'Subject '+i,periods:String(i),className,venue:'Hall',
+      teachers:[day.staff[i%2].id],...(i>=4 && {groupOnly:true})}));
+  });
+  const deploy={classes:['Z','A'].map(short=>({id:short,name:short,short,levels:[1,1,null,null,null,null]})),
+    subjects:[],ip:{rows:['Blue','TG10','TG2','Unused'].map((name,i)=>({id:name,name,
+      level:'P1',levels:i?['P1']:['P1','P2'],classIds:[],teachers:{}}))}};
+  try {
+    model.sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(deploy));
+    const current=model.read(),day=current.days[date];
+    day.staff.reverse();
+    writeRoster(model.sql,current);
+    const starts=Object.values(preferences(model.sql).timing.periodStarts);
+    const data=classicPlan({date,starts,staff:day.staff,lessons:day.lessons});
+    delete data.v2Groups;
+    const {click}=await open(page,model,admin,date);
+    await click('Start blank');
+    await page.getByRole('dialog',{name:'Start blank plan'}).getByRole('button',{name:'Start blank plan'}).click();
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const labels=type=>frame.locator('[data-pane='+type+'] tbody tr[data-row-name] th.planner-name > span:first-child');
+    await frame.getByRole('button',{name:'Import JSON',exact:true}).click();
+    const upload=page.getByRole('dialog',{name:'Import JSON'});
+    await upload.getByLabel('Recovery JSON').setInputFiles({name:'day.json',mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify(data))});
+    await upload.getByRole('checkbox',{name:/Replace my current draft/}).check();
+    await upload.getByRole('button',{name:'Replace draft'}).click();
+    const expected=[...levelRows(deploy).values()].flat().map(r=>r.name).filter(n=>n!=='Unused');
+    await expect(labels('teacher')).toHaveText(['Zed','Aster']);
+    await expect(labels('class')).toHaveText(expected);
+    const read=()=>model.request(admin,'stapler',{action:'read',date});
+    expect(read().version).toBe(0);
+    let confirmation;
+    page.once('dialog',async dialog=>{
+      confirmation=dialog.message();
+      await dialog.accept();
+    });
+    await frame.getByRole('button',{name:'Save to online'}).click();
+    await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft · Revision 1');
+    expect(confirmation).toContain('Save 7 records for '+date+' as a new draft?');
+    const state=read();
+    expect(state.weekLinked).toBeUndefined();
+    expect(state.lessons).toHaveLength(7);
+    expect(plannerGridRows(state.lessons,new Map(),{order:state.rowOrder}).rows.map(r=>r.name)).toEqual(expected);
+    expect(plannerGridRows(state.lessons,new Map(state.staff.map(p=>[p.id,p.name])),
+      {teacher:true,order:state.rowOrder}).rows.map(row=>row.name)).toEqual(['Zed','Aster']);
+    expect(model.read().days[date].staff).toEqual(day.staff);
+    expect(model.errors).toEqual([]);
+  } finally { model.db.close(); }
+});
+test('a late dated aSc source ranks a saved independent plan without relinking or changing the rows',()=>{
+  const model=school();
+  try {
+    const act=(action,extra={})=>model.request(admin,'stapler',{action,date,revision:0,...extra});
+    const {token,lessons}=act('acquire',{version:0,copyLessons:true});
+    act('save',{token,version:0,lessons});
+    act('release',{token});
+    const before=act('read');
+    const names=state=>plannerGridRows(state.lessons,new Map(state.staff.map(p=>[p.id,p.name])),
+      {teacher:true,order:state.rowOrder}).rows.map(r=>r.name);
+    expect(names(before)).toEqual(['Alex','Beta']);
+    const day=model.read().days[date];
+    day.staff.reverse();
+    rememberBaseline(model.sql,admin,{date,week:'odd',staffIds:day.staff.map(p=>p.id)},{[date]:day});
+    const writes=()=>model.sql.exec('SELECT total_changes() AS n')[0].n;
+    const count=writes();
+    const after=act('read');
+    expect(names(after)).toEqual(['Beta','Alex']);
+    expect(writes()).toBe(count);
+    expect(after.weekLinked).toBeUndefined();
+    expect(after.startLessons).toEqual(before.startLessons);
+    expect(after.staff).toEqual(before.staff);
+    expect(after.lessons).toEqual(before.lessons);
+    model.db.exec('DELETE FROM roster_baseline_parts');
+    expect(names(act('read'))).toEqual(['Alex','Beta']);
+  } finally {model.db.close();}
+});

@@ -38,6 +38,9 @@ async function download(name, columns, rows, blank, rowIds) {
   }));
   for (const row of rows)
     tab.addRow(columns.map((c) => (c.excel ? c.excel(row) : String(c.value(row) ?? ''))));
+  columns.forEach((column,index)=>{
+    if (column.plainText) tab.getColumn(index+1).numFmt='@';
+  });
   if (rowIds && !blank) {
     const match = tab.getColumn(columns.length + 1);
     match.values = ['_PlanRowId', ...rows.map((row) => row.id)];
@@ -64,7 +67,7 @@ async function download(name, columns, rows, blank, rowIds) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
-async function read(file, headers, maxRows, rowIds) {
+async function read(file, headers, maxRows, rowIds, {plainValues=false}={}) {
   if (file.size > 2_000_000) throw Error('Choose a workbook smaller than 2 MB.');
   const lib = await excel(),
     book = new lib.Workbook();
@@ -98,6 +101,7 @@ async function read(file, headers, maxRows, rowIds) {
       const cell = tab.getCell(i + 1, j + 1);
       let value = cell.value;
       if (value && typeof value === 'object' && ('formula' in value || 'sharedFormula' in value)) {
+        if (plainValues) throw Error('Use plain values instead of formulas in '+cell.address+'.');
         if (!i || value.result == null || typeof value.result === 'object')
           throw Error('No usable cached value in ' + cell.address + '. Recalculate and save in Excel.');
         value = value.result;
@@ -344,4 +348,4 @@ export function excelButtons({
   return controls;
 }
 
-export { read as readWorkbook, excel as excelLibrary };
+export { read as readWorkbook, excel as excelLibrary, download as downloadWorkbook };

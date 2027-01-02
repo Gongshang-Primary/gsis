@@ -66,11 +66,12 @@ function activeDay(day) {
 
 // Use the same active staff and balances as the allocator. A blank R is
 // different from zero, and a blank working day may be intentional.
-function reliefInputs(cap,{snapshot,go}) {
+function reliefInputs(cap,{snapshot,go},day) {
   if (!snapshot) return;
   const balances=new Map(cap.balances.map(row=>[row.staffId,row.remainingR]));
   const staff=snapshot.staff.filter(p=>p.hasBaseline && balances.has(p.staffId));
-  const unlisted=staff.filter(p=>!p.available.length).length;
+  const offDuty=new Set(day.staff.filter(p=>day.date && p.approvedFor===day.date && !p.available).map(p=>p.id));
+  const unlisted=staff.filter(p=>!p.available.length && !offDuty.has(p.staffId)).length;
   const unverified=staff.filter(p=>balances.get(p.staffId)===null).length;
   if (!unlisted && !unverified) return;
   const panel=el('section',null,'card');
@@ -93,7 +94,7 @@ export function availability(ui, day, cap, options={}) {
   const {ctx} = options;
   const source=el('p',null,'hint');
   const common=el('p',null,'common-label');
-  const inputs=reliefInputs(cap,options);
+  const inputs=reliefInputs(cap,options,day);
   common.setAttribute('role','status');
   ui.tools.after(source,common);
   if (inputs) source.after(inputs);

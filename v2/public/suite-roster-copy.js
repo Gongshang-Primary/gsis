@@ -35,7 +35,8 @@ export function copyPreview(data, target, date, { annual = false, weekly = false
   const canAnnual = !unknown && sameYear && eligible.some((p) => knownOpening(p.given,'given'));
   const canWeekly = !unknown && sameWeek && eligible.some((p) => knownOpening(p.quota,'quota'));
   const day = structuredClone(target);
-  day.staff = base.map((p) => {
+  day.staff = base.map(({approvedFor,...p}) => {
+    if (approvedFor) p.available='';
     const count = credits.get(p.id) || 0;
     const carry = weekly && canWeekly && openingEligible(p) && knownOpening(p.quota,'quota');
     const copyAnnual = annual && canAnnual && openingEligible(p);

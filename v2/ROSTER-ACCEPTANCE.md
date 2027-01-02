@@ -13,6 +13,8 @@
 2. Compare Class POV against Deploy Info. Verify P1 forms in the saved order, TG2 before TG10, then P2. Check a group across levels, a group without a form and a card shared across forms. No extra class, assignment, period or recess may be written.
 3. At 390 and 1440 pixels check teacher and class cells with several active cards, several original cards and only one kind of card. Active cards must finish above the first grey comparison. Repeat after a move, filtering, comparison toggle and refresh. Preview must take no lock.
 
+4. Start blank. Import a Classic 4.3 file with reversed staff, new forms and a group shared across levels. Check both grids before saving and again after reopening. An unused published group must stay absent. On an older independent plan, add a verified aSc source for the date. Check display order without changing source links, weekly calculations, plan version, lessons or staff.
+
 ## Missing relief inputs · 2 January 2027 SGT
 
 1. Import a synthetic baseline with no authorised working periods and blank weekly R. Check availability must identify both counts. Teaching gaps alone are insufficient. Confirm a verified zero never appears as missing.
@@ -729,3 +731,8 @@ Check a January and February date and the previous December. Files must sort by 
 Run [daily upload tests](tests/roster-daily-drive.test.mjs) against the in memory Roster and simulated provider. Interleave two administrator tabs and a second publication. Lose both create and update responses. Expect one create, one extension, one file identifier and two verified publication receipts. A changed file, missing validator, wrong reader group or public permission must stop an update. A provider refusal and a lost response need separate tests. Confirm the independent report and private backup checks.
 
 Before enabling this path, verify membership, folder and file access and conditional replacement with a fictional file in an isolated Shared Drive. Verify the provider returns a strong tag and refuses a stale update. No successful synthetic check establishes live Drive support or permission. Leave the group unset until these checks pass.
+### Working periods by approved schedule
+
+Use a synthetic active baseline with 96 people in imported order, 37 positive and 59 zero R values. Reverse the input. Preserve existing hours, unknown hours, weekly R, the second date and all IDs. Confirmed NONE remains distinct from an unanswered row. P0 is a real period. Dated approvals must never copy to a new date. Reject duplicate IDs, overlapping periods, inactive or excluded staff, role changes, unknown IDs, wrong names, groups, date, bells, Roster revision and Deploy edition. Reject a mixed save or closed day without a partial write.
+
+At phone width use Staff to enter one restricted range, correct it, filter to another teacher, confirm a day off and review both changes. Confirm once and reload. Exercise the dated Excel template including a formula, a stale row, an overlapping typed entry and a changed publication between review and Save. Keep individual corrections possible. The fixtures do not establish live hours or school approval.

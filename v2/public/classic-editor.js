@@ -144,8 +144,10 @@ export function editor(options) {
     const container=doc.querySelector('main');
     controls=markerControls(ready,model);
     ui.render({container,files,controls,checkWorkload,checkEdit,draft,leave,status:()=>{},
-      displayRows(type,rows) {
-        return (type==='teacher' ? teacherRows : classViewRows)(rows,ready().rowOrder);
+      displayRows(type,rows,tiles) {
+        const order=ready().rowOrder;
+        return type==='teacher' ? teacherRows(rows,order) :
+          classViewRows(rows,order,new Set(tiles.map(tile=>tile.group)));
       },
       hasPlanningNotes() {
         const sheet=options.pending()?.worksheet ?? ready().worksheet;

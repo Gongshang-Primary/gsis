@@ -950,7 +950,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         ...(body.previewSource ? {retainedVersion:state.version} : {}),
         canEdit:false,canApply:false,canConfirm:false,uploadedWeek:upload.stamp.week,
         staff:grid.staff,lessons:grid.lessons,emptyClasses:grid.emptyClasses,formLevels:grid.formLevels,
-        rowOrder:plannerOrder(sql,grid),
+        rowOrder:plannerOrder(sql,grid,{weekBasis:upload.stamp}),
         schoolPeriodStarts:output.schoolPeriodStarts};
     }
   }
@@ -1178,7 +1178,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     if (output.startLinksVerified)
       output.initialClasses=[...(initial.customClasses || []),...(initial.emptyClasses || [])];
   }
-  output.rowOrder=plannerOrder(sql,plan,initial);
+  output.rowOrder=plannerOrder(sql,plan,initial,date,!!initial && output.canEdit && lock?.owner===user.email);
   Object.assign(output,visible,{
     lock:lock ? {owner:lock.owner,expiresAt:lock.expiresAt} : null,
     name,canViewPast:past,

@@ -258,6 +258,8 @@ Reopening a saved draft keeps the same checks. If a grid move changes a duty, re
 
 Expand **Active lessons** during review or in Plan management after reopening. Teacher POV counts one active card per teacher and period. Class POV repeats each card for every listed form class. Both counts exclude breaks, grey originals, extra TG views and the Card Pit.
 
+An independent plan without a linked baseline uses the aSc teacher sequence for that date when available. This affects display only. It cannot create a weekly workload link or change the starting comparison. If the source is unavailable, the saved plan sequence remains. When importing a Classic file, review the added forms and teaching groups on the grids before saving.
+
 Teacher rows use the saved aSc order. Unmatched teachers retain their plan order at the end. Classes and teaching groups follow the published Deploy Info list, level by level. Each level lists forms in school order followed by its teaching groups. A shared group can appear under each relevant level. Only rows represented in the plan or its comparison are shown. A TG row displays the original cards without becoming a new form, recess or class drop target. If an ordering source is unavailable, retain the dated rows.
 
 In each period show all active cards first and all grey comparisons below. With no active lesson, retain the original alone. The comparison uses the same saved starting cards after edits, Undo, refresh and reopening.
@@ -305,3 +307,10 @@ A retained choice keeps its original run. Counts cover recorded checks at select
 Configure the verified staff group as reader. The daily log uses a separate folder from the published relief report. A domain reader alone is insufficient. Do not grant public access. An administrator must connect Drive in Roster. The browser checks the folder and saves a reservation for the date before writing. It checks the resulting file and records a receipt for each publication it contains. Earlier individual receipts do not change.
 
 A later release can extend only the exact earlier text. An independent edit, unexpected access or missing file version stops the update. After a lost response, use Retry pending with an administrator tab connected. If the bytes already match, the tab records the pending receipts. If replacement is unresolved, verify the remote version and contents with the administrator. Do not delete the reservation, force a second upload or replace an earlier file manually. Closing the tab stops retries. Hiding a date does not revoke downloaded or shared copies.
+### Dated working periods
+
+In Staff, the administrator or officer for a verified school day can choose Review working periods. Enter only the approved periods for that date. A free timetable slot, a full time group and a positive R balance are insufficient evidence. Enter 0 for P0, NONE for a confirmed day off or leave an unknown schedule empty. Check period exclusions against the dated policy. Preserve existing entries. Use the individual editor for authorised corrections.
+
+For several entries download a fresh template. Fill only Approved periods and keep the file inside approved school storage. Load it in the same review. Check all staff in Preview periods including any hidden by search, verify exceptions, confirm once and reload Staff. If Roster, Deploy or school bells changed, review against the current records. The server matches stable staff IDs and rejects the entire change if any row fails. A confirmed schedule applies only to that date. It does not copy forward, set R, grant relief eligibility by itself, publish or notify.
+
+Apply R separately for each date after earlier days are final. It subtracts earlier published relief in that week. The engine counts assignments on the working date. Review later openings again after correcting an earlier publication.

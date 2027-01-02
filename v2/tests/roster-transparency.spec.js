@@ -237,3 +237,94 @@ test('Saved day rules and the same publication reference survive an earlier hidd
   await expect(page.getByLabel('Publication',{exact:true}).locator('option:checked')).toHaveText(label);
   expect(errors).toEqual([]);
 });
+function blankStaff({data}) {
+  Object.assign(data.days[monday],{
+    staff:[0,1].map(i=>({name:'Private marker'+i,id:'contact'+i,baseline:true,group:'EO',quota:i?'0':'4',available:''})),
+    lessons:[{id:'one',className:'1T',subject:'Math',teachers:['contact1'],periods:'3'}],
+  });
+}
+
+test('phone working periods review retains hidden entries, handles restricted hours and keeps zero R',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const writes=[];
+  const {errors}=await open(page,admin,'Staff',{history:false,configure:blankStaff,onSave:body=>writes.push(body)});
+  await page.getByRole('button',{name:'Review working periods'}).click();
+  const edit=page.getByRole('dialog',{name:/Working periods/});
+  const first=page.getByLabel('Approved periods for Private marker0');
+  await first.fill('1-3');
+  await edit.getByText('Preview periods').click();
+  await expect(edit.getByRole('alert')).toContainText('restricted periods P2');
+  await first.fill('1,3-4');
+  await edit.getByRole('searchbox').fill('marker1');
+  await expect(first).toBeHidden();
+  await page.getByLabel('Approved periods for Private marker1').fill('none');
+  await expect(edit).toContainText('1 shown · 2 entered');
+  expect(await edit.evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThanOrEqual(1);
+  await edit.getByText('Preview periods').click();
+  const confirm=page.getByRole('dialog',{name:/Confirm working periods/});
+  await expect(confirm).toContainText('1 working · 1 off duty · 0 unchanged');
+  await expect(confirm).toContainText('P1, P3, P4');
+  await confirm.getByText('Save working periods').click();
+  expect(writes).toHaveLength(0);
+  await confirm.getByRole('checkbox').check();
+  await confirm.getByText('Save working periods').click();
+  await expect(confirm).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(Object.keys(writes[0].data)).toEqual(['workingPeriods']);
+  await page.reload();
+  await expect(page.getByText('None confirmed',{exact:true})).toBeVisible();
+  await page.getByText('Review working periods').click();
+  await expect(edit).toContainText('0 blank schedules · 2 unchanged');
+  await edit.locator('summary').click();
+  await expect(edit.getByText('EO · R 0')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('Staff workbook binds to the date and staff edition, rejects formulas and never overwrites local edits',async({page})=>{
+  const writes=[];
+  let publish;
+  const {errors}=await open(page,admin,'Staff',{history:false,configure:f=>{blankStaff(f);publish=f.deploy;},onSave:body=>writes.push(body)});
+  await page.getByText('Review working periods').click();
+  const edit=page.getByRole('dialog',{name:/Working periods/});
+  const downloading=page.waitForEvent('download');
+  await edit.getByText('Download template').click();
+  const {default:ExcelJS}=await import('exceljs');
+  const book=new ExcelJS.Workbook();
+  await book.xlsx.readFile(await (await downloading).path());
+  const sheet=book.worksheets[0];
+  expect(sheet.getCell('G2').numFmt).toBe('@');
+  expect(sheet.getCell('A2').value).toBe(monday);
+  expect(sheet.getCell('C2').value).toBe('contact0');
+  const upload=async()=>edit.locator('input[type=file]').setInputFiles({name:'periods.xlsx',
+    mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await book.xlsx.writeBuffer())});
+  sheet.getCell('G2').value={formula:'3+1',result:4};
+  await upload();
+  await expect(edit.getByRole('alert')).toContainText('plain values');
+  sheet.getCell('G2').value='0,3-4';
+  sheet.getCell('A3').value=tuesday;
+  await upload();
+  await expect(edit.getByRole('alert')).toContainText('same Roster date');
+  sheet.getCell('A3').value=monday;
+  sheet.getCell('F3').value='9';
+  await upload();
+  await expect(edit.getByRole('alert')).toContainText('Roster revision changed');
+  sheet.getCell('F3').value='0';
+  const first=page.getByLabel('Approved periods for Private marker0');
+  await first.fill('5');
+  await upload();
+  await expect(edit.getByRole('alert')).toContainText('overlapping entries');
+  await expect(first).toHaveValue('5');
+  await first.clear();
+  await upload();
+  await expect(first).toHaveValue('0,3,4');
+  await edit.getByText('Preview periods').click();
+  const confirm=page.getByRole('dialog',{name:/Confirm working periods/});
+  publish();
+  await confirm.getByRole('checkbox').check();
+  await confirm.getByText('Save working periods').click();
+  await expect(confirm.getByRole('alert')).toContainText('Deploy changed');
+  expect(writes).toHaveLength(1);
+  await confirm.getByText('Back').click();
+  await expect(first).toHaveValue('0,3,4');
+  expect(errors).toEqual([]);
+});
