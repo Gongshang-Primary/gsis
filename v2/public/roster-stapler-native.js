@@ -1,6 +1,6 @@
 import {recessLevel,validFormLevels} from './stapler-cohorts.js';
 import {plannerClassNames as classNames,membership,plannerClassMap,plannerScope,validMembership,combinedLabelLimit,lessonTextLimit,classListLimit} from './roster-membership.js';
-import {recessClassKeys} from './roster-rules.js';
+import {recessClassKeys,recessFormKey} from './roster-rules.js';
 import {legacyClassKey,validClasses} from './stapler-classes.js';
 // v0.9.9y shared/roster-stapler.js uses schema 1. Its recovery file wraps
 // the current plan in schema 2 alongside private data and pending actions.
@@ -321,6 +321,34 @@ function restoreRecess(t,plan,classes,index) {
     defaultPeriods:t.v2DefaultPeriods ?? original.join(','),suspended:false,...(pit ? {pit:true} : {})};
 }
 
+// A comma in an old offline label can also be part of one name. A lesson
+// cannot establish its own forms. Require both dated catalogues to agree.
+function sharedOfflineClasses(lessons,day,{emptyClasses=[],formLevels,customClasses=[]}) {
+  const shared=lessons.filter(row=>membership(row)[0].includes(','));
+  if (!shared.length) return;
+  const issue='Resolve ambiguous class names in the offline file. Each class needs a matching form and level in this dated plan.';
+  check(Array.isArray(day.formClasses) && day.formClasses.length<=500 &&
+    validFormLevels(formLevels,customClasses) && validClasses([...emptyClasses,...customClasses],1000),issue);
+  const source=day.formClasses.map(form=>{
+    check(form && !form.adhoc && form.traditional!==false &&
+      (!form.name || !form.className || form.name===form.className),issue);
+    return {name:form.name || form.className,level:form.level};
+  });
+  const distinct=forms=>new Set(forms.map(f=>recessFormKey(f.name))).size===forms.length;
+  check(validFormLevels(source) && distinct(source) && distinct(formLevels),issue);
+  const levels=forms=>new Map(forms.map(f=>[legacyClassKey(f.name),f.level]));
+  const incoming=levels(source), current=levels(formLevels);
+  const regular=new Set(emptyClasses.map(legacyClassKey));
+  for (const row of shared) {
+    const names=classNames(row);
+    check(validMembership(row) && !/[;/]/.test(membership(row)[0]) && validClasses(names) &&
+      names.every(name=>{
+        const id=legacyClassKey(name);
+        return regular.has(id) && current.has(id) && current.get(id)===incoming.get(id);
+      }),issue);
+  }
+}
+
 // A V2 offline file may contain several dates, names, balances and reports.
 // Select the requested date only and regenerate lesson IDs before preview.
 function restoreOffline(payload,options) {
@@ -348,8 +376,7 @@ function restoreOffline(payload,options) {
     teachers:row.teachers.map(resolve),suspended:row.suspended===true,
   }));
   validateRows(lessons,staff,Math.min(17,planCount(starts)));
-  check(!lessons.some(l=>membership(l)[0].includes(',')),
-    'The offline class field contains a comma. Resolve ambiguous class names in the source before importing.');
+  sharedOfflineClasses(lessons,day,options);
   const warnings=['Only the V2 timetable for '+date+' transfers. Other dates, absences, notes, balances, settings and operational decisions stay in the file.'];
   const absent=new Set(), relief=[];
   for (const {staffId,periods} of state.absences) if (teacherIds.has(staffId))

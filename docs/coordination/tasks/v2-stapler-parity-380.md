@@ -91,3 +91,7 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 ## 2 January 2027 · Class POV and urgent Contacts release
 
 Model: Codex. PR 446 to 449 held. Class POV bulk fixture lacked the callback used on exact Undo. Verify the original tiles, clean state and full Redo against the real bridge. Keep Contacts PR 450 from version 214 in every new package. The earlier uploads 212 and 213 must not be promoted. Legacy Roster remains official.
+
+## 2 January 2027 · Shared class offline transfer
+
+Model: Codex. Verified a V2 offline date with two registered forms and one group. Only matching explicit form catalogues can unlock this transfer. See [acceptance cases](../../../v2/ROSTER-ACCEPTANCE.md) and [the task](v2-stapler-offline-classes-452.md). School data unchanged.
