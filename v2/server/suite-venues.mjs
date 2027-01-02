@@ -59,11 +59,10 @@ export function view(data, user, { powerUsers = [] } = {}) {
 }
 
 function validateRooms(rooms, priorRooms, powerUsers, deployedIds) {
-  // The server has already projected all live and historical rooms.
-  // An older directory must not become unsaveable after a new edition.
-  if (deployedIds && Array.isArray(rooms))
-    check(rooms.length <= priorRooms.size, 'Only Deploy can add rooms. Refresh the published register.');
-  const byId = list(rooms, deployedIds ? priorRooms.size : 500),
+  // Initial catalogue validation can include a legacy workbook alongside
+  // the Deploy inventory. Subsequent saves must accommodate all retained
+  // history. checkRegister enforces exact membership on every Venues save.
+  const byId = list(rooms, deployedIds ? Math.max(priorRooms.size, deployedIds.length + 500) : 500),
     live = new Set(deployedIds),
     names = new Set();
   for (const r of rooms) {
