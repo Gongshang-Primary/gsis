@@ -78,13 +78,22 @@ function charges(day, before, review) {
   const totals = new Map();
   if (!review && before?.assignments === day.assignments) return totals;
   const prior = new Map((before?.assignments || []).filter(a=>a.charge !== 0).map(a=>[a.demandId,a.staffId]));
-  const changed = new Set();
+  const changed = new Set(), manual = new Map();
+  const saved = new Map((before?.assignments || []).map(a=>[a.demandId,a]));
   for (const a of day.assignments || []) {
     if (a.charge === 0) continue;
     if (prior.get(a.demandId) !== a.staffId) changed.add(a.staffId);
+    if (review && a.origin==='smc' && a.manualReceiptId &&
+        saved.get(a.demandId)?.manualReceiptId===a.manualReceiptId && prior.get(a.demandId)===a.staffId)
+      manual.set(a.staffId,(manual.get(a.staffId) || 0)+1);
     totals.set(a.staffId,(totals.get(a.staffId) || 0) + 1);
   }
-  if (!review) for (const id of totals.keys()) if (!changed.has(id)) totals.delete(id);
+  // Count every commitment against new proposals. Merely publishing or
+  // retaining an officer's completed exception must not undo that decision.
+  for (const [id,count] of totals) if (!changed.has(id)) {
+    if (!review || count===manual.get(id)) totals.delete(id);
+    else if (manual.has(id)) totals.set(id,count-manual.get(id));
+  }
   return totals;
 }
 

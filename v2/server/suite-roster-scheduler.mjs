@@ -59,7 +59,7 @@ export function runScheduledDraft(sql, now = Date.now()) {
   // A new report can reopen a formerly full draft between morning slots.
   const resolved = new Set([...state.assignments.filter(a =>
     a.origin !== 'automatic' || a.protected || started.has(a.period) ||
-    !reportedConflict(day,a.staffId,a.period)).map(a=>a.demandId), ...state.manualNoCover]);
+    !reportedConflict(day,a.staffId,a.period)).map(a=>a.demandId), ...state.manualNoCover,...(state.manualBlank || [])]);
   if (label !== '06:29' && state.demands.every(d=>resolved.has(d.id))) return receipt('no gaps');
   const caps = state.demands.length ? scheduledCaps(sql,day) : {};
   const result = state.demands.length

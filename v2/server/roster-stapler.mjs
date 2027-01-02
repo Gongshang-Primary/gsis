@@ -274,7 +274,7 @@ function blocked(sql,data,date,now) {
   if (day.verified===false) return 'Verify the school calendar and dated timetable before applying this plan.';
   if (Object.hasOwn(data.published || {},date) || data.archive?.some(r=>r.date===date))
     return 'This date already has a publication.';
-  if (day.assignments.length || day.manualNoCover?.length || day.peerReservations?.length ||
+  if (day.assignments.length || day.manualNoCover?.length || day.manualBlank?.length || day.peerReservations?.length ||
       data.exchange?.requests?.some(r=>r.date===date && ['pending','accepted'].includes(r.status)) ||
       data.exchange?.notes?.some(r=>r.date===date))
     return 'Resolve existing cover, peer requests or instructions first.';

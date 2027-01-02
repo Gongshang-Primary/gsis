@@ -58,7 +58,7 @@ const categories = {
   assignments:'Published assignments', history:'Publication history', other:'Other Roster records',
   absences:'Absence records', receipts:'Report receipts', released:'Released timetables',
   imports:'Baseline imports', patterns:'Weekly patterns', stapler:'STAPLER revisions',
-  edits:'Allocation edits', arrangements:'Colleague arrangements', opening:'Opening history',
+  edits:'Allocation edits', manual:'Manual decision receipts', arrangements:'Colleague arrangements', opening:'Opening history',
   personal:'Personal timetable links', logs:'Allocation logs', daily:'Daily reports',
 };
 

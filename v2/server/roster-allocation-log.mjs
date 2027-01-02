@@ -1,5 +1,6 @@
 // The browser can propose a cover, never the editor identity or decision history.
 // These records share the roster revision transaction but stay out of submitted data.
+import { Problem } from './classes.mjs';
 import { contacts } from './wa-directory.mjs';
 import { publicationTimes, readInterval } from './roster-duty-times.mjs';
 import { display, periods, schedule } from '../public/suite-roster-policy.js';
@@ -13,6 +14,7 @@ export function setupAllocationLogs(sql) {
 const clean = (value) => String(value || '').replace(/\S+@\S+/g, '[redacted]').replace(/[\x00-\x1f]/g, ' ');
 function byDemand(day) {
   const result = new Map(day?.assignments.map(a => [a.demandId,a]) || []);
+  for (const id of day?.manualBlank || []) result.set(id,{origin:'Manual blank'});
   for (const id of day?.manualNoCover || []) result.set(id, {origin:'No relief',overrideReason:day.noCoverReasons?.[id]});
   return result;
 }
@@ -72,6 +74,33 @@ function captureRun(sql, day, run, revision, actor, previous) {
   }
 }
 
+// A completed cell has one actor and one immutable receipt. Its private
+// accounting belongs to reviewers. The staff copy shows the final choice.
+export function recordManualCell(sql,day,demand,receipt) {
+  const {actor,revision,at,before,after,accounting,id,action}=receipt;
+  const label={assign:'Assigned',reassign:'Reassigned',combine:'Combined lesson',
+    clear:'Cleared and held',skip:'No relief',resume:'Returned to Auto'}[action];
+  const heading=label+' by '+actor+signed(revision,at);
+  const name=choice=>['No relief','Manual blank'].includes(choice?.origin) ? choice.origin :
+    cover(day,choice)+(choice ? ' ('+choice.origin+(choice.charge===0 ? ', combined' : '')+')' : '');
+  const facts=accounting.map(({staffId,before:b,after:a,warnings})=>{
+    const measure=(title,key)=>title+' '+(b[key] ?? 'unverified')+' → '+(a[key] ?? 'unverified')+
+      (a.limits[key]!=null ? ' (limit '+a.limits[key]+')' : '');
+    return [cover(day,{staffId}),measure('R','remaining'),measure('Relief','relief'),
+      measure('Daily total','total'),measure('Consecutive','consecutive'),
+      ...(a.limits.weekly!=null ? [measure('Weekly','weekly')] : []),...warnings].join(' · ');
+  });
+  const transition=name(before)+' → '+name(after);
+  const change=[transition,...facts,'Receipt '+id].join(' | ');
+  const text=heading+' | '+name(after);
+  const labelText=lesson({period:demand.period,className:demand.classId,subject:demand.subject,venue:demand.venueId});
+  sql.exec('INSERT INTO roster_edits VALUES(?,?,?,?)',day.date,demand.id,revision,
+    JSON.stringify({tracked:true,heading,change,text,lesson:labelText,
+      ...(before?.origin==='automatic' && {replaces:before.staffId,transition}),
+      ...(after?.staffId && {assignedBy:actor,provider:after.staffId})}));
+  return {revision,heading,rows:[{id:demand.id,lesson:labelText,text:change}]};
+}
+
 export function recordScheduledAllocation(sql, day, report, revision, now, previous) {
   setupAllocationLogs(sql);
   captureRun(sql, day, report, revision, 'Scheduler' + signed(revision, now), previous);
@@ -110,6 +139,8 @@ function captureEdits(sql, before, data, actor, revision, command, email, stamp)
       const reset = was.has(id) && was.get(id).key !== now.get(id)?.key;
       const unchanged = a?.staffId === b?.staffId && a?.origin === b?.origin &&
         a?.charge === b?.charge && a?.overrideReason === b?.overrideReason;
+      if (reset && a?.manualReceiptId && a.manualReceiptId===b?.manualReceiptId)
+        throw new Problem('Clear the manual cover before changing this lesson. Review and assign the revised lesson separately.',409);
       if (unchanged && !reset) continue;
       const action = release ? 'Draft cover released' : unchanged ? 'Lesson changed' : peer ? 'Peer exchange' :
         b?.charge === 0 ? 'Combined lesson' : 'Manual override';
@@ -156,7 +187,7 @@ function explain(sql, data, record) {
       if (edit.text) {
         const replaces = edit.replaces && edit.replaces === selected.get(demand)?.staffId;
         if (!replaces) selected.delete(demand);
-        edits.set(demand,{ text:replaces ? edit.heading + ' | ' + edit.change : edit.text,
+        edits.set(demand,{ text:replaces ? edit.heading + ' | ' + (edit.transition ?? edit.change) : edit.text,
           assignedBy:edit.assignedBy, provider:edit.provider });
       }
     }

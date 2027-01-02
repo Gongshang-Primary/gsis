@@ -16,7 +16,7 @@ const at=(day,time)=>Date.parse(day+'T'+time+':00+08:00');
 
 // Only publication and contact records are seeded. Import, Apply R, absence,
 // approval, automatic allocation and publication all use the Suite contract.
-export function defaultSchool(t,{employment='',required=2,busy=3,listed=true,stapler=false}={}) {
+export function defaultSchool(t,{employment='',required=2,busy=3,listed=true,stapler=false,weeklyCap}={}) {
   t.mock.timers.enable({apis:['Date'],now:at(sunday,'15:50')});
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
@@ -32,6 +32,7 @@ export function defaultSchool(t,{employment='',required=2,busy=3,listed=true,sta
     teachers:['A','B'].map((id,i)=>({id,staffId:'staff'+id,status:'Deploy',ttbName:'Teacher '+id,
       employmentIds:i && employment ? 'special' : ''})),
     groups:employment ? [{id:'special',short:employment,employment:true}] : [],
+    ...(weeklyCap!=null && {offloads:[{targets:'g:special',rate:'',cap:String(weeklyCap)}]}),
     subjects:[{id:'EL',short:'EL'}],loads:[{level:'P1',EL:'10'}],
     ip:{assignments:['A','B'].map(id=>({rowId:'1'+id,teacherId:id,level:'P1',subjectId:'EL'}))},
   };

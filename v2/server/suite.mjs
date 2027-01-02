@@ -1,4 +1,5 @@
 import { checkDecision, decisionReceipt, visibleAction } from './roster-decision.mjs';
+import { manualCommit } from './roster-manual.mjs';
 import {inReview,validReview} from '../public/roster-review-scope.js';
 import { instructionReview } from './roster-instruction-review.mjs';
 import {arrangementPreview} from './roster-arrangements.mjs';
@@ -406,6 +407,8 @@ export class Suite {
     if (handler === equipment) throw new Problem('Use the equipment database.', 400);
     const [doc] = this.sql.exec('SELECT revision,data FROM suite_documents WHERE module=?', key);
     const revision = doc?.revision || 0;
+    if (app==='roster' && action==='save' && Object.hasOwn(body?.data || {},'manualCell'))
+      return manualCommit(this.sql,user,body,revision);
     if (reviewDate && action==='review') return rosterStart(this.sql,user,revision,reviewDate,reviewUntil);
     if (app === 'roster' && action === 'start' && !body)
       return rosterStart(this.sql,user,revision);
@@ -798,7 +801,12 @@ export async function suiteRequest(school, request, identity, app, action) {
       result.helperSetup = true;
       result.helperClientId = helperClientId(school.env);
     }
-    if (app === 'roster' && ((action === 'save' && !result.openingReplay) || (action === 'report' && result[reportAudience]))) {
+    if (app==='roster' && action==='save' && body?.data?.manualCell) {
+      if (result.manualReceipt && !result.replay) {
+        try { school.rosterChanged?.(result.revision); }
+        catch { result.warning='Refresh to check live changes.'; }
+      }
+    } else if (app === 'roster' && ((action === 'save' && !result.openingReplay) || (action === 'report' && result[reportAudience]))) {
       // The commit has already succeeded. Background work cannot undo it.
       const warnings=[];
       try { school.rosterChanged?.(result.revision,result[reportAudience]); }

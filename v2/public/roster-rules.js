@@ -157,7 +157,7 @@ export function recessForms(day) {
 // saved decision, including two legacy decisions for different spellings.
 function recessDecisions(day) {
   const saved = new Map();
-  for (const id of [...(day.assignments || []).map(a=>a.demandId), ...(day.manualNoCover || [])]) {
+  for (const id of [...(day.assignments || []).map(a=>a.demandId), ...(day.manualNoCover || []),...(day.manualBlank || [])]) {
     const match = /^recess:([a-z0-9]{1,60}):(\d+)$/.exec(id);
     if (!match) continue;
     const key = 'recess:' + recessFormKey(match[1]) + ':' + match[2];
@@ -598,7 +598,7 @@ function reviewRecessEdit(row, next, days, published, starts, save) {
       const kept = retained.has(slot.id), staff = assigned.get(slot.id);
       const skipped = day.manualNoCover?.includes(slot.id);
       const supervisor = day.staff?.find(p=>p.id===staff)?.name;
-      const status = skipped ? 'No relief' : supervisor || (staff ? 'Assigned' : 'Unfilled');
+      const status = skipped ? 'No relief' : day.manualBlank?.includes(slot.id) ? 'Manual blank' : supervisor || (staff ? 'Assigned' : 'Unfilled');
       const conflict = !kept && (staff || skipped);
       if (conflict) blocked = true;
       const result = !previous.has(slot.id) ? (shared.has(slot.id) ? 'Already in another plan' : 'Added') :

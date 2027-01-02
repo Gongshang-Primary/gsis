@@ -498,7 +498,7 @@ export function classView(ui, rows, open) {
     cells.get(row.period).push(row);
   }
   const content = row => [row.subject, row.venue, (row.absent ? row.absent + ' → ' : '') +
-    (row.origin === 'No relief' ? 'No relief' : row.cover || 'Open') +
+    (['Manual blank','No relief'].includes(row.origin) ? row.origin : row.cover || 'Open') +
     (row.charge === 0 ? ' · Combined' : '')].filter(Boolean).join(' · ');
   const columns = [...slots].sort((a,b) => a - b).map(period => [
     'p' + period, 'P' + period, entry => {
