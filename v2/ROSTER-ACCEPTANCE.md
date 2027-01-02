@@ -1,5 +1,11 @@
 # Roster release acceptance
 
+## Review recess changes · 2 January 2027 SGT
+
+1. In [Recess Regression](tests/roster-recess.spec.js), extend a plan from a day with a moved STAPLER break across a closure into a baseline day. The final review must show each date, the source of the break and all added duties.
+2. Switch from a moved P8 break to fixed P6. Check the removed and added duties together. A second plan covering the same class and period must not appear as an extra duty. Cancelling preserves the draft.
+3. Check that removing a duty with an assigned supervisor or No relief still blocks the save. Earlier publications stay unchanged.
+
 ## Teaching group names across dates · 2 January 2027 SGT
 
 1. In [Custom Notifications](tests/roster-notices.spec.js), preview Blue in 4A and 5B on one day, BLUE in 6C on another day and a standalone Blue group. A shared row also includes 4C in Red. The scope must exclude 4C. The counts cover only the selected date.
