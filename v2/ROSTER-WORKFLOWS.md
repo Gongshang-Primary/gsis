@@ -406,3 +406,10 @@ A staged reservation alone cannot begin a write. Roster checks the current revis
 2. Check the family and group decision in Assign Relief. By default Chinese and Malay require relief. Tamil does not. An explicit rule for a compatible teaching group takes precedence over its assigned family. A class label alone cannot establish group membership. A broad language lesson without a unique compatible group gets no language preference.
 3. Auto, Fill and scheduled runs skip exempt lessons. A shared duty saved for several classes retains its original scope. A new duty can cover just the required classes. Check the subject decision in the run record and the status in the workbook.
 4. Teaching support and school operations roles stay outside classroom relief. Check any matching typed ad hoc name privately with Contacts. A name is never a staff link.
+### Edit subject rules
+
+Administrators can open Assign Relief, Settings, System rules, Subject families and teaching groups. Review the date. Add or edit a family and enter comma separated codes. Remove references from exceptions before deleting a family.
+
+Expand Teaching group exceptions and inspect the source. Select Use published teaching groups to review the current Deploy edition. Search by subject or group name. Choose a family independently of the relief rule. A group decision wins over an inherited default. Set both choices to Inherit to remove an exception. A group with no unique subject needs review in Deploy. Missing groups can be removed here.
+
+Check the scope for new dates and Save changes. If Deploy changed, refresh and review again. Reopen the date and verify the rule on a lesson. Existing dates keep their reviewed catalogue. Published duties do not change when rules are edited.

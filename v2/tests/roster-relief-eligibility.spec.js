@@ -85,3 +85,86 @@ test('A family exemption explains the rule and keeps the manual candidate list o
   expect(read().days[date].assignments).toEqual([]);
   expect(errors).toEqual([]);
 });
+for(const width of [360,1280]) test('System rules review and retain the correct teaching group exception at '+width,async({page})=>{
+  await page.setViewportSize({width,height:800});
+  const {read,sql,errors,goto}=await open(page,null,'Staff');
+  const [old]=sql.exec('SELECT data FROM publications ORDER BY rowid DESC LIMIT 1');
+  const plan={...JSON.parse(old.data),subjects:[{id:'tl',short:'TL',name:'Tamil'}],
+    ip:{rows:[{id:'one',level:'P1',subjectId:'tl',name:'Jasmine 1'},{id:'two',level:'P2',subjectId:'tl',name:'Jasmine 2'}]}};
+  sql.exec('INSERT INTO publications VALUES(?)',JSON.stringify(plan));
+  const data=read();
+  data.days[date].lessons[0].subject='MTL';
+  data.days[date].lessons[0].className='1A · Jasmine 1';
+  writeRoster(sql,data);
+  await goto('assignRelief');
+  await page.reload();
+  const dialog=page.getByRole('dialog',{name:/System config/});
+  async function show() {
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await dialog.getByRole('button',{name:'System rules'}).click();
+    const details=dialog.locator('.roster-subject-settings details');
+    if(!await details.evaluate(d=>d.open)) await details.locator('summary').click();
+    return details;
+  }
+  const details=await show();
+  await expect(dialog.getByText('Teaching group exceptions',{exact:false}).first()).toBeVisible();
+  await details.getByRole('button',{name:'Use published teaching groups'}).click();
+  const filter=details.getByLabel('Find a teaching group');
+  await filter.fill('jasmine 1');
+  await expect(details.locator('section')).toHaveCount(1);
+  await expect(details.locator('section')).toContainText('Tamil · No relief required');
+  await details.getByLabel('Relief for Jasmine 1').selectOption('yes');
+  await expect(details.locator('section')).toContainText('Tamil · Relief required');
+  await details.getByLabel('Family for Jasmine 1').selectOption('malay');
+  await details.getByLabel('Exceptions only').check();
+  await filter.fill('');
+  await expect(details.locator('section')).toHaveCount(1);
+  await expect(dialog.getByRole('button',{name:'Remove family'}).nth(1)).toBeDisabled();
+  const codes=dialog.getByLabel('Subject codes').first();
+  await codes.fill('CL, TL');
+  await expect(dialog.locator('.roster-subject-settings .error')).toContainText('only one family');
+  const save=dialog.getByRole('button',{name:'Save changes'});
+  await save.click();
+  await expect(dialog).toBeVisible();
+  await codes.fill('CL, HCL, FCL');
+  await expect.poll(()=>dialog.evaluate(d=>d.scrollWidth-d.clientWidth)).toBeLessThanOrEqual(1);
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().days[date].policy.teachingGroupOverrides).toEqual([{groupId:'one',reliefRequired:true,familyId:'malay'}]);
+  await page.reload();
+  await show();
+  await expect(details.getByLabel('Relief for Jasmine 1')).toHaveValue('yes');
+  await expect(details.getByLabel('Family for Jasmine 1')).toHaveValue('malay');
+  await details.getByLabel('Relief for Jasmine 1').selectOption('');
+  await details.getByLabel('Family for Jasmine 1').selectOption('');
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(read().days[date].policy.teachingGroupOverrides).toEqual([]);
+  expect(errors).toEqual([]);
+});
+test('Subject families persist without a Deploy catalogue and deleting one leaves the rest intact',async({page})=>{
+  const {errors,read}=await open(page,null);
+  const d=page.getByRole('dialog',{name:/System config/});
+  async function edit() {
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await d.getByRole('button',{name:'System rules'}).click();
+  }
+  await edit();
+  await d.getByRole('button',{name:'Add subject family'}).click();
+  const family=d.locator('fieldset.roster-subject-row').last();
+  await family.getByLabel('Family name').fill('Creative arts');
+  await family.getByLabel('Subject codes').fill('art, MUSIC');
+  await family.getByLabel('Default relief').selectOption('no');
+  const save=d.getByRole('button',{name:'Save changes'});
+  await save.click();
+  await expect(d).toHaveCount(0);
+  expect(read().policy.subjectFamilies.at(-1)).toMatchObject({name:'Creative arts',subjects:['ART','MUSIC'],reliefRequired:false});
+  await page.reload();
+  await edit();
+  await expect(family.getByLabel('Family name')).toHaveValue('Creative arts');
+  await family.getByRole('button',{name:'Remove family'}).click();
+  await save.click();
+  await expect(d).toHaveCount(0);
+  expect(read().policy.subjectFamilies.map(f=>f.name)).toEqual(['Chinese','Malay','Tamil']);
+  expect(errors).toEqual([]);
+});

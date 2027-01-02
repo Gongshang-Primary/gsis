@@ -266,8 +266,13 @@ export function view(data, user) {
     ...(data.policy ? { policy: data.policy } : {}),
     ...(data.quotaSettings ? { quotaSettings: data.quotaSettings } : {}),
   };
-  if (user.role === 'user' && !Object.keys(data.onDuty || {}).some(onDuty))
+  if (user.role === 'user' && !Object.keys(data.onDuty || {}).some(onDuty)) {
+    if (settings.policy) {
+      const {teachingGroupEdition,teachingGroupOverrides,teachingGroups,...rules}=settings.policy;
+      settings.policy=rules;
+    }
     return { published, requests, ...settings };
+  }
   const datedMap = (source) =>
     Object.fromEntries(Object.entries(source || {}).filter(([date]) => onDuty(date)));
   return {

@@ -819,3 +819,6 @@ Use a synthetic mobile only. In the original editor, check an exact name, a simi
 ### Subject family decisions
 
 Run the subject and eligibility suites with synthetic classes. Match Classic on a broad language lesson, classless group, incompatible group, ambiguous label, removed family and explicit required exception. Check that a manual choice is still possible. Under limited capacity verify that Auto, Fill and the scheduler use the slot for the outstanding lesson. Check mixed shared duties after saving with the exempt colleague present and absent. Check the status, R charge, teacher and class exports. Include an excluded role and a typed name that collides with the private directory. No real assignments or publication.
+### Review teaching group settings
+
+Run the teaching group service suite and relief eligibility browser checks at 360 and 1280 pixels. Check family creation, code normalization, duplicate rejection, linked removal, search, exception counts, both inheritance selectors and reload. A different publication, including a reissue, must block a stale group update. A staff view must omit the school group catalogue. Verify that an unrelated absence edit retains the previous dated rules.

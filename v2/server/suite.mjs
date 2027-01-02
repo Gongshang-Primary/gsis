@@ -1,3 +1,4 @@
+import {teachingGroupSource,guardTeachingGroups} from './roster-teaching-groups.mjs';
 import { checkDecision, decisionReceipt, visibleAction } from './roster-decision.mjs';
 import { requireCellLock,committedCell,guardLockedDraft,guardAppliedCells } from './roster-cell-locks.mjs';
 import { manualCommit } from './roster-manual.mjs';
@@ -195,6 +196,7 @@ function rosterInputs(sql, state, user, profiles, brief=false) {
       ...inputs,
       weeklyGivenByDate,
       planName: plan?.name || '',
+      teachingGroupSource:teachingGroupSource(plan,revision),
       revision,
     },
     staff: inputs.staff.map(row => ({
@@ -587,6 +589,7 @@ export class Suite {
         throw new Problem(err.message);
       }
       if (app === 'roster') {
+        guardTeachingGroups(this.sql,previous,data);
         if (!Object.hasOwn(body.data,'dailyLogExport') &&
             JSON.stringify(data.allocationDaily)!==JSON.stringify(previous.allocationDaily))
           throw new Problem('Save daily log reservations and receipts separately.',409);
