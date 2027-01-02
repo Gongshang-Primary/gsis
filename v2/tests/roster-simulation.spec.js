@@ -103,6 +103,26 @@ for (const width of [1366,360]) test('Rehearse, compare and undo cover at '+widt
     await expect(action('Remove Teacher C')).toBeVisible();
     expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
     expect(calls).toEqual(Array(13).fill('/api/simulate'));
+    await action('Review simulated duty').click();
+    const manual=page.locator('.sim-manual');
+    await expect(manual).toContainText('Peer agreement Q1');
+    await expect(manual).toContainText('Teacher B · R 5 → 6');
+    await expect(manual).toContainText('After · R 4');
+    await expect(action('Simulate no relief')).toHaveCount(0);
+    expect(await page.locator('.sim-page').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await action('Simulate replacing Teacher B with Teacher C for P2').click();
+    await expect(decisions).toContainText('Teacher C');
+    await expect(page.getByText('Teacher B · R 5 → 6',{exact:true})).toBeVisible();
+    await expect(page.getByText('Teacher C · R 5 → 4',{exact:true})).toBeVisible();
+    await action('Review simulated duty').click();
+    await action('Simulate holding open').click();
+    await expect(decisions).toContainText('Manual blank');
+    await action('Undo last step').click();
+    await expect(decisions).toContainText('Teacher C');
+    await action('Undo last step').click();
+    await expect(decisions).toContainText('Accepted peer cover');
+    expect(calls).toEqual(Array(19).fill('/api/simulate'));
+    expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
     expect(errors).toEqual([]);
     expect(f.read()).toEqual(original);
   } finally {for (const fn of cleanup) fn();}

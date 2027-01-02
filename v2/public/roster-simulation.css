@@ -89,3 +89,10 @@
 .sim-page .sim-check input {width:18px;height:18px;min-height:18px;flex:none}
 .sim-page [data-sim-panel] .sim-fields {align-items:center}
 .sim-page [data-sim-panel] section {background:#f6f9fc}
+.sim-page section.sim-manual {
+  width:100%;
+  background:#f4f9fc;
+  border-left:4px solid #216893;
+}
+.sim-page .sim-manual select {width:min(100%,24rem)}
+.sim-page p > small {display:block;margin-top:4px}

@@ -31,7 +31,7 @@ export function captureSimulation(storage,user,body,revision,now) {
   const records=tables.has('suite_roster_data') ? noticeRoster(sql,date,date) : {};
   if (user.role!=='admin' && !(['user','power'].includes(user.role) && records.onDuty?.[date]?.includes(user.email)))
     throw new Problem('Choose a date you manage as Duty SMC.',403);
-  if (body.revision!==revision || (events.length && !snapshot)) throw stale();
+  if (body.revision!==revision || ((events.length || body.review!==undefined) && !snapshot)) throw stale();
   const saved=records.days?.[date];
   if (!saved || saved.date!==date || saved.verified===false || saved.schoolDay===false)
     throw new Problem('Choose a verified school day with a saved timetable.',409);
@@ -87,6 +87,6 @@ export function captureSimulation(storage,user,body,revision,now) {
     const digest=await crypto.subtle.digest('SHA-256',bytes);
     const key=btoa(String.fromCharCode(...new Uint8Array(digest)));
     if (snapshot!==undefined && snapshot!==key) throw stale();
-    return {simulation:true,...evidence,snapshot:key,capturedAt:now,...replay(input,events,body.actor)};
+    return {simulation:true,...evidence,snapshot:key,capturedAt:now,...replay(input,events,body.actor,body.review)};
   };
 }
