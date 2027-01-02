@@ -351,3 +351,9 @@ The date, teacher and period identify unavailable time. A partial clock interval
 2. Asking a colleague reserves the required periods and the colleague until the cutoff or the first lesson starts, whichever comes first. A suggestion in an absence report alone creates no hold. **Assign Relief** shows pending periods. Unfilled periods still count. Auto and Fill gaps leave them alone during the hold.
 3. After the cutoff a teacher may still ask or accept while the lesson is needed, unfilled and unstarted. The next valid assignment takes precedence. An earlier acceptance remains protected and counts towards R even below zero. Other eligibility, availability and employment checks still apply.
 4. A decline or withdrawal releases the hold immediately. A late reply cannot displace assigned cover. The meeting view shows released duties and ignores proposals and reservations.
+### Scope of a planning request
+
+1. Choose the date and sponsor. Request access to that plan. If the date has no plan, the approved teacher can start it. If someone else starts a plan first, request access again.
+2. Saving, confirming and renaming keep the same plan. Move, delete, restore, reset and recovery end earlier approvals and pending requests. A new approval reveals only the new plan history. Older work stays available to authorised managers.
+3. If the sponsor ceases to be both a Roster administrator and a duty officer for that day, the request expires. Returning to the role does not restore access. A teacher with independent management rights retains them.
+4. An older request with no recorded plan scope appears expired. Request fresh approval. No manager access or editing token transfers with approval.

@@ -7,7 +7,7 @@ import {arrangementPreview} from './roster-arrangements.mjs';
 import { rosterCalendar } from './roster-holidays.mjs';
 import { rosterMailConnected } from './roster-mail.mjs';
 import { rememberBaseline, listBaselines, reuseBaseline } from './roster-baselines.mjs';
-import { stapler, applyStapler, guardStapler, retireDutyRequests } from './roster-stapler.mjs';
+import { stapler, applyStapler, guardStapler, retireDutyRequests, retireMemberRequests } from './roster-stapler.mjs';
 import { dailyReport, captureDailyReport } from './roster-daily-report.mjs';
 import { saveTimetable, operationalTimetable, teacherPattern, dailyTimetable } from './roster-public-timetable.mjs';
 import { manageExternal } from './roster-external.mjs';
@@ -399,6 +399,7 @@ export class Suite {
     }
     if (action === 'members' && body) {
       const changed = directory.apply(email, body);
+      if (app==='roster') retireMemberRequests(this.sql,changed,email,Date.now(),body.operation==='remove');
       if (app === 'venues') updateOwnerAccess(this.sql, changed, email,
         body.operation !== 'remove' && body.role === 'power');
       return directory.read();
@@ -798,6 +799,7 @@ export async function suiteRequest(school, request, identity, app, action) {
       const encode=value=>new TextEncoder().encode(value);
       const secret=await crypto.subtle.importKey('raw',encode(sessionId),'HKDF',false,['deriveBits']);
       const context=[user.email,user.role,result.date];
+      if (result.planGrant) context.push(result.planGrant);
       const bits=await crypto.subtle.deriveBits({name:'HKDF',hash:'SHA-256',
         salt:encode('gsis.stapler.tab.v1'),info:encode(JSON.stringify(context))},secret,256);
       result.tabKey=btoa(String.fromCharCode(...new Uint8Array(bits)));

@@ -507,7 +507,9 @@ function access(host,state,user,call,dialog) {
     if (state.canSponsor && row.email !== user.email && (user.role === 'admin' || row.sponsor === user.email)) {
       const actions = row.status === 'pending' ? ['Approve','Reject'] : row.status === 'approved' ? ['Revoke'] : [];
       for (const label of actions) item.append(button(label,()=>{
-        const detail = label === 'Approve' ? 'This allows editing and confirmation for this date only.' :
+        const detail = label === 'Approve' ? (state.initialised ?
+          'Allow editing and confirmation of this plan only. Replacing, moving or resetting it ends access.' :
+          'Allow this teacher to start and confirm a plan for this date. If someone else starts it, a new request is needed.') :
           'This changes planning access for this date only.';
         const d=dialog(label+' access');
         d.add(el('p',row.email+' · '+state.date+'. '+detail));
@@ -1153,6 +1155,14 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
   function accept(result,action) {
     if (result?.date !== date || !Number.isSafeInteger(result.version) || !Number.isSafeInteger(result.revision))
       throw Error('Unexpected plan response.');
+    const scopeChanged=state && state.planGrant!==result.planGrant;
+    if (scopeChanged) {
+      closeClassic();
+      currentDialog?.close();
+      stopLock();
+      clearDraft();
+      recovery=undefined;
+    }
     if (action === 'acquire') {
       if (!result.token || !result.lock) throw Error('Editing lock was not verified.');
       token = result.token;
@@ -1235,7 +1245,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           return;
         }
         if (!mine() || result.lock?.owner!==actor || !(result.lock.expiresAt>Date.now())) return lostLock();
-        if (result.canApply!==state.canApply || !!clockChanged(result)!==!!clockChanged(state)) {
+        if (result.planGrant!==state.planGrant || result.canApply!==state.canApply || !!clockChanged(result)!==!!clockChanged(state)) {
           closeClassic();
           accept(result,action);
           draw();
@@ -1969,7 +1979,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
             ()=>call('revert',{...guarded(),targetVersion})),'primary'));
         }
         const body = table(host,['Version','Change','Saved by','Singapore time','Review'],'Plan history');
-        const history=state.history.some(item=>item.version===0) ? state.history :
+        const history=state.planStart>0 || state.history.some(item=>item.version===0) ? state.history :
           [...state.history,{version:0,kind:'Day start'}];
         for (const entry of history) {
           const row = body.insertRow();

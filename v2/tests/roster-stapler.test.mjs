@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { Suite } from '../server/suite.mjs';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { display, emptyDay, schedule } from '../public/suite-roster-policy.js';
@@ -503,9 +504,9 @@ test('Apply checks explicit ends and end of day even when every start matches th
 
 test('Sponsored editors cannot import or restore different ends and end of day',t=>{
   const f=fixture(t), standard=intervals(17,30);
+  const start=f.acquire();
   const id=f.call(author,'request',{sponsor:officer.email}).requests[0].id;
   f.call(officer,'decide',{id,decision:'approve'});
-  const start=f.acquire();
   const changed=f.call(officer,'configure',{...command(start),...standard,endOfDayMinutes:960});
   const normal=f.call(officer,'configure',{...command(changed,start.token),...standard});
   f.call(officer,'release',command(normal,start.token));
@@ -546,6 +547,9 @@ test('Start without a baseline, keep a complete date and roster, and activate on
   const lessons=[{id:'x',periods:'3,5',subject:'Music',className:'5B',teachers:[open.staff[0].id]}];
   const saved=run('stapler',{...command(open),action:'save',lessons});
   assert.equal(saved.lessons.length,1);
+  assert.deepEqual(f.call(author).staff,[]);
+  assert.equal(f.call(author).requests[0].status,'expired');
+  planGrant(f);
   assert.deepEqual(f.call(author).staff,saved.staff);
   assert.equal(readRoster(f.sql).days[date],undefined);
   const ready=run('stapler',{...command(saved,open.token),action:'confirm'});
@@ -740,14 +744,17 @@ test('Suspension list shows current sponsored dates without exposing pending pla
   assert.equal(list(officer)[0].pendingCount,1);
   assert.deepEqual(list(another),[]);
   confirm(f);
+  assert.deepEqual(list(author),[{...pending,requestStatus:'expired'}]);
+  assert.throws(()=>f.call(officer,'decide',{id,decision:'approve'}),conflict);
+  const fresh=f.call(author,'request',{sponsor:officer.email}).requests[0];
   assert.deepEqual(list(author),[pending]);
-  f.call(officer,'decide',{id,decision:'approve'});
+  f.call(officer,'decide',{id:fresh.id,decision:'approve'});
   assert.deepEqual(list(author),[{...pending,editing:true,initialised:true,version:2,confirmedVersion:2,
     requestStatus:'approved',canEdit:true}]);
   assert.equal(list(officer)[0].pendingCount,0);
   assert.deepEqual(list(author,Date.parse(other+'T00:00:00+08:00')),[]);
   writeRoster(f.sql,{...f.data,onDuty:{[date]:[another.email]}});
-  assert.deepEqual(list(author),[]);
+  assert.deepEqual(list(author),[{...pending,requestStatus:'expired'}]);
   assert.deepEqual(list(officer),[]);
   assert.equal(list(another)[0].version,2);
 });
@@ -2101,6 +2108,7 @@ test('Moving from one SMC sponsor to another requires a fresh decision and fresh
 test('Revoking a prior grant does not strand the new independent duty manager’s draft',async t=>{
   const {retireDutyRequests}=await import('../server/roster-stapler.mjs');
   const f=fixture(t);
+  f.call(officer,'release',command(f.acquire(officer)));
   const first=f.call(author,'request',{sponsor:officer.email}).requests[0];
   f.call(officer,'decide',{id:first.id,decision:'approve'});
   const duty={...f.data,onDuty:{...f.data.onDuty,[date]:[officer.email,another.email,author.email]}};
@@ -2183,4 +2191,101 @@ test('Dated instructions follow the exact reviewed revision and never enter a wo
   assert.deepEqual(confirmed.worksheet,worksheet);
   const result=f.activate(admin,command(confirmed,start.token));
   assert.doesNotMatch(JSON.stringify(result),/Plan team only|Collect slips|worksheet/);
+});
+function planGrant(f,teacher=author,sponsor=officer) {
+  const {id}=f.call(teacher,'request',{sponsor:sponsor.email}).requests[0];
+  f.call(sponsor,'decide',{id,decision:'approve'});
+  return id;
+}
+
+test('A new grant after reset starts at the cleared plan and never restores the old grid',t=>{
+  const f=fixture(t), confirmed=confirm(f);
+  f.call(officer,'release',confirmed);
+  const old=planGrant(f);
+  const pending=f.call(person('guest'),'request',{sponsor:officer.email}).requests[0];
+  const reset=f.call(officer,'resetPlan',{version:confirmed.version,previousName:''});
+  const view=f.call(author);
+  assert.equal(view.canEdit,false);
+  assert.equal(view.requests.find(r=>r.id===old).status,'expired');
+  assert.throws(()=>f.call(officer,'decide',{id:pending.id,decision:'approve'}),conflict);
+  assert.equal(f.call(author,'dates').dates[0].initialised,false);
+  const fresh=planGrant(f);
+  const start=f.acquire(author,reset.version);
+  assert.deepEqual(start.startLessons,[]);
+  assert.deepEqual(start.history.map(r=>r.version),[reset.version]);
+  assert.equal(start.history[0].source,null);
+  assert.doesNotMatch(JSON.stringify(start),/Room B|"Hall"/);
+  assert.equal(start.planGrant,fresh);
+  for(const action of ['preview','revert']) for(const targetVersion of [0,1,2])
+    assert.throws(()=>f.call(author,action,{...command(start),targetVersion}),denied);
+  const saved=f.call(author,'save',{...command(start),lessons:[]});
+  assert.equal(saved.planGrant,fresh);
+  assert.deepEqual(saved.history.map(r=>r.version),[saved.version,reset.version]);
+  f.call(author,'release',command(saved,start.token));
+  f.call(officer,'recoverPlan',{version:saved.version,targetVersion:confirmed.version,previousName:'',reviewedArchive:true});
+  assert.equal(f.call(author).canEdit,false);
+  assert.deepEqual(f.call(author).lessons,[]);
+  assert.equal(f.call(officer).lessons[0].venue,'Room B');
+});
+
+test('A grant to start a date does not follow another planner into an independent draft',t=>{
+  const f=fixture(t);
+  planGrant(f);
+  const started=f.call(officer,'acquire',{version:0,revision:1,blank:true,name:'Different meeting'});
+  assert.equal(started.initialised,true);
+  assert.equal(f.call(author).canEdit,false);
+  assert.equal(f.call(author).canRequest,true);
+  assert.doesNotMatch(JSON.stringify(f.call(author,'dates')),/Different meeting/);
+  assert.equal(f.call(author).requests[0].status,'expired');
+});
+
+test('A removed administrator cannot revive a grant on reinstatement or keep an obsolete lease',t=>{
+  const f=fixture(t);
+  for(const name of ['third','fourth'])
+    f.sql.exec("INSERT INTO module_members VALUES('roster',?,'admin')",person(name).email);
+  const suite=new Suite(f.sql,{ADMIN_EMAILS:admin.email+',second@gsps.edu.sg'});
+  const actor=person('third','admin');
+  const change=role=>f.transaction(()=>suite.run('roster','members',actor,{
+    expectedActor:actor.email,revision:suite.members.get('roster').read().revision,
+    operation:'change',emails:admin.email,role,
+  }));
+  const id=planGrant(f,author,admin);
+  const start=f.acquire(author);
+  change('power');
+  assert.equal(f.call(author).canEdit,false);
+  assert.equal(f.call(officer).lock,null);
+  change('admin');
+  assert.equal(f.call(author).requests[0].status,'expired');
+  assert.equal(f.call(author).canEdit,false);
+  assert.throws(()=>f.call(author,'renew',command(start)),denied);
+  const fresh=planGrant(f,author,admin);
+  assert.notEqual(fresh,id);
+  assert.throws(()=>f.call(author,'renew',command(start)),conflict);
+  const grant=f.sql.exec('SELECT approvedBy,approvedAt FROM stapler_grants WHERE request=?',id)[0];
+  assert.equal(grant.approvedBy,admin.email);
+  assert.equal(grant.approvedAt,now);
+});
+test('An older approval with no plan evidence requires a fresh grant and a fresh token',t=>{
+  const f=fixture(t);
+  const id=planGrant(f);
+  const session=f.acquire(author);
+  f.sql.exec('DELETE FROM stapler_grants WHERE request=?',id);
+  assert.equal(f.call(author).canEdit,false);
+  assert.equal(f.call(author,'dates').dates[0].requestStatus,'expired');
+  assert.throws(()=>f.call(author,'renew',command(session)),denied);
+  assert.notEqual(planGrant(f),id);
+  assert.throws(()=>f.call(author,'renew',command(session)),conflict);
+  assert.notEqual(f.acquire(author).token,session.token);
+});
+
+test('A sponsor who remains on dated duty retains just that authority after losing admin',async t=>{
+  const {retireMemberRequests}=await import('../server/roster-stapler.mjs');
+  const f=fixture(t);
+  f.sql.exec("INSERT INTO module_members VALUES('roster',?,'admin')",officer.email);
+  const id=planGrant(f);
+  const session=f.acquire(author);
+  f.sql.exec("DELETE FROM module_members WHERE module='roster' AND email=?",officer.email);
+  retireMemberRequests(f.sql,[officer.email],admin.email,now,true);
+  assert.equal(f.call(author,'renew',command(session)).planGrant,id);
+  assert.equal(f.call(author,'read',{date:other}).canEdit,false);
 });
