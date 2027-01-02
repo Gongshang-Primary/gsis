@@ -559,3 +559,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Use the [import cases](tests/stapler-interchange.spec.js). Keep 4A recess at P6 and change its default from P5 to P7. Check the visible comparison and the incoming lesson. Repeat from Card Pit. Cancel without changing the draft.
 2. Renumber a linked cover and displaced Art card. Check no change is reported. Remove the link alone. Verify the preview identifies the teachers, period, both cards and the effect on Card Pit. Replacement requires consent.
 3. Link P4 cover to the original P1 lesson. Check the incoming link and both periods. No internal identifiers or private comments should appear.
+
+## V2 offline files with shared forms · 2 January 2027 Singapore
+
+1. Use the [offline snapshot checks](tests/stapler-interchange.test.mjs) with both forms recorded in the file and dated plan. Keep 4A and 5B and the full group name on one lesson. Converting P1 changes one teacher for that period only. Keep the P2 teacher.
+2. Try missing, repeated, custom, conflicting and mixed separator classes. Check that the file cannot replace the draft. A lesson label alone cannot supply the class list.
+3. Use [the original editor](tests/roster-stapler.spec.js). After a blocked import choose the complete file, review it, replace locally and move the card on 5B. Check 4A follows it. Undo and redo, save once, then check that the original day has not changed.

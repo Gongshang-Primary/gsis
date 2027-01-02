@@ -4,6 +4,8 @@ import legacy from '../../shared/roster-stapler.js';
 import { nativePlan, restorePlan } from '../public/roster-stapler-native.js';
 import { classicPlan, restoreClassic } from '../public/roster-stapler-classic.js';
 import * as review from '../public/roster-stapler-relief.js';
+import { emptyDay } from '../public/suite-roster-policy.js';
+import { staplerSnapshot } from '../public/suite-stapler.js';
 
 const date='2027-01-04';
 const starts=Array.from({length:17},(_,i)=>String(7+Math.floor(i/2)).padStart(2,'0')+':'+(i%2?'30':'00'));
@@ -126,6 +128,61 @@ test('V2 offline reads only the chosen date, resolves exact names and validates 
   assert.throws(()=>restorePlan(ambiguous,context),/ambiguous class/);
   day.assignments[0].demandId='stale';
   assert.throws(()=>restorePlan(file,context),/match/);
+});
+
+function sharedOffline() {
+  const day=emptyDay(date);
+  day.staff=staff.map(({name,id})=>({name,id:'source'+id,group:'EO',quota:'5',available:'0-16'}));
+  day.formClasses=[{name:'4A',level:4},{name:'5B',level:5}];
+  day.lessons=[{...lesson,className:'4A, 5B · Blue, Green',teachers:['sourcep0']}];
+  day.absences=[{id:'away',staff:'sourcep0',periods:'1',note:'Not for transfer'}];
+  day.assignments=[{demandId:'m_1:sourcep0',staffId:'sourcep1',origin:'manual'}];
+  return {file:staplerSnapshot(day),target:{...context,emptyClasses:['4A','5B'],formLevels:day.formClasses}};
+}
+
+test('V2 offline shared classes keep a single lesson and one link per reviewed cover period',()=>{
+  const {file,target}=sharedOffline();
+  const result=restorePlan(file,target);
+  const className='4A, 5B · Blue, Green';
+  assert.deepEqual(result.lessons,[{...lesson,id:'offline_0',className}]);
+  assert.doesNotMatch(JSON.stringify(result),/sourcep|Not for transfer/);
+  assert.equal(result.relief.length,1);
+  const rows=review.resolveRelief(result,['p1'],staff);
+  assert.equal(rows.length,2);
+  assert.ok(rows.every(row=>row.className===className));
+  assert.deepEqual(rows.find(row=>row.periods==='1').teachers,['p1']);
+  assert.deepEqual(rows.find(row=>row.periods==='1').coverFor,['p0']);
+  assert.deepEqual(rows.find(row=>row.periods==='2').teachers,['p0']);
+  const day=file.data.days[date];
+  day.assignments=[];
+  day.lessons[0].suspended=true;
+  day.lessons[0].teachers.push(day.staff[2].id);
+  day.formClasses[0]={className:'P4A',level:4};
+  assert.deepEqual(restorePlan(file,target).lessons,[{...result.lessons[0],suspended:true,teachers:['p0','p2']}]);
+});
+
+test('V2 offline shared labels require unambiguous matching dated forms on both sides',()=>{
+  for (const name of ['Band, 4A','4A, 4A','4A, P4A','4A,,5B','4A,5B/4A','4A,5B;4A','4A, 5B · Blue · Green']) {
+    const {file,target}=sharedOffline();
+    file.data.days[date].lessons[0].className=name;
+    assert.throws(()=>restorePlan(file,target),/ambiguous class/,name);
+  }
+  for (const change of [
+    (day)=>{delete day.formClasses;day.verified=true;},
+    (day)=>{day.formClasses[1].level=4;},
+    (day)=>{day.formClasses.push({name:'P4A',level:4});},
+    (day)=>{day.formClasses.push({name:'4-A',level:4});},
+    (day)=>{day.formClasses[1].adhoc=true;},
+    (day)=>{day.formClasses[1].className='5C';},
+    (_,plan)=>{delete plan.formLevels;},
+    (_,plan)=>{plan.emptyClasses=['4A'];},
+    (_,plan)=>{plan.customClasses=['5B'];},
+    (_,plan)=>{plan.formLevels[0].level=5;},
+  ]) {
+    const {file,target}=sharedOffline();
+    change(file.data.days[date],target);
+    assert.throws(()=>restorePlan(file,target),/ambiguous class/);
+  }
 });
 
 test('Independent class defaults and ad hoc classes survive V2 recovery without faking legacy level settings',()=>{
