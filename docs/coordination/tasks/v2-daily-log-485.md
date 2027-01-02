@@ -15,3 +15,7 @@ A three actor synthetic allocation, manual change, publication, two further draf
 ## Operations
 
 No live changes. Download only. Shared Drive daily upload is separate work and requires the school staff reader group. Older releases retain their original evidence. A different bundle must refresh before submitting a new automatic run. Retain all saved decisions on rollback.
+
+### 2 January at 22:13 Singapore
+
+CI for PR 486 found one browser difference. Older author cells gained a span when the decision link was added. Restore plain cell text when there is no decision. Keep the link for supported duty records. The original strict five column DOM check passes locally. The combined branch also passed 156 service and interface checks. No changes to authority or data.
