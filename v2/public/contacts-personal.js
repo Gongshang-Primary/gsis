@@ -4,10 +4,13 @@ import { button, el } from './ui.js';
 import { designation, ownContact, drawSignature, guides } from './contacts-signature.js';
 
 const mobile = 'Mobile No';
-const name = 'Statutory Name';
 
 export function renderDIY(root, state, { api, status, refresh, temp }) {
   const owner = state.user.email;
+  const name=temp ? 'Statutory Name' : 'Preferred Name';
+  const mobilePattern=temp ? /^\d{8}$/ : /^[89]\d{7}$/;
+  const mobileHelp=temp ? 'Enter eight digits or leave Mobile No blank.' :
+    'Enter eight digits starting with 8 or 9, or leave Mobile No blank.';
   const form = el('form', null, 'contacts-diy');
   const grid = el('div');
   const tools = el('div', null, 'personal-actions');
@@ -55,8 +58,8 @@ export function renderDIY(root, state, { api, status, refresh, temp }) {
     };
     input.oninput = () => {
       r.value = r.field === mobile ? input.value.replace(/\s/g, '') : input.value.trim();
-      const invalid = r.field === mobile && r.value && !/^\d{8}$/.test(r.value);
-      input.setCustomValidity(invalid ? 'Enter eight digits or leave Mobile No blank.' : '');
+      const invalid = r.field === mobile && r.value && !mobilePattern.test(r.value);
+      input.setCustomValidity(invalid ? mobileHelp : '');
       input.setAttribute('aria-invalid', String(!!invalid));
       sync();
       status(save.disabled ? 'Up to date' : 'Unsaved changes');
@@ -72,11 +75,11 @@ export function renderDIY(root, state, { api, status, refresh, temp }) {
     if (imported.size !== matrix.length) throw Error('Use one row per field.');
     for (const [field, value] of matrix) {
       const row = rows.find((r) => r.field === field);
-      if (!row?.editable) throw Error('Use Statutory Name and Mobile No only.');
+      if (!row?.editable) throw Error('Use '+name+' and Mobile No only.');
       if (value.length > row.input.maxLength) throw Error('Shorten ' + field + '.');
       const digits = value.replace(/\s/g, '');
-      if (field === mobile && digits && !/^\d{8}$/.test(digits))
-        throw Error('Mobile No needs eight digits or a blank.');
+      if (field === mobile && digits && !mobilePattern.test(digits))
+        throw Error(mobileHelp);
     }
     return rows.map((r) => [r.field, imported.get(r.field) ?? r.value]);
   }
@@ -134,7 +137,7 @@ export function renderDIY(root, state, { api, status, refresh, temp }) {
         columns,
         sheet: table,
         maxRows: 2,
-        hint: 'Use Statutory Name and Mobile No in the Field column.',
+        hint: 'Use '+name+' and Mobile No in the Field column.',
         validate: checkWorkbook,
         onImport: save.hidden
           ? undefined
@@ -216,7 +219,7 @@ export function renderDIY(root, state, { api, status, refresh, temp }) {
   };
 }
 
-export function renderSignature(root, state, { status }) {
+export function renderSignature(root, state, { status, api, temp }) {
   const owner = state.user.email;
   let disposed = false;
   const active = () => !disposed && state.user.email === owner;
@@ -242,16 +245,26 @@ export function renderSignature(root, state, { status }) {
     download.disabled = true;
     status('Preparing signature…');
     try {
-      const person = ownContact(state);
-      const fullName = String(person.statutoryName || '').trim();
-      if (!fullName) throw Error('Add your statutory name under DIY edit to create your signature.');
-      const title = designation(person, state);
+      let fullName, title;
+      if (temp) {
+        const person=ownContact(state);
+        fullName=String(person.statutoryName || '').trim();
+        title=designation(person,state);
+      } else {
+        const current=await api('signature');
+        if (!active()) return;
+        if (current.email!==owner) throw Error('Account changed. Refresh Contacts.');
+        fullName=current.name;
+        title=current.title;
+      }
+      if (!fullName) throw Error('Add your '+(temp ? 'statutory' : 'preferred')+' name under DIY edit to create your signature.');
       await drawSignature(canvas, fullName, title);
       if (!active()) return;
       identity.replaceChildren(el('strong', fullName), el('span', title));
       canvas.setAttribute('aria-label', fullName + ' · ' + title);
       preview.hidden = download.disabled = false;
       status(state.deploymentPending ? 'Teaching subjects are loading.' : 'Signature ready');
+      return true;
     } catch (e) {
       if (!active()) return;
       retry.hidden = false;
@@ -260,8 +273,11 @@ export function renderSignature(root, state, { status }) {
       status('Signature unavailable');
     }
   }
-  function downloadSignature() {
+  async function downloadSignature() {
     if (download.disabled || !active()) return;
+    // A second tab can save a new name or change the account link
+    // while this preview is open. Never export stale pixels.
+    if (!temp && !await build()) return;
     download.disabled = true;
     canvas.toBlob((blob) => {
       if (!active()) return;

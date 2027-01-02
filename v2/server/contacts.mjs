@@ -1,3 +1,4 @@
+import { designation } from '../public/contacts-signature.js';
 import { linkChoices } from './teacher-link.mjs';
 import { authenticate, loginAction, signIn, schoolStore } from './auth.mjs';
 import { Problem, uuid, string } from './classes.mjs';
@@ -17,7 +18,7 @@ const sharedAssets = new Set([
   'excel.js',
   'exceljs.min.js',
 ]);
-const reads = new Set(['bootstrap', 'diy', 'data']);
+const reads = new Set(['bootstrap', 'diy', 'data', 'signature']);
 const writes = new Set([
   'add-contact',
   'save-diy',
@@ -90,7 +91,8 @@ function directoryStatus(value) {
   if (value !== 'Active' && value !== 'Inactive') throw new Problem('Choose Active or Inactive.');
   return value;
 }
-const diyFields = ['Statutory Name', 'Mobile No'];
+const personal = { 'Preferred Name':'preferredName', 'Mobile No':'mobile' };
+const diyFields=Object.keys(personal);
 const emailPattern = /^[a-z0-9][a-z0-9._+-]*@gsps\.edu\.sg$/;
 const codes = ['Art', 'CL', 'TL', 'ML', 'SS', 'Sci', 'Music', 'EL', 'Math', 'PHE'];
 const domains = { email: 'gsps.edu.sg', icon: 'moe.edu.sg', ces: 'schools.gov.sg' };
@@ -111,8 +113,10 @@ function validated(key, raw) {
   }
   if (key === 'mobile') {
     value = value.replace(/\s/g, '');
-    if (!/^\d{8}$/.test(value)) throw new Problem('Enter an eight digit mobile number or leave it blank.');
+    if (!/^[89]\d{7}$/.test(value)) throw new Problem('Enter an eight digit mobile number starting with 8 or 9, or leave it blank.');
   }
+  if (key==='preferredName' && /[\x00-\x1f\x7f]/.test(value))
+    throw new Problem('Use one line for your preferred name.');
   if (key === 'ext' && !/^\d{1,8}$/.test(value)) throw new Problem('Enter a numeric extension.');
   if (
     ['dayOfBirth', 'monthOfBirth'].includes(key) &&
@@ -223,16 +227,38 @@ export class Contacts {
         signatureSettings: this.settings(),
       };
     }
+    const own=()=>[...linked,...extra].filter(t=>t.status!=='Inactive' && profiles.get(t.staffId)?.email===email);
+    if (action==='signature') {
+      const matches=own();
+      if (matches.length!==1) throw new Problem('Ask an administrator to link your school email to one active contact.',403);
+      const directory=projection(this.store,profiles,extra);
+      const person=directory.people.find(p=>p.id===matches[0].id && p.emails.gsps===email);
+      if (!person) throw new Problem('Refresh your Contacts record.',409);
+      return {email,name:person.preferredName || person.statutoryName,
+        title:designation(person,{deploymentAvailable:directory.deploymentAvailable,signatureSettings:this.settings()})};
+    }
     if (!['add-contact', 'diy', 'save-diy', 'save-receipt', 'data', 'save-data'].includes(action))
       throw new Problem('Unknown operation.', 404);
     if (body) {
       if (!uuid(body.requestId)) throw new Problem('Missing save reference.');
-      const [receipt] = this.sql.exec('SELECT actor,action FROM contact_receipts WHERE id=?', body.requestId);
-      if (action === 'save-receipt') return { saved: receipt?.actor === email };
+      const [receipt] = this.sql.exec('SELECT actor,action,affected FROM contact_receipts WHERE id=?',body.requestId);
+      // Losing the original reply does not extend the old permissions.
+      // A school address may now be linked to another staff record.
+      let authorised=receipt?.actor===email;
+      if (authorised && receipt.action==='save-diy') {
+        const matches=own(), affected=JSON.parse(receipt.affected);
+        authorised=matches.length===1 && affected.length===1 && affected[0]===matches[0].staffId;
+        if (authorised && action==='save-diy') {
+          const profile=profiles.get(affected[0]);
+          authorised=Array.isArray(body.changes) && body.changes.length>0 && body.changes.length<=diyFields.length &&
+            body.changes.every(c=>c?.id===matches[0].id && diyFields.includes(c.field) &&
+              validated(personal[c.field],c.value)===(profile[personal[c.field]] ?? ''));
+        }
+      } else if (authorised) authorised=admin;
+      if (action==='save-receipt') return {saved:authorised};
       if (receipt) {
-        if (receipt.actor !== email || receipt.action !== action)
-          throw new Problem('Invalid save reference.', 409);
-        return { saved: true };
+        if (!authorised || receipt.action!==action) throw new Problem('Invalid save reference.',409);
+        return {saved:true};
       }
     }
     const diy = action.endsWith('diy');
@@ -278,7 +304,8 @@ export class Contacts {
     const teachers = current.filter((t) => t.staffId && (!diy || profiles.get(t.staffId)?.email === email));
     if (diy && teachers.length !== 1)
       throw new Problem('Ask a Contacts administrator to link your school email to one staff record.', 403);
-    const names = diy ? diyFields : Object.keys(fields);
+    const keys=diy ? personal : fields;
+    const names = Object.keys(keys);
     if (['diy', 'data'].includes(action))
       return {
         fields: names,
@@ -291,12 +318,12 @@ export class Contacts {
           ...(includeInactive && t.directoryOnly
             ? { directoryValues: Object.values(directoryFields).map((key) => profiles.get(t.staffId)[key] || '') }
             : {}),
-          values: names.map((f) => profiles.get(t.staffId)?.[fields[f]] || ''),
+          values: names.map((f) => profiles.get(t.staffId)?.[keys[f]] || ''),
         })),
       };
     if (!Array.isArray(body?.changes) || !body.changes.length || body.changes.length > 4000)
       throw new Problem('Check the changes.');
-    const changed = new Map();
+    const changed = new Map(), mobiles=new Set(), addresses=new Set(), personalFields=new Set();
     for (const change of body.changes) {
       const t = teachers.find((t) => t.id === change?.id);
       const directoryEdit = includeInactive && t?.directoryOnly && typeof change.field === 'string';
@@ -304,7 +331,11 @@ export class Contacts {
       const detail = directoryEdit && Object.hasOwn(directoryFields, change.field);
       if (!t || (!statusEdit && !detail && !names.includes(change.field)))
         throw new Problem('You cannot edit this record or field.', 403);
-      const key = statusEdit ? 'directoryStatus' : detail ? directoryFields[change.field] : fields[change.field];
+      const key = statusEdit ? 'directoryStatus' : detail ? directoryFields[change.field] : keys[change.field];
+      if (diy && personalFields.has(key)) throw new Problem('Use each personal field once.');
+      if (diy) personalFields.add(key);
+      if (key==='mobile') mobiles.add(t.staffId);
+      if (key==='email') addresses.add(t.staffId);
       const profile = profiles.get(t.staffId) || {};
       const before = statusEdit ? t.status : profile[key] ?? '';
       if (before !== change.expected)
@@ -319,13 +350,26 @@ export class Contacts {
       profiles.set(t.staffId, profile);
       changed.set(t.staffId, profile);
     }
-    const used = new Set();
+    // Check the final values across the whole directory, including
+    // staff outside the caller's view. Never disclose the other owner.
+    function unique(changes,read,message) {
+      if (!changes.size) return;
+      const seen=new Map();
+      for (const [staff,p] of profiles) {
+        const value=read(p);
+        if (!value) continue;
+        if (seen.has(value) && (changes.has(staff) || changes.has(seen.get(value))))
+          throw new Problem(message,409);
+        seen.set(value,staff);
+      }
+    }
+    unique(mobiles,p=>String(p.mobile || '').replace(/[ +()-]/g,'').replace(/^65(?=[89]\d{7}$)/,''),
+      'Mobile number already in use. Check with a Contacts administrator.');
+    unique(addresses,p=>p.email?.trim().toLowerCase(),
+      'Each school email must belong to one current contact. Check earlier profiles before relinking.');
     for (const t of teachers) {
       const p = profiles.get(t.staffId);
       if (!p) continue;
-      if (p.email && used.has(p.email))
-        throw new Problem('Each school email must belong to one current contact.', 409);
-      if (p.email) used.add(p.email);
       if (+p.dayOfBirth && +p.monthOfBirth && +p.dayOfBirth > new Date(2000, +p.monthOfBirth, 0).getDate())
         throw new Problem('Invalid birthday.');
     }

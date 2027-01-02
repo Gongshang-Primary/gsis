@@ -6,9 +6,15 @@ Open [Contacts](https://gsis.gsps.edu.sg/contacts/) for published V2 staff or [C
 
 1. A Deploy administrator publishes a Plan. Contacts shows its Deploy and Active staff. Unpublished edits and Inactive staff stay out.
 2. A Contacts administrator opens **Edit Info** and fills in GSPS email for each person. Use the full address. To work in Excel, export all rows, keep TTb Name intact, import, review and save. Blank imported fields clear values. Use an exact, unique published TTb Name. Never infer an email address from a name.
-3. Staff sign in with their school account. Use **DIY edit** to set Statutory Name and Mobile No. Both DIY editing and **My signature** require exactly one linked profile. Supply a statutory name before downloading the PNG. Open the Outlook or Gmail guide below it.
+3. In V2, use **DIY edit** to set Preferred Name and Mobile No. Saving takes effect immediately. Enter a unique eight digit mobile number starting with 8 or 9, or leave it blank. Ask a Contacts administrator to correct a school email or statutory name. The separate Classic viewer continues to use its original fields.
 4. In Directory, tap a name for details and call options. The plus button creates a contact file. On phones, open Tools to select columns, copy a column, use Excel or change display density.
 5. Select Refresh to pick up a newly published Plan. Profiles follow the staff ID across Plan duplication and renames. A newly created teacher has a fresh ID and needs a new link. Email, contact details and Contacts roles do not change the Plan.
+
+## Personal details and signature
+
+Use a school account linked to exactly one active profile. A successful save records the staff identity and time. If you lose the reply, retry the same save. A changed account link requires a fresh check. A conflicting mobile number stops the entire save and protects the other person's details.
+
+Open **My signature** after saving. V2 uses the preferred name when set, otherwise the existing statutory name. Preview and Download PNG both check the latest authorised profile. If access changes, refresh Contacts. The school template and designation stay in place. Use the Outlook or Gmail guide to install the new image. Downloading it leaves your email settings unchanged.
 
 ## Combine directory filters
 

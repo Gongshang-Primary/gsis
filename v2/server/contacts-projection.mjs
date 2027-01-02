@@ -128,6 +128,7 @@ function contact(teacher, plan, profile = {}) {
         }
       : {}),
     statutoryName: profile.statutoryName || '',
+    preferredName: profile.preferredName || '',
     mobile: profile.mobile || '',
     ext: profile.ext || '',
     dayOfBirth: profile.dayOfBirth || '',
