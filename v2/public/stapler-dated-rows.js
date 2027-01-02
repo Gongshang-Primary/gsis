@@ -59,10 +59,11 @@ function index(rows) {
 // Match the duty independently of generated card IDs. A later edit can split
 // a block. Never move an instruction to a different duty by position alone.
 export function instructionStatus(sheet,lessons) {
+  if (!sheet.entries.length) return [];
   const current=index(lessons);
   return sheet.entries.map(e=>e.teachers.every(id=>periods(e.periods,false).every(p=>{
     const row=current.get(slot(id,p));
-    return row && row.subject===e.subject && row.className===e.className &&
+    return row && !row.coverFor && !row.coverRefs && row.subject===e.subject && row.className===e.className &&
       !!row.groupOnly===!!e.groupOnly && (row.venue || '')===e.venue &&
       row.teachers.length===e.teachers.length && row.teachers.every(t=>e.teachers.includes(t));
   })));
@@ -118,6 +119,64 @@ export function checkWorksheet(sheet,date,lessons) {
     const e=sheet.entries[mismatch];
     throw Error('Instruction '+e.ref+' at P'+e.periods+' no longer matches the duty. Review Planning notes in Plan management before saving.');
   }
+}
+
+// Only the aliases local to this date may leave in a private notes file.
+// Never look up a replacement teacher by name, position or timetable ID.
+const notesFormat='gsis-stapler-private-notes-v1';
+function dutyEvidence({staff,starts,ends}) {
+  const people=new Map(),seen=new Set(),duplicates=new Set();
+  for(const person of staff) {
+    if(seen.has(person.name))duplicates.add(person.name);
+    seen.add(person.name);
+    people.set(person.id,person);
+  }
+  function who(alias) {
+    const person=people.get(alias);
+    requireThat(person && !duplicates.has(person.name),'A teacher is missing or ambiguous. Check the original dated plan.');
+    return {alias,name:person.name,guest:!!person.guest};
+  }
+  function times(block) {
+    return periods(block,false).map(p=>{
+      requireThat(starts?.[p] && (!ends || ends[p]),'Verify the period times in this plan.');
+      return planTime(p,starts,ends);
+    });
+  }
+  return {who,times};
+}
+
+export function notesBackup(plan) {
+  const {date,version,worksheet}=plan;
+  checkWorksheet(worksheet,date,plan.lessons);
+  requireThat(worksheet.notes.length || worksheet.entries.length,'There are no planning notes to save.');
+  const {who,times}=dutyEvidence(plan);
+  const entries=worksheet.entries.map(e=>({...e,teachers:e.teachers.map(who),times:times(e.periods)}));
+  return {format:notesFormat,date,version,local:!!plan.dirty,notes:worksheet.notes.slice(),entries};
+}
+
+export function restoreNotes(file,plan) {
+  fields(file,['format','date','version','local','notes','entries']);
+  requireThat(file.format===notesFormat && Number.isSafeInteger(file.version) && file.version>=0 &&
+    typeof file.local==='boolean' && Array.isArray(file.notes) && Array.isArray(file.entries) &&
+    (file.notes.length || file.entries.length),'Choose a private planning notes file.');
+  requireThat(file.date===plan.date,'Choose the private notes for '+plan.date+'.');
+  const {who,times}=dutyEvidence(plan);
+  const entries=file.entries.map(item=>{
+    requireThat(item && Array.isArray(item.teachers) && typeof item.periods==='string','Check the duty and its teachers.');
+    const {times:original,teachers,...entry}=item;
+    requireThat(JSON.stringify(times(entry.periods))===JSON.stringify(original),
+      'Period times differ. Check the original dated plan.');
+    return {...entry,teachers:teachers.map(person=>{
+      fields(person,['alias','name','guest']);
+      const current=who(person.alias);
+      requireThat(current.name===person.name && current.guest===person.guest,
+        'A teacher name or link changed. Review the original instructions separately.');
+      return current.alias;
+    })};
+  });
+  const sheet={date:plan.date,notes:file.notes.slice(),entries};
+  checkWorksheet(sheet,plan.date,plan.lessons);
+  return sheet;
 }
 
 // Compare every active teacher period, independent of generated IDs, row

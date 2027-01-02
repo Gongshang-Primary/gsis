@@ -197,7 +197,13 @@ Check **Relief links and recess defaults**. A recess can stay at the same time b
 2. Choose **New date note** for general instructions. For a lesson, search by teacher, period, room or subject. Check the full duty shown below the list. A new instruction covers one period for the whole team. An existing instruction keeps its reference and covers all listed periods and teachers. Resolve any changed duties first.
 3. Enter one change and choose **Keep in local draft**. Use Undo to reverse it. Preview, save the draft and check the saved revision separately. Open **Planning notes** in STAPLER to search the saved text. Clear the search to see all notes again.
 
-These notes stay with the dated plan. They do not reach staff or appear in timetable exports, relief messages or recovery JSON. Keep your source privately.
+These notes stay with the dated plan. They do not reach staff or appear in timetable exports, relief messages or timetable recovery JSON. Keep your source privately.
+
+### Private planning notes backup
+
+1. Start editing the date in Plan management. Resolve changed instructions first. Choose **Files → Download private planning notes**. Verify the date, version and any unsaved changes. Choose **Download private JSON**. Keep it with the separate timetable backup in authorised school storage. The text, relevant planning aliases, names, duties and times are readable. Do not forward this file.
+2. Restore the correct lessons on the same date before restoring instructions. Choose **Files → Restore private planning notes** and open the private JSON. Read both sets of notes. Check the source revision and local draft label. Different dates, different names or links, changed duties and different period times cannot restore an attachment.
+3. Acknowledge the review and choose **Replace notes in local draft**. This replaces only the notes. Use Undo to return to the previous notes. Preview the draft, save it separately, then reopen the date and check the text.
 
 ## Dated changes from a worksheet
 

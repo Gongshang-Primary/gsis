@@ -159,3 +159,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Reconcile worksheet blocks and periods
 
 [Teacher period coverage](v2-stapler-review-periods-476.md) accounts for shared and classless duties and explains the difference between instruction count and covered teacher periods.
+
+### 2 January 2027 · Recovery for private instructions
+
+[Back up private notes separately and verify each restored duty](v2-stapler-private-recovery-477.md)

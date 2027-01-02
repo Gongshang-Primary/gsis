@@ -1,5 +1,6 @@
 import {el,button} from './ui.js';
-import {checkWorksheet,describeDuty as describe,gridTotals,instructionStatus,prepareRows,separateChangedDuties,teacherPeriods} from './stapler-dated-rows.js';
+import {checkWorksheet,describeDuty as describe,gridTotals,instructionStatus,notesBackup,prepareRows,restoreNotes,separateChangedDuties,teacherPeriods} from './stapler-dated-rows.js';
+import {downloadFile} from './roster-stapler-interchange.js';
 import {plannerClasses} from './roster-membership.js';
 import {planTime} from './stapler-times.js';
 import {periods} from './suite-roster-policy.js';
@@ -100,8 +101,81 @@ export function worksheetControls(files,host,plan) {
       },'primary'));
       d.show();
     }));
-  } else files.append(button('Write planning notes',()=>writeNotes(plan,names)));
+  } else {
+    files.append(button('Write planning notes',()=>writeNotes(plan,names)));
+    if(notes)files.append(button('Download private planning notes',()=>downloadNotes(plan,matches)));
+    files.append(button('Restore private planning notes',()=>reviewNotes(plan,names)));
+  }
   files.append(button('Import timetable rows',()=>review(plan,names)));
+}
+
+function downloadNotes(plan,matches) {
+  const d=plan.dialog('Download private planning notes');
+  d.add(el('p',plan.date+' · Version '+plan.version+(plan.dirty?' · Includes local changes':'')),
+    noteCounts(plan.worksheet,matches),
+    el('p','This readable JSON contains private instructions, teacher names and duty details. Keep it in authorised school storage. Download the timetable recovery file separately.','ops-warning'));
+  d.submit('Download private JSON',async()=>{
+    if(!plan.current())throw Error('Check the date and editing lock before downloading.');
+    const file=new Blob([JSON.stringify(notesBackup(plan))],{type:'application/json'});
+    if(file.size>maxRecoveryBytes)throw Error('This private file exceeds the recovery size. Keep your original source.');
+    await plan.verifyNotes();
+    downloadFile(file,'GSiS_Private_Notes_'+plan.date+'_v'+plan.version+(plan.dirty?'_draft':'')+'.json');
+  });
+  d.show();
+}
+
+function reviewNotes(plan,names) {
+  const d=plan.dialog('Restore private planning notes',true);
+  const file=el('input'),result=el('div'),consent=el('input');
+  file.type='file';
+  file.accept='.json,application/json';
+  file.setAttribute('aria-label','Private planning notes file');
+  consent.type='checkbox';
+  const label=el('label',' I checked the date, teachers, duties and instructions. Replace the notes in this local draft.');
+  label.prepend(consent);
+  d.add(el('p',plan.date+' · Version '+plan.version+' · Restore the timetable first. This file replaces only planning notes. It cannot change lessons, teacher links or approvals.'),file,result);
+  let ticket=0,reviewed;
+  const apply=button('Replace notes in local draft',()=>{
+    if(!reviewed || !consent.checked)return;
+    if(!plan.current() || !plan.accept(plan.lessons,reviewed)) {
+      d.error.textContent='The plan or editing lock changed. Reopen this date.';
+      return;
+    }
+    d.close();
+  },'primary');
+  apply.disabled=true;
+  d.actions.append(apply);
+  consent.onchange=()=>{apply.disabled=!reviewed || !consent.checked;};
+  file.onchange=async()=>{
+    const id=++ticket;
+    reviewed=undefined;
+    result.replaceChildren();
+    consent.checked=false;
+    apply.disabled=true;
+    d.error.textContent='';
+    const selected=file.files[0];
+    if(!selected)return;
+    try {
+      if(selected.size>maxRecoveryBytes)throw Error('This file exceeds the recovery size.');
+      const text=await selected.text();
+      if(id!==ticket || !file.isConnected)return;
+      if(!plan.current())throw Error('Check the date and editing lock.');
+      const input=JSON.parse(text);
+      const sheet=restoreNotes(input,plan);
+      const old=planningNotes(plan.worksheet,plan.lessons,names);
+      if(old)result.append(el('h3','Current notes to replace'),old);
+      const status=instructionStatus(sheet,plan.lessons);
+      const incoming=planningNotes(sheet,plan.lessons,names,status);
+      result.append(el('h3','Private backup · '+input.date+' · Version '+input.version+(input.local?' · Local draft':'')),
+        noteCounts(sheet,status),incoming,
+        el('p','Check both versions. Use Undo to reverse this change before saving. Preview and save the draft separately.','ops-warning'),label);
+      reviewed=sheet;
+    } catch(error) {
+      if(id===ticket && file.isConnected)d.error.textContent=error instanceof SyntaxError?
+        'Choose a complete private planning notes JSON file.':error.message;
+    }
+  };
+  d.show();
 }
 
 // Imported instructions keep their source and complete team and period scope.

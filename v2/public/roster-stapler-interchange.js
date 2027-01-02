@@ -168,7 +168,7 @@ function save(data,filename,limit) {
   if (file.size>limit) throw Error('The file exceeds the '+limit/1000000+' MB limit for this format.');
   downloadFile(file,filename);
 }
-function downloadFile(file,filename) {
+export function downloadFile(file,filename) {
   const link=el('a');
   link.href=URL.createObjectURL(file);
   link.download=filename;
@@ -184,6 +184,7 @@ export function recoveryDownload(dialog,source,{title='Download recovery JSON',d
     if (detail) d.add(el('p',detail));
     try {
       const options=source(), {date,lessons}=options;
+      d.add(el('p','Planning notes are separate. In Plan management, start editing and choose Files, then Download private planning notes. Keep both files securely.'));
       d.add(el('p','Save '+date+' with teacher names and lessons. Store this file securely. It contains no approval, access requests or relief assignments.'),
         el('p','Older STAPLER planners show team lessons as separate teacher cards and suspended lessons in the Card Pit. Individual recess defaults and ad hoc class recesses may only appear in V2. Staff identifiers are local to the file. Verify teacher links before using the old planner.'));
       if (lessons.some(l=>l.mat))
