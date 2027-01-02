@@ -1,3 +1,20 @@
+export function validTermDates(year, term) {
+  const valid = date => typeof date === 'string' && /^20\d\d-\d\d-\d\d$/.test(date) &&
+    date.startsWith(year) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
+  return valid(term.start) && valid(term.end) && term.start <= term.end;
+}
+
+export function termIssue(year, terms, term) {
+  if (typeof term.name !== 'string' || !term.name.trim() || term.name.length > 40 || term.name.includes('\0'))
+    return 'Enter a term name of 1 to 40 characters.';
+  if (!validTermDates(year,term))
+    return 'Choose both dates within '+year+'. The last day must be on or after the first day.';
+  if (terms.length > 12) return 'Use up to 12 school terms.';
+  if (terms.some(other=>other!==term && validTermDates(year,other) &&
+      other.end >= term.start && other.start <= term.end)) return 'Terms cannot overlap.';
+  return '';
+}
+
 // Use the same limits before staging a settings change and on Save.
 export function validateCategories(lanes) {
   if (!Array.isArray(lanes) || !lanes.length || lanes.length>50)

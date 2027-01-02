@@ -75,6 +75,12 @@ test('Calendar guards terms, categories and event fields before committing', () 
   const other = create();
   other.years[2027].terms.push(d.years[2027].terms[0]);
   assert.throws(() => validate(other, d, admin), /overlap/);
+  for (const invalid of [{name:' '},{name:'A'.repeat(41)},{name:'A\0B'},{start:''},{end:''},
+      {start:'2027-02-29'},{start:'2027-03-14'},{end:'2028-01-02'},{weekZero:'no'}]) {
+    const next=structuredClone(d);
+    Object.assign(next.years[2027].terms[0],invalid);
+    assert.throws(()=>validate(next,d,admin),/term name|both dates|first week/);
+  }
 });
 
 test('Calendar accepts private proposals, authorises decisions and only copies approved events to draft', async () => {

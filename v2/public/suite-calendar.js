@@ -22,6 +22,7 @@ import {
 import { publicationActions } from './calendar-publications.js';
 import { editOccurrences } from './calendar-series.js';
 import { repeatEditor, scopes } from './calendar-series-ui.js';
+import { termIssue } from './suite-calendar-policy.js';
 
 const empty = () => ({
   events: [],
@@ -247,7 +248,17 @@ export function mount(root, ctx) {
           if (!ctx.data.years?.[year]) changeYear(Object.keys(ctx.data.years || {}).sort().at(-1) || today().slice(0, 4));
         },
       )));
-      const alert = el('small', draft.warning, 'cal-save-error');
+      let issue = '';
+      for (const changed of draft.changedYears) {
+        const terms = ctx.data.years[changed]?.terms || [];
+        const problem = terms.map(term=>termIssue(changed,terms,term)).find(Boolean);
+        if (problem) {
+          issue = 'Check Year setup for '+changed+'. '+problem;
+          submit.disabled = true;
+          break;
+        }
+      }
+      const alert = el('small', [draft.warning,issue].filter(Boolean).join(' '), 'cal-save-error');
       alert.setAttribute('role', 'alert');
       controls.append(alert);
     }
@@ -524,23 +535,24 @@ export function mount(root, ctx) {
     venuePicker(inputs.venue, ctx.venues);
   }
   function term(row) {
+    const dates = {required:true,min:year+'-01-01',max:year+'-12-31'};
     form(
       'School term',
       [
-        ['name', 'Name'],
-        ['start', 'First day', 'date'],
-        ['end', 'Last day', 'date'],
+        ['name', 'Name', 'text', {required:true,maxLength:40}],
+        ['start', 'First day', 'date', dates],
+        ['end', 'Last day', 'date', dates],
         ['weekZero', 'First week is week zero', 'checkbox'],
       ],
       row || { start: selectedDate(), end: selectedDate() },
       (v) =>
         save((y) => {
-          if (row)
-            Object.assign(
-              y.terms.find((t) => t.id === row.id),
-              v,
-            );
-          else y.terms.push({ ...v, id: crypto.randomUUID() });
+          const term = row ? y.terms.find(t=>t.id===row.id) : {id:crypto.randomUUID()};
+          if (!term) throw Error('Reopen this term before editing.');
+          if (!row) y.terms.push(term);
+          Object.assign(term,v);
+          const issue = termIssue(year,y.terms,term);
+          if (issue) throw Error(issue);
         }),
       'Apply changes',
     );
@@ -719,7 +731,7 @@ export function mount(root, ctx) {
       );
       board.render(
         'School terms',
-        [...terms].sort((a, b) => a.start.localeCompare(b.start)),
+        [...terms].sort((a, b) => (a.start || '').localeCompare(b.start || '')),
         [
           ['name', 'Term'],
           ['start', 'First day'],

@@ -129,6 +129,10 @@ export function editOccurrences(events, year, row, values, rule = null) {
       seriesId, recurrence: rule, occurrenceDate: date,
     };
     if (event.audience === 'Staff') event.parentDetails = '';
+    // A single occurrence can have its own end time or parent fields.
+    // Check the merged values before any replacement enters the draft.
+    try { checkEventFields(event); }
+    catch (error) { throw Error('Check the occurrence on '+event.start+'. '+error.message); }
     return event;
   });
   // Preserve row order so a no-op save does not mark a published year as changed.

@@ -16,7 +16,7 @@ const base=()=>({years:{2027:{
 }}});
 const publish=(state,visible)=>apply({publishYear:'2027',visible},state,admin);
 
-async function load(page,initial,user) {
+async function load(page,initial,user,recovered) {
   let state=initial;
   const saves=[], errors=[];
   await page.setViewportSize({width:390,height:800});
@@ -42,13 +42,16 @@ async function load(page,initial,user) {
       pathname.endsWith('.css')?'text/css':'image/png'});
   });
   await page.goto('https://calendar.test/');
-  await page.evaluate(async ({data,user})=>{
+  await page.evaluate(async ({data,user,recovered})=>{
+    if (recovered) sessionStorage.setItem('gsis.calendar.draft.1:'+user.email,JSON.stringify({
+      role:user.role,revision:1,before:data.years,after:recovered.years,
+    }));
     const {mount}=await import('./suite-calendar.js');
     const ctx=window.calendarContext={revision:1,user,data,venues:[],
       status(text){document.querySelector('output').textContent=text;},
       async save(next){this.data=await window.recordCalendar(next);this.revision++;}};
     mount(document.querySelector('main'),ctx);
-  },{data:view(state,user),user});
+  },{data:view(state,user),user,recovered});
   return {state:()=>state,saves,errors,dialog:page.locator('dialog[open]')};
 }
 
@@ -103,6 +106,75 @@ test('Editors review date, repeat, audience and visibility before assigning a re
   for (const event of state().years[2027].events)
     expect(event).toMatchObject({hidden:true,lane:'Clubs',shift:'PM_II',audience:'Staff and parents'});
   expect(state().years[2027]).not.toHaveProperty('published');
+  expect(errors).toEqual([]);
+});
+
+test('School term checks reject empty dates, reversed ranges and overlap before staging',async({page})=>{
+  const initial=base();
+  initial.years[2027].terms=[{id:crypto.randomUUID(),name:'First',start:'2027-01-04',end:'2027-01-11'}];
+  const {dialog,saves,errors}=await load(page,initial,admin);
+  await calendarView(page,'Year setup');
+  await action(page,'Add term').click();
+  await dialog.getByLabel('Name',{exact:true}).fill('Second');
+  const start=dialog.getByLabel('First day'), end=dialog.getByLabel('Last day');
+  for (const [first,last] of [['','2027-02-01'],['2027-02-01',''],['2027-02-02','2027-02-01'],
+    ['2027-01-11','2027-02-01'],['2027-02-01','2028-01-01']]) {
+    await start.fill(first);
+    await end.fill(last);
+    await action(dialog,'Apply changes').click();
+    await expect(dialog).toBeVisible();
+    expect(await page.evaluate(()=>window.calendarContext.calendarDraft.dirty)).toBe(false);
+  }
+  await start.fill('2027-01-12');
+  await end.fill('2027-02-01');
+  await action(dialog,'Apply changes').click();
+  await expect(dialog).toHaveCount(0);
+  await calendarView(page,'Weekly view');
+  await action(page,'Save').click();
+  await expect.poll(()=>saves.length).toBe(1);
+  expect(saves[0].years[2027].terms.map(t=>t.name)).toEqual(['First','Second']);
+  expect(errors).toEqual([]);
+});
+
+test('A recovered incomplete school term can be corrected without losing the local draft',async({page})=>{
+  const recovered=base();
+  recovered.years[2027].terms=[{id:crypto.randomUUID(),name:'Saved locally',start:'',end:'2027-02-01'}];
+  recovered.years[2027].dayNotes={'2027-01-07':'Keep this note'};
+  const {dialog,saves,errors}=await load(page,base(),admin,recovered);
+  await calendarView(page,'Weekly view');
+  await expect(page.locator('.cal-save-error')).toContainText('Year setup');
+  await expect(action(page,'Save')).toBeDisabled();
+  await calendarView(page,'Year setup');
+  await action(page,'Edit').first().click();
+  await dialog.getByLabel('First day').fill('2027-01-04');
+  await action(dialog,'Apply changes').click();
+  await action(page,'Save').click();
+  await expect.poll(()=>saves.length).toBe(1);
+  expect(saves[0].years[2027].dayNotes['2027-01-07']).toBe('Keep this note');
+  expect(errors).toEqual([]);
+});
+
+test('Entire series checks the actual times on a moved occurrence before staging',async({page})=>{
+  const initial=base();
+  const event={title:'Meeting',start:'2027-01-04',end:'2027-01-04',lane:'Day',
+    from:'09:00',to:'10:00',audience:'Staff',venue:'Hall',parentText:'',notes:''};
+  const events=editOccurrences([],'2027',null,event,{start:event.start,frequency:'weekly',interval:1,count:2});
+  initial.years[2027].events=editOccurrences(events,'2027',events[1],{...event,
+    start:'2027-01-12',end:'2027-01-12',from:'08:00',to:'09:00'});
+  const {dialog,saves,errors}=await load(page,initial,admin);
+  await calendarView(page,'Events');
+  await action(page,'Edit').first().click();
+  await dialog.getByLabel('Edit',{exact:true}).selectOption('all');
+  await dialog.getByLabel('From',{exact:true}).fill('09:30');
+  await action(dialog,'Apply changes').click();
+  await expect(dialog.getByRole('alert')).toContainText('2027-01-12');
+  expect(await page.evaluate(()=>window.calendarContext.calendarDraft.dirty)).toBe(false);
+  await dialog.getByLabel('To',{exact:true}).fill('10:30');
+  await action(dialog,'Apply changes').click();
+  await expect(dialog).toHaveCount(0);
+  await action(page,'Save').click();
+  await expect.poll(()=>saves.length).toBe(1);
+  expect(saves[0].years[2027].events[1]).toMatchObject({start:'2027-01-12',from:'09:30',to:'10:30'});
   expect(errors).toEqual([]);
 });
 
