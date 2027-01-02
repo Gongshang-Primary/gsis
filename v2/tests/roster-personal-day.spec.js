@@ -112,13 +112,22 @@ test('Real planner aliases preserve the published move and its original cell und
 });
 
 test('Changed bell times mark unmatched slots without suggesting a lesson was removed',async({page})=>{
-  await open(page,{today:monday,applied:true,mode:'end and start',move:false});
+  await open(page,{today:monday,applied:true,mode:'before apply',move:false});
   const grid=table(page);
   await expect(grid.getByText('No matching time')).toHaveCount(2);
   await expect(grid.locator('[data-timetable-changed]')).toHaveCount(0);
   await expect(grid.locator('tbody tr').first()).toContainText(/Morning.*Art.*Science.*Math/);
   await expect(grid.locator('tbody tr').last()).toContainText(/Morning.*No matching time.*No matching time.*Math/);
   await expect(page.locator('main')).toContainText('Only periods with the same start and end times are compared.');
+});
+
+test('Changing the bell after Apply cannot move lessons or change the comparison at relief release',async({page})=>{
+  const {daily}=await open(page,{today:monday,applied:true,mode:'end and start',move:false});
+  await compare(page,daily);
+  await expect(table(page).getByText('No matching time')).toHaveCount(0);
+  await expect(table(page).locator('[data-timetable-changed]')).toHaveCount(0);
+  await expect(page.locator('main')).toContainText('Applied timetable v2 is visible to Roster users.');
+  await expect(page.locator('main')).toContainText('This view also includes released absences and relief.');
 });
 
 test('A verified free day has different evidence from an unavailable original day',async({page})=>{
