@@ -40,6 +40,10 @@ The sheet sends the original staff ID, field, expected value and replacement for
 
 ## Verification and operations
 
+The directory draws only the columns selected for display. Hiding a filtered subject keeps its filter active. Check the filter pills above the table. Typing in Search contacts changes matching rows and copy availability without rebuilding the headings or measuring column widths. Use Compact to measure the columns again.
+
+Run `node scripts/benchmark-directory.mjs` after building the assets. Pass the path to an earlier V2 public directory to compare two local builds. Set `CHROMIUM` for a system browser or use Playwright Chromium. The synthetic workload checks 158 staff, 37 labels and 11 inputs per run. The three timing pairs give median and p95 in milliseconds through the input handler, through layout and to the next animation frame. The frame measurement does not prove physical display latency.
+
 Run from v2 with Node 24, dependencies installed and TZ set to Asia/Singapore.
 
 ```sh

@@ -102,6 +102,47 @@ async function openDirectory(page, prefix, width, multiple = false) {
     };
   }, multiple);
 }
+test('search keeps the visible grid, hidden subject filters and sort order', async ({ page }) => {
+  await openDirectory(page, '/contacts/', 360);
+  await page.evaluate(() => window.deploymentReady(true));
+  const grid = page.locator('.sheet-grid');
+  const rows = grid.locator('tbody tr:visible');
+  const names = rows.locator('.directory-name');
+  const search = page.getByRole('searchbox', { name: 'Search contacts' });
+  await expect(grid.locator('td[data-field="classes:SS"]')).toHaveCount(0);
+  await button(page, 'Tools').click();
+  await button(page, 'Columns').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('SS', { exact: true }).check();
+  await button(dialog, 'Apply').click();
+  await button(page, 'Filter SS').click();
+  await button(dialog, 'Clear').click();
+  await dialog.getByLabel('3P', { exact: true }).check();
+  await button(dialog, 'OK').click();
+  await button(page, 'Filter SS (filtered)').click();
+  await button(dialog, 'Hide column').click();
+  await button(page, 'Filter TTb Name').click();
+  await button(dialog, 'Sort Z to A').click();
+  await expect(names).toHaveText(['Gamma', 'Beta']);
+  await grid.evaluate((grid) => {
+    window.moves = 0;
+    new MutationObserver((changes) => { window.moves += changes.length; })
+      .observe(grid, { childList: true, subtree: true });
+  });
+  await search.fill('4Rs SS');
+  await expect(names).toHaveText(['Gamma']);
+  await search.fill('4Q SS');
+  await expect(rows).toHaveCount(0);
+  await expect(button(page, 'Copy shown TTb Name')).toBeDisabled();
+  await search.clear();
+  await expect(search).toBeFocused();
+  await expect(names).toHaveText(['Gamma', 'Beta']);
+  await expect(button(page, 'Copy shown TTb Name')).toBeEnabled();
+  expect(await page.evaluate(() => window.moves)).toBe(0);
+  await button(page, 'Clear filters').click();
+  await expect(names).toHaveText(['Gamma', 'Beta', 'Alpha']);
+});
+
 test('SS shows only its classes, with exact class filters, phone search and visible export', async ({ page }) => {
   await openDirectory(page, '/contacts/', 360);
   await page.evaluate(() => window.deploymentReady(true));
