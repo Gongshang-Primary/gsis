@@ -5,12 +5,43 @@ import {monday,user} from './roster-personal-fixture.mjs';
 import {publishedTimetable,saveTimetable} from '../server/roster-public-timetable.mjs';
 import {writeRoster} from '../server/suite-roster-storage.mjs';
 
-function school(t,options) {
+// Keep the original publication-only regression cases for installations
+// whose existing applied dates predate independent grid snapshots.
+function school(t,options,legacy=true) {
   const f=appliedFixture();
   t.after(()=>f.db.close());
-  return {...f,...f.publish(options)};
+  const result={...f,...f.publish(options)};
+  if (legacy) f.db.exec('DROP TABLE stapler_grid_accounts; DROP TABLE stapler_grid');
+  return result;
 }
 const subjects=row=>row.cells.slice(0,6).map(c=>c[0]);
+
+for(const mode of ['end and start','whole period','after publication']) test('Apply freezes its own timetable before the release clock changes · '+mode,t=>{
+  const {read,db,data,sql}=school(t,{mode,move:false,starter:'working'},false);
+  const {daily,appliedVersion}=read();
+  assert.equal(appliedVersion,2);
+  assert.equal(daily.clock,'applied');
+  assert.equal(daily.baselineSource,'working');
+  assert.deepEqual(daily.unmatchedPeriods || [],[]);
+  db.exec("UPDATE roster_public_timetables SET content='{}'; UPDATE stapler_chunks SET content='{}' WHERE version=0");
+  data.visibility[monday]=false;
+  writeRoster(sql,data);
+  const withheld=read();
+  assert.equal(withheld.publication,undefined);
+  assert.deepEqual(withheld.daily.modified,daily.modified);
+  assert.deepEqual(withheld.daily.baseline,daily.baseline);
+});
+
+test('A broken applied comparison never leaks a different date or a private source label',t=>{
+  const {read,db}=school(t,{starter:'working'},false);
+  const before=read().daily;
+  db.exec("UPDATE stapler_grid SET content=json_set(content,'$.snapshot.baselineSource','Private information')");
+  assert.equal(read().daily.baselineSource,undefined);
+  db.exec("UPDATE stapler_grid SET content=json_set(content,'$.snapshot.baseline.date','2027-01-05')");
+  const after=read().daily;
+  assert.equal(after.baselineKnown,false);
+  assert.deepEqual(after.modified,before.modified);
+});
 
 test('The actual confirmed, applied and published plan keeps each original lesson under its verified account',t=>{
   const {read,init,db}=school(t,{mode:'after publication'});

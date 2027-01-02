@@ -13,7 +13,7 @@ const now=Date.parse(date+'T05:30:00+08:00');
 // the same display name but only one teaches Morning.
 export function appliedFixture(){
   const fixture=personalFixture(),{sql}=fixture;
-  function publish({mode,move=true,beforePublish,starter}={}){
+  function publish({mode,move=true,beforePublish,starter,releaseRelief=true}={}){
     const id='ReaderPrivate001';
     const data={days:{[date]:{...emptyDay(date),staff:['OtherPrivate002',id,'EmptyPrivate003'].map(id=>({
       id,name:id==='OtherPrivate002'?'Another teacher':id==='EmptyPrivate003'?'Samuel Lee':'Sam Lee',group:'EO',quota:'5',available:'0-16'})),
@@ -45,6 +45,7 @@ export function appliedFixture(){
     const reviewed=command('read');
     const applied=applyStapler(sql,data,actor,{date,version:final.version,revision:1,token,reviewedStarts:reviewed.schoolPeriodStarts},1,now);
     writeRoster(sql,applied);
+    if (!releaseRelief) return {init,data:applied};
     if(mode==='whole period'||mode==='end and start')retime();
     const rows=display(applied.days[date]);
     const release={date,id:crypto.randomUUID(),rows,at:new Date(now).toISOString()};

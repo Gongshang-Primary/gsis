@@ -1,5 +1,12 @@
 # Roster release acceptance
 
+## Applied timetable and relief release · SRC 296 and 298
+
+1. Save a private plan as version 1. Confirm as version 2. Verify the working day and normal teacher timetable stay unchanged. A sponsored planner cannot apply.
+2. As an authorised duty officer, read the date, version and venue impact before applying. Without a relief release, ordinary users must see the active lessons, breaks and dated original. Check that private instructions, parked lessons, identities, unpublished relief and absences stay private.
+3. Restore to version 3 and confirm as version 4. Readers must still see version 2. Apply version 4 and check that it replaces version 2. Verify the original clock and aliases independently of later edits. Block a changed account from personal history.
+4. Release relief in Daily Notify, then withhold it. Verify only released relief and absence details disappear. Rehearse both a historical backup and one with applied snapshots.
+
 ## STAPLER row and card order · SRC 300 and 301
 
 1. Use nonalphabetical aSc teachers, reverse the working list, and check the saved source order in both preview and Plan management. Append a guest. Verify aliases and lessons survive a save and reopen.
@@ -428,7 +435,7 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 ## STAPLER date receipts and offline review · 2 January 2027 SGT
 
 1. Open a date change after another editor starts. Verify the action is blocked before submission. Drop a reply after a move and inspect the exact receipt. Drop a reset before it arrives. Never report the missing reset as complete. Check both outcomes against fresh dates and the unchanged school day.
-2. List only current and upcoming published suspensions with a matching teacher account. Change the date picker before opening a listed date. Check that the chosen date controls the comparison. Remove the account link or withhold the release. Check again.
+2. List current and upcoming applied dates for a matching account, including older visible suspended releases. Change the date picker before opening a listed date. Check that the chosen date controls the comparison. Removing the link removes personal access. Withholding relief leaves an independently applied grid visible.
 3. In the original planner move one synthetic lesson. Download the Classic 4.3 file and recovery JSON. Undo. Import each file after review. Check the moved period, absence of school identifiers, and zero online writes. Confirm a group suspension prevents a lossy Classic export.
 
 ## Original planner through the built V2 Worker · 2 January 2027 SGT

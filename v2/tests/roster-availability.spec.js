@@ -49,6 +49,11 @@ async function open(page,role,{applied=true,quota='4',available='0-16'}={}) {
         window.reads.push('published '+target);
         if (window.state==='failure') throw Error('Connection lost.');
         if (window.state==='hidden' || target!==date) return {day:null};
+        if (window.state==='applied') return {day:published,appliedVersion:4,
+          periodTimes:Array.from({length:17},(_,p)=>{
+            const clock=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+            return clock(430+30*p)+' to '+clock(460+30*p);
+          })};
         if (window.state==='renamed') return {day:{...published,staff:[{id:'a',name:'Casey'},staff[1]]}};
         if (window.state==='wrong date') return {day:{...published,baseline:{...baseline,date:'2027-01-11'}}};
         return {day:published};
@@ -77,6 +82,20 @@ async function choose(page) {
   await picker.selectOption({label:'Blair'});
   await expect(page.locator('.teacher-chip')).toHaveCount(2);
 }
+
+test('Applied timetable shows the frozen school times before any relief release',async({page})=>{
+  const errors=await open(page,'user');
+  await page.evaluate(()=>{window.state='applied';});
+  await click(page,'Refresh availability');
+  await expect(page.getByText('Applied timetable · v4 · Mon, 4 Jan 2027 · Applied STAPLER')).toBeVisible();
+  await choose(page);
+  const rows=page.locator('.availability-table tbody tr');
+  await expect(rows.first()).toContainText('07:10 to 07:40');
+  await expect(rows.last()).toContainText('15:10 to 15:40');
+  await expect(page.locator('main')).toContainText('Applied lessons only.');
+  await expect(page.locator('main')).not.toContainText(/Private|@gsps/);
+  expect(errors).toEqual([]);
+});
 
 test('Published gaps never certify availability and compare only against the matching frozen date',async({page})=>{
   const errors=await open(page,'user');

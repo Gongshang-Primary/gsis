@@ -1,8 +1,7 @@
 import { setupPersonalLinks, verifiedContacts } from './roster-duty-accounts.mjs';
 import { importedLessonsByTeacher, sourceWeeks } from './roster-baselines.mjs';
 import { originalSource, operationalLesson } from './roster-stapler.mjs';
-// The authenticated staff reader gets one visible publication. Never fall
-// back to a working timetable, even when an old publication lacks a snapshot.
+import { schoolInterval } from '../public/roster-period-time.js';
 import { display, periods, schedule } from '../public/suite-roster-policy.js';
 import { timetableClasses as classNames, timetableGroup } from '../public/roster-membership.js';
 import { classBreaks, recordedClasses } from '../public/roster-timetable-cells.js';
@@ -151,14 +150,19 @@ function linkedDay(sql,user,date,staff,comparison=false) {
   const empty = {day:null};
   if (!staff) return empty;
   const data = noticeRoster(sql,date,date,true);
-  const {day,baselineSource:planSource} = visibleDay(sql,date,data,comparison);
-  if (!day || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length)
-    return empty;
-  const publication = data.archive.findLast(row => row.date === date).id;
-  const [saved] = sql.exec('SELECT detail FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
-    publication,staff,user.email);
-  if (!saved) return empty;
-  const {alias, baseline, absent, usual, baselineTimes} = JSON.parse(saved.detail);
+  const {day,baselineSource:planSource,appliedVersion,periodTimes}=visibleDay(sql,date,data,comparison);
+  if (!day) return empty;
+  const released=data.visibility?.[date] && data.archive?.findLast(row=>row.date===date)?.id;
+  const hasLinks=released && [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length;
+  const [saved]=hasLinks ? sql.exec('SELECT detail FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
+    released,staff,user.email) : [];
+  const [applied]=appliedVersion ? sql.exec('SELECT detail FROM stapler_grid_accounts WHERE day=? AND version=? AND staff=? AND email=?',
+    date,appliedVersion,staff,user.email) : [];
+  if (appliedVersion ? !applied : !saved) return empty;
+  const publication=saved ? released : undefined;
+  const release=saved ? JSON.parse(saved.detail) : {};
+  const {alias,baseline,usual,baselineTimes}=applied ? JSON.parse(applied.detail) : release;
+  const absent=release.absent || [];
   const own = (source, id) => !id ? [] : source.lessons.filter(l => l.teachers.includes(id))
     .map(({className,subject,venue,periods,suspended,groupOnly}) => ({
       className,subject,venue,periods,suspended,...(groupOnly ? {groupOnly:true} : {}),
@@ -180,7 +184,7 @@ function linkedDay(sql,user,date,staff,comparison=false) {
     for (const lesson of grid?.lessons || [])
       lastPeriod=Math.max(lastPeriod,periods(lesson.periods).at(-1) ?? 0);
   }
-  return {publication,...(comparison && {lastPeriod}),...(comparison && day.staplerDate===date && {suspendedTimetable:true}),
+  return {...(publication && {publication}),...(appliedVersion && {appliedVersion,periodTimes}),...(comparison && {lastPeriod}),...(comparison && day.staplerDate===date && {suspendedTimetable:true}),
     day:{date,absent,lessons,...(comparison && baselineTimes && {baselineTimes}),
       ...(Array.isArray(original) && {baseline:original}),...(baselineSource && {baselineSource})}};
 }
@@ -197,13 +201,15 @@ export function dailyTimetable(sql,user,date,name,revision) {
   checkOwn(user,name);
   const staff=verifiedContacts(sql).get(user.email);
   const displayName=staff && contacts(sql).find(row=>row.id===staff)?.name;
-  const {publication,day,lastPeriod,suspendedTimetable}=linkedDay(sql,user,date,staff,true);
-  const duties=day ? publicationSnapshot(sql,date,publication).rows
+  const {publication,day,lastPeriod,suspendedTimetable,appliedVersion,periodTimes:appliedTimes}=linkedDay(sql,user,date,staff,true);
+  const duties=publication ? publicationSnapshot(sql,date,publication).rows
     .filter(row=>row.coverStaffId===staff) : [];
-  const periodTimes=publication && publishedTimes(sql,publication);
+  const periodTimes=appliedTimes || (publication && publishedTimes(sql,publication));
   const starts=periodTimes ? undefined : preferences(sql).timing.periodStarts;
-  return {revision,...(publication && {publication}),...(suspendedTimetable && {suspendedTimetable}),
-    daily:personalDay({date,name:displayName,day,duties,periodTimes,starts,lastPeriod})};
+  const daily=personalDay({date,name:displayName,day,duties,periodTimes,starts,lastPeriod});
+  if(appliedVersion)daily.clock='applied';
+  return {revision,...(publication && {publication}),...(appliedVersion && {appliedVersion}),
+    ...(suspendedTimetable && {suspendedTimetable}),daily};
 }
 
 // Called after publication validation, inside the publication transaction.
@@ -236,6 +242,14 @@ export function saveTimetable(sql, previous, data, release = false) {
   const state=day?.date===date && schedule(day);
   if (!state || JSON.stringify(display(day,state)) !== JSON.stringify(record.rows))
     throw new Problem('The timetable changed. Review the publication again.',409);
+  const {snapshot,aliases,baseline,start}=timetableSnapshot(sql,day);
+  personalLinks(sql,id,day,aliases,baseline,null,start,instructionChoices(data,day,state));
+  for (const [seq,part] of chunksOf(snapshot))
+    sql.exec('INSERT INTO roster_public_timetables VALUES(?,?,?,?)',id,date,seq,part);
+}
+
+function timetableSnapshot(sql,day) {
+  const {date}=day;
   const aliases = new Map(), baseline = new Map();
   const start=day.staplerDate===date ? originalSource(sql,date) : null;
   const original=dayStart(start?.grid,day);
@@ -252,33 +266,105 @@ export function saveTimetable(sql, previous, data, release = false) {
       if (start.baselineSource) snapshot.baselineSource=start.baselineSource;
     }
   }
-  personalLinks(sql,id,day,aliases,baseline,null,start,instructionChoices(data,day,state));
-  const json = JSON.stringify(snapshot);
-  // Bound every SQLite row and keep Unicode pairs within one chunk.
-  for (let from = 0, seq = 0; from < json.length; seq++) {
-    let end = Math.min(json.length,from + 128 * 1024);
-    if (end < json.length && /[\ud800-\udbff]/.test(json[end-1])) end--;
-    sql.exec('INSERT INTO roster_public_timetables VALUES(?,?,?,?)',id,date,seq,json.slice(from,end));
-    from = end;
+  return {snapshot,aliases,baseline,start};
+}
+
+// Capture only the visible lesson grid inside the successful Apply
+// transaction. The separate relief release may come later or be withdrawn.
+// Never reconstruct this snapshot from mutable day or planning records.
+export function saveAppliedTimetable(sql,day,version,starts) {
+  const {date}=day;
+  const {snapshot,aliases,baseline,start}=timetableSnapshot(sql,day);
+  const periodTimes=starts.map((_,p)=>schoolInterval(starts,p));
+  if (periodTimes.length!==17 || !periodTimes.every(Boolean))
+    throw new Problem('Review the school timetable clock before applying.',409);
+  sql.exec(`CREATE TABLE IF NOT EXISTS stapler_grid(
+    day TEXT,version INTEGER,seq INTEGER,content TEXT NOT NULL,PRIMARY KEY(day,version,seq))`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS stapler_grid_accounts(
+    day TEXT,version INTEGER,staff TEXT,email TEXT,detail TEXT NOT NULL,PRIMARY KEY(day,version,staff))`);
+  for(const [seq,part] of chunksOf({snapshot,periodTimes}))
+    sql.exec('INSERT INTO stapler_grid VALUES (?,?,?,?)',date,version,seq,part);
+  const eligible=new Set(day.staff.map(p=>p.id));
+  const links=[];
+  // A broken directory cannot supply a personal identity. The dated grid
+  // remains available to authorised Roster readers without personal links.
+  let verified;
+  try { verified=verifiedContacts(sql); } catch { return; }
+  for(const [email,staff] of verified) {
+    if (!staff || !eligible.has(staff)) continue;
+    const originalId=start?.aliases ? start.aliases.get(staff) : staff;
+    const detail={alias:aliases.get(staff),baseline:baseline.get(originalId),
+      ...(originalId && start?.times && {baselineTimes:start.times})};
+    links.push([date,version,staff,email,JSON.stringify(detail)]);
   }
+  // Five values per record, within SQLite's statement parameter limit.
+  for(let i=0;i<links.length;i+=20) {
+    const batch=links.slice(i,i+20);
+    sql.exec('INSERT INTO stapler_grid_accounts VALUES '+batch.map(()=>'(?,?,?,?,?)'),...batch.flat());
+  }
+}
+
+function* chunksOf(value) {
+  const json=JSON.stringify(value);
+  for (let from=0,seq=0;from<json.length;seq++) {
+    let end=Math.min(json.length,from+128*1024);
+    if(end<json.length && /[\ud800-\udbff]/.test(json[end-1]))end--;
+    yield [seq,json.slice(from,end)];
+    from=end;
+  }
+}
+
+function hasGrid(sql) {
+  return !![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_grid'")].length;
+}
+
+function appliedDay(sql,date,comparison) {
+  if(!hasGrid(sql))return;
+  const chunks=[];
+  let appliedVersion;
+  for(const row of sql.exec(`SELECT version,seq,content FROM stapler_grid
+    WHERE day=? AND version=(SELECT MAX(version) FROM stapler_applied WHERE day=?) ORDER BY seq`,date,date)) {
+    if(row.seq!==chunks.length)return {day:null};
+    chunks.push(row.content);
+    appliedVersion=row.version;
+  }
+  if(!chunks.length)return;
+  try {
+    const {snapshot,periodTimes}=JSON.parse(chunks.join(''));
+    const {baselineSource,...day}=snapshot;
+    if(day.staplerDate!==date || !usableBaseline(day,date) || !Array.isArray(periodTimes) ||
+        periodTimes.length!==17 || periodTimes.some(t=>typeof t!=='string'))return {day:null};
+    if(day.baseline && !usableBaseline(day.baseline,date))delete day.baseline;
+    return {day,appliedVersion,periodTimes,...(comparison && day.baseline &&
+      ['working','upload'].includes(baselineSource) && {baselineSource})};
+  } catch {return {day:null};}
 }
 
 // Planning permission and personal timetable visibility are independent.
 // Only return date labels. Opening one always rechecks the current release.
 export function mySuspensions(sql,user,today,applied) {
   const upcoming=[...applied.keys()].filter(day=>day>=today).sort();
-  if (!upcoming.length || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length)
-    return [];
+  if (!upcoming.length) return [];
+  const hasApplied=hasGrid(sql);
+  const hasPublished=[...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_personal_links'")].length;
+  if(!hasApplied && !hasPublished)return [];
   const staff=verifiedContacts(sql).get(user.email);
   if (!staff) return [];
+  const links=new Map();
+  if(hasApplied) for(const row of sql.exec(`SELECT g.day,g.version,a.staff FROM stapler_grid g
+    LEFT JOIN stapler_grid_accounts a ON a.day=g.day AND a.version=g.version AND a.staff=? AND a.email=?
+    WHERE g.day>=? AND g.seq=0`,staff,user.email,today))
+    if(applied.get(row.day)===row.version)links.set(row.day,!!row.staff);
+  if(!hasPublished || upcoming.every(date=>links.has(date)))return upcoming.filter(date=>links.get(date));
   const data=noticeRoster(sql,today,today,true);
   const latest=new Map((data.archive || []).map(row=>[row.date,row.id]));
+  const released=new Set([...sql.exec('SELECT publication FROM roster_personal_links WHERE staff=? AND email=?',
+    staff,user.email)].map(row=>row.publication));
   return upcoming.filter(date=>{
+    if(links.has(date))return links.get(date);
     const publication=latest.get(date);
     if (!publication || data.visibility?.[date]!==true) return false;
-    const [link]=sql.exec('SELECT 1 FROM roster_personal_links WHERE publication=? AND staff=? AND email=?',
-      publication,staff,user.email);
-    return !!link && visibleDay(sql,date,data).day?.staplerDate===date;
+    return released.has(publication) && visibleDay(sql,date,data).day?.staplerDate===date;
   });
 }
 
@@ -298,6 +384,8 @@ function usableBaseline(grid,date) {
 }
 
 function visibleDay(sql,date,data,comparison=false) {
+  const applied=appliedDay(sql,date,comparison);
+  if(applied)return applied;
   if (data.visibility?.[date] !== true) return {day:null};
   const latest = data.archive?.findLast(row=>row.date === date);
   if (!latest || ![...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='roster_public_timetables'")].length)

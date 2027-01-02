@@ -245,7 +245,7 @@ test('Offline rehearsal restores a complete dated Roster and holds all dispatch 
 
 test('Inline reports, earlier receipts, legacy STAPLER aliases and old notice manifests remain readable',t=>{
   const f=fixture(t,2,(db,sql)=>{
-    db.exec("DROP TABLE wa_venue_review;"+
+    db.exec("DROP TABLE wa_venue_review; DROP TABLE stapler_grid; DROP TABLE stapler_grid_accounts;"+
       "UPDATE roster_report_receipts SET payload=json_extract(payload,'$.payload');"+
       "UPDATE suite_roster_data SET content=json_remove(content,'$.noticeIndex') WHERE part='index';"+
       // Releases from before version zero also predate the source label.

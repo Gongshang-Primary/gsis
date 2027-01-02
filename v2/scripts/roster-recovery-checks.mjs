@@ -217,7 +217,7 @@ function timetable(grid) {
   return staff;
 }
 
-function plans(table,data) {
+function plans(table,data,sql) {
   const baselines = chunks(table('roster_baseline_parts','id,seq'),r=>r.id);
   const patterns=chunks(table('roster_baseline_patterns','id,seq'),r=>r.id);
   check([...patterns.keys()].every(id=>baselines.has(id)));
@@ -337,13 +337,29 @@ function plans(table,data) {
     }
   }
   const appliedVersions = new Map();
+  const appliedKeys=new Set();
   const active = new Map();
   for (const {day,version} of table('stapler_applied','day,version')) {
+    appliedKeys.add(byDay(day,version));
     check(confirmed.has(byDay(day,version)));
     check(!applicationSetupIssue(records.get(byDay(day,version))));
     appliedVersions.set(day,version);
     active.set(day,confirmed.get(byDay(day,version)));
   }
+  const snapshots=new Map();
+  for(const [key,{snapshot,periodTimes}] of chunks(table('stapler_grid','day,version,seq'),r=>byDay(r.day,r.version))) {
+    const [date]=JSON.parse(key);
+    check(appliedKeys.has(key) && snapshot.date===date && snapshot.staplerDate===date);
+    check(Array.isArray(periodTimes) && periodTimes.length===17 && periodTimes.every(text));
+    timetable(snapshot);
+    if (snapshot.baseline) timetable(snapshot.baseline);
+    snapshots.set(key,snapshot);
+  }
+  personalLinks(table,snapshots,sql,table('stapler_grid_accounts').map(row=>{
+    const link=JSON.parse(row.detail);
+    check(Object.keys(link).every(k=>['alias','baseline','baselineTimes'].includes(k)));
+    return {...row,publication:byDay(row.day,row.version),detail:JSON.stringify({...link,absent:[]})};
+  }));
   for (const [day,lessons] of active) check(data.days[day]?.staplerDate===day && same(data.days[day].lessons,lessons));
   for (const day of Object.values(data.days)) {
     if (day.staplerDate) check(active.has(day.date) && day.staplerDate===day.date);
@@ -420,7 +436,7 @@ function dailyMail(table) {
   }
 }
 
-function personalLinks(table,projected,sql) {
+function personalLinks(table,projected,sql,links=table('roster_personal_links')) {
   // Links refer to the frozen publication, never the current Contacts list.
   // A teacher can have no lessons or appear in just one of the two grids.
   const assigned=new Set();
@@ -442,7 +458,7 @@ function personalLinks(table,projected,sql) {
       day.baselineSource===startingPlan(day.date)?.baselineSource);
     timetable(day.baseline);
   }
-  for (const {publication,staff,email,detail} of table('roster_personal_links')) {
+  for (const {publication,staff,email,detail} of links) {
     const day=projected.get(publication), link=JSON.parse(detail);
     check(day && text(staff) && text(email) && email===email.toLowerCase() && /^[^@\s]+@gsps\.edu\.sg$/.test(email));
     claim(publication,'email',email);
@@ -674,7 +690,7 @@ export function verifyRestore(db,progress) {
   progress('baseline and STAPLER history');
   const summary = {
     revision,days:days.length,assignments,runs:data.runs.length,
-    ...reportState,...publicationState,...plans(table,data),
+    ...reportState,...publicationState,...plans(table,data,sql),
   };
   // An old reader would silently miss indexed rows. Rehearse the actual
   // conversion under a rollback, then a normal current reader save and read.

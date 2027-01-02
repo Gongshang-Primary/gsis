@@ -1,5 +1,9 @@
 # Roster feature comparison
 
+## Applied day visibility · SRC 296 and 298
+
+Apply stores an immutable dated view in the same transaction as the working timetable and venue checks. Every authorised Roster user can see that view immediately. Personal comparisons also require the verified account link from Apply. A subsequent draft or confirmation cannot replace the view. Daily Notify controls relief separately. Older dates without an applied snapshot retain their existing publication rules. No backfill or retroactive release.
+
 ## Evidence as of 2 January 2027 at 16:43 Singapore
 
 The [release record](../docs/coordination/tasks/v2-release-evidence-462.md) covers [V2 release 217](https://github.com/Gongshang-Primary/gsis/pull/462). The historical baseline below describes older revisions. The original Roster remains official.

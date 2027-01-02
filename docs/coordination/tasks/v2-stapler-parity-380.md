@@ -167,3 +167,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 2 January 2027 · Source order and active cards
 
 [Keep aSc teachers and Deploy forms and teaching groups in source order](v2-stapler-source-order-478.md)
+
+### 2 January 2027 · Apply and relief visibility
+
+[Show applied STAPLER timetables independently of relief publication](v2-stapler-apply-visibility-478.md)

@@ -957,7 +957,7 @@ export function mount(root, ctx) {
       const count = messages.length;
       review.add(
         el('strong',target + ' · ' + audience.selectedOptions[0].text),
-        el('p','Staff will see the timetable, cover and allocation log, including editor names and reasons. Shared files remain accessible after hiding the roster.'),
+        el('p','Staff will see relief assignments and the allocation log, including editor names and reasons. Applied STAPLER timetables remain visible even when relief is hidden. Shared files remain accessible.'),
         el('strong', count ? count + (count === 1 ? ' WhatsApp message' : ' WhatsApp messages') : 'No WhatsApp notices for this release.'),
       );
       const clockNotice = clockReview(target,ctx.periodStarts,ctx.issuedClock);
@@ -1141,9 +1141,13 @@ export function mount(root, ctx) {
         if (screen==='Capacity') target.tools.append(button('Refresh availability',()=>render()));
         return;
       }
-      status.textContent=(result.day.lessons?.length ? 'Published lessons · ' : 'Published timetable · No lessons on ')+requested;
-      if (screen==='Capacity') meetingAvailability(target,result.day,{ctx,refresh:()=>render()});
-      else timetable({ui:target,day:result.day,ctx,go,readOnly:true});
+      status.textContent=result.appliedVersion ? 'Applied timetable · v'+result.appliedVersion+' · '+requested :
+        (result.day.lessons?.length ? 'Published lessons · ' : 'Published timetable · No lessons on ')+requested;
+      const reader=result.appliedVersion ? {...ctx,appliedVersion:result.appliedVersion,
+        periodStarts:result.periodTimes.map(time=>time.split(' to ')[0])} : ctx;
+      if (result.appliedVersion) ctx.status(status.textContent);
+      if (screen==='Capacity') meetingAvailability(target,result.day,{ctx:reader,refresh:()=>render()});
+      else timetable({ui:target,day:result.day,ctx:reader,go,readOnly:true});
     } catch (e) {
       if (!status.isConnected) return;
       status.textContent=e.message;

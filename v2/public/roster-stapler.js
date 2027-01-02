@@ -544,7 +544,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
     if (!live()) return;
     const d=personal=modal('My suspended timetable',true);
     const host=el('div');
-    d.add(host,el('p','This shows your published timetable only. Changes in the planner stay private until released.','hint'));
+    d.add(host,el('p','You see the last applied timetable. Saving, restoring or confirming a plan does not replace it. Relief is released separately.','hint'));
     d.show();
     personalTimetable(host,ctx,day,undefined,true);
   }
@@ -713,7 +713,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
       if (!live()) return;
       if (!Array.isArray(dates)) throw Error('Could not verify suspension dates. Refresh dates to try again.');
       if (ctx.teacherPattern && publishedDates.length) {
-        released.append(el('h3','My published suspensions'));
+        released.append(el('h3','My suspended timetables'));
         const links=el('div',null,'toolbar');
         for (const day of publishedDates) {
           const text=(day===today?'Today · ':'')+format.format(new Date(day));
@@ -759,7 +759,7 @@ export function staplerDates(ui,ctx,date,openPlan) {
       const checked=time(Date.now());
       freshness=setTimeout(()=>{ if (live()) notice.textContent='Dates checked '+checked+'.'; },60000);
       if (!dates.length) {
-        list.append(el('p',publishedDates.length ? 'You have no planning dates. Your published timetables are above.' :
+        list.append(el('p',publishedDates.length ? 'You have no planning dates. Your suspended timetables are above.' :
           'No suspension dates are available to you yet. Choose a date above to get started.'));
       }
       const headers=['Date','Saved plan','Confirmation','Access','Editing','Actions'];
@@ -1486,12 +1486,17 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     reviewOverlaps(changes,placed,[...(state.customClasses || []),...(state.emptyClasses || [])]);
     rosterComparison(changes,state.operational,placed,labels);
     supervision(changes,state.recessReview);
-    d.add(el('p','Replace all lessons on '+date+' with confirmed version '+state.version+
-      '? Existing absences stay. Staff publication stays separate.'),
+    const reviewed=state.version;
+    d.add(el('p','Replace the working timetable for '+date+' with confirmed version '+reviewed+
+      '? All Roster users will see it immediately.'+
+      (state.appliedVersion ? ' This replaces applied version '+state.appliedVersion+'.' : '')+
+      ' Existing absences stay. Daily Notify releases relief assignments separately.'),
       el('p','Check availability and weekly R for any new teachers before allocating relief.','hint'),changes);
     d.add(el('p','Applying can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.','ops-warning'));
     d.submit('Apply to Roster',()=>{
-      if (busy || !mine()) throw Error('Refresh the plan and check this date again.');
+      if (busy || !mine() || !state.canApply || state.version!==reviewed ||
+          state.confirmedVersion!==reviewed || state.date!==date || changed())
+        throw Error('Refresh the plan and check this date again.');
       if (live()) call('apply');
     });
     d.show();
@@ -1552,6 +1557,22 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     heading.append(el('strong',meta.join(' · ')));
     tools.prepend(heading);
     access(host,state,ctx.user,call,dialog);
+    if (state.canEdit || state.canViewPast) {
+      const steps=el('ol',null,'stapler-stages');
+      steps.setAttribute('aria-label','Plan stages for '+date);
+      for (const [label,progress] of [
+        ['Save draft',changed() ? 'Unsaved edits' : version ? 'Saved v'+version : 'Starting plan'],
+        ['Confirm plan',confirmedVersion ? 'Agreed v'+confirmedVersion : 'Awaiting agreement'],
+        ['Apply to Roster',appliedVersion ? 'Visible v'+appliedVersion : 'Not applied'],
+      ]) {
+        const item=el('li');
+        item.append(el('strong',label),el('span',progress));
+        steps.append(item);
+      }
+      host.append(steps,el('p','Confirm records agreement. Only an admin or the duty officer can apply the current confirmed version. '+
+        'Apply changes the timetable immediately for all Roster users. Edits and restores stay private until applied.'+
+        (state.canApply ? ' Daily Notify releases relief assignments separately.' : ''),'hint'));
+    }
     const fixedIssue=state.placementBlocked ? '' : state.blocked;
     if (fixedIssue && state.canApply) host.append(el('p',fixedIssue,'ops-warning'));
     if (state.canViewPast) tools.prepend(el('span','Past date · View only'));
@@ -1849,7 +1870,9 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         else actions.append(button('Preview draft',()=>call('validate',{...guarded(),lessons,classImport}),'primary'));
       } else if (state.canConfirm && confirmedVersion !== version) {
         actions.append(button('Confirm plan',()=>ask('Confirm plan',
-          'Confirm saved version '+version+' for '+date+'? The duty team applies it separately.',
+          'Confirm saved version '+version+' for '+date+' as version '+(version+1)+
+          '? This records agreement only. '+(appliedVersion ? 'Applied version '+appliedVersion+' stays visible.' :
+          'The working timetable stays unchanged.')+' An admin or duty officer applies it separately.',
           ()=>call('confirm',guarded())),'primary'));
       } else if (state.canApply && standard && !fixedIssue && confirmedVersion === version && appliedVersion !== version) {
         if (revision !== ctx.revision)

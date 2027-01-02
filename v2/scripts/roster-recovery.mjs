@@ -45,6 +45,8 @@ const schemas = {
   stapler_versions: 'day TEXT,version INTEGER,actor TEXT,at INTEGER,kind TEXT,source INTEGER,PRIMARY KEY(day,version)',
   stapler_chunks: 'day TEXT,version INTEGER,seq INTEGER,content TEXT,PRIMARY KEY(day,version,seq)',
   stapler_applied: 'day TEXT,version INTEGER,actor TEXT,at INTEGER,PRIMARY KEY(day,version)',
+  stapler_grid: 'day TEXT,version INTEGER,seq INTEGER,content TEXT NOT NULL,PRIMARY KEY(day,version,seq)',
+  stapler_grid_accounts: 'day TEXT,version INTEGER,staff TEXT,email TEXT,detail TEXT NOT NULL,PRIMARY KEY(day,version,staff)',
   stapler_aliases: 'day TEXT,teacher TEXT,alias TEXT UNIQUE,PRIMARY KEY(day,teacher)',
 };
 const moduleTables = new Set(['suite_documents','suite_history','module_members','membership_history']);
