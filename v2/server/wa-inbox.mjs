@@ -1,3 +1,4 @@
+import {receiptOrder} from './wa-receipt-order.mjs';
 import { Problem, string, uuid } from './classes.mjs';
 import { graph, account, sender, ready, options, retrieve, submit, submitText, uncertain } from './wa-provider.mjs';
 import { mergeTemplates, renderTemplate } from './wa-catalog.mjs';
@@ -37,7 +38,6 @@ export function setupInbox(sql) {
   sql.exec('CREATE INDEX IF NOT EXISTS wa_replay_expiry ON wa_replay(expires)');
 }
 
-const receiptOrder = ['sent', 'failed', 'delivered', 'read'];
 // Meta can deliver a status before the send response. Reconcile on either arrival.
 export function settleReceipt(sql, receipt) {
   const row = first(sql, 'SELECT status,detail FROM wa_receipts WHERE receipt=?', receipt);

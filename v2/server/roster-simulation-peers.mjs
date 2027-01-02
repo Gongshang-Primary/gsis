@@ -7,7 +7,7 @@ const invalid=()=>new Problem('Choose a linked teacher and an available simulate
 
 // Surrogates are generated only for linked, unique accounts. This in-memory
 // directory is never passed to a transport or returned to a browser.
-export function simulationPeers({day,accounts=[],starts,peerStaff},keys) {
+export function simulationPeers({day,accounts=[],starts,peerStaff},keys,updateClock) {
   const date=day.date;
   const linked=new Set(accounts);
   const people=day.staff.filter(p=>linked.has(p.id)).map(p=>({
@@ -18,7 +18,8 @@ export function simulationPeers({day,accounts=[],starts,peerStaff},keys) {
   if (peerStaff) project.peer=day=>({...day,staff:peerStaff});
   const replies=new Map();
   let officers=[],exchange,serial=0;
-  const data=day=>({days:{[date]:day},exchange});
+  let released;
+  const data=day=>({days:{[date]:day},exchange,...released});
   function view(day,actor,now) {
     const user=lookup.get(actor);
     if (!user) throw invalid();
@@ -89,8 +90,9 @@ export function simulationPeers({day,accounts=[],starts,peerStaff},keys) {
       choices:b.choices.map(p=>keys.get(p.id))})).filter(b=>b.choices.length);
     return {officers,linked:[...lookup.keys()],held:holds.size,peer:{actor,blocks,requests}};
   }
-  return {data,project,act,roster,change,refreshed,result,
+  return {lookup,data,project,act,roster,change,refreshed,result,
     onDuty:actor=>officers.includes(actor),
+    released(data,issued){released=data;starts=updateClock(issued);},
     scheduled(next){exchange=next;},
     timed:()=>exchange?.requests.some(r=>r.status==='pending')};
 }

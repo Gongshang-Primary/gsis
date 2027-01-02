@@ -1,5 +1,6 @@
 import {manualLoad} from '../public/suite-roster-engine.js';
 import {simulatedCell} from './roster-simulation-manual.mjs';
+import {simulationNotices} from './roster-simulation-notices.mjs';
 import {simulationPeers} from './roster-simulation-peers.mjs';
 import {peerHolds} from '../public/roster-peer-clock.js';
 import {Problem} from './classes.mjs';
@@ -39,19 +40,35 @@ function changeAbsence(day,id,selected,individual) {
 
 // The only public references are positions in this exact snapshot. Preserve
 // real keys inside the engine so its priority and tie decisions stay intact.
-export function replay(input,events,actor,review) {
-  const {issued}=input;
-  const starts=lockStarts(input.day.date,input.starts,issued);
+export function replay(input,events,actor,review,releasePreview) {
+  let {issued}=input;
+  let starts=lockStarts(input.day.date,input.starts,issued);
   let day=input.day,settled;
   const date=day.date;
   const keys=new Map(day.staff.map(({id},i)=>[id,'T'+(i+1)]));
   const ids=new Map([...keys].map(([id,key])=>[key,id]));
-  const peers=simulationPeers({...input,starts},keys);
+  const peers=simulationPeers({...input,starts},keys,clock=>{
+    issued=clock;
+    starts=lockStarts(input.day.date,input.starts,issued);
+    return starts;
+  });
+  const notices=simulationNotices(input,keys,peers);
   const log=[],slots=new Set(),runs=[],reasons=new Map();
   const zero=Date.parse(date+'T00:00:00+08:00');
   let now=zero-9*3600000,rules='';
   const context=state=>({day,state,keys,now,starts,peers,step:log.length});
   for (const event of events) {
+    if (event?.type==='release') {
+      log.push({at:singapore(now),...notices.publish(day,now,log.length,event)});
+      day=peers.refreshed(day,now);
+      settled=undefined;
+      continue;
+    }
+    if (event?.type==='delivery' || event?.type==='ack') {
+      const entry=event.type==='ack'?notices.acknowledge(event,now):notices.deliver(event,now);
+      log.push({at:singapore(now),...entry});
+      continue;
+    }
     if (event?.type==='manual') {
       const state=schedule(day);
       const result=simulatedCell(context(state),event.actor,event.key,event);
@@ -149,6 +166,8 @@ export function replay(input,events,actor,review) {
   const lessons=day.lessons.filter(row=>!row.suspended).map(row=>({subject:row.subject,className:row.className,
     venue:row.venue,teachers:row.teachers.map(id=>keys.get(id)),periods:periods(row.periods)}));
   const manual=review===undefined ? undefined : simulatedCell(context(state),actor,review);
-  return {...peers.result(day,now,actor),...(manual && {manual}),at:singapore(now),staff,lessons,demands,log,window,rules,
+  const people=peers.result(day,now,actor);
+  return {...people,notices:notices.result(day,now,log.length,people.peer.actor,releasePreview),
+    ...(manual && {manual}),at:singapore(now),staff,lessons,demands,log,window,rules,
     capacity:capacity.periods.map(row=>({period:row.period,eligible:row.green.map(id=>keys.get(id)),exclusions:row.exclusions}))};
 }

@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {defaultSchool,date,admin,duty,colleague} from './roster-default-school.mjs';
 import {writeRoster} from '../server/suite-roster-storage.mjs';
+import {replay} from '../server/roster-simulation-replay.mjs';
+import {emptyDay} from '../public/suite-roster-policy.js';
+import {schoolInterval} from '../public/roster-period-time.js';
+import {defaultPeriodStarts} from '../server/wa-roster.mjs';
 import {suiteRequest} from '../server/suite.mjs';
 
 const virtual='2027-01-11';
@@ -294,5 +298,103 @@ test('Manual gaps keep their decisions on another absence and clear when the ori
     const again=await run([...cancelled,absence,evening]);
     assert.equal(again.demands[0].origin,'automatic');
     await run([...marked,{type:'advance',time:virtual+'T08:00'}],'D1',400);
+  }
+});
+async function releases(f,source='baseline') {
+  const request=rehearsal(f);
+  const {snapshot}=await request({source});
+  const run=async(events,actor='T2',releasePreview='changed',status=200)=>
+    (await request({events,source,snapshot,actor,releasePreview},admin,status)).notices;
+  const issue=async(events,mode='changed')=>{
+    const {preview}=await run(events,'T2',mode);
+    return [...events,{type:'release',actor:'T2',mode,identity:preview.identity}];
+  };
+  return {run,issue};
+}
+const accepted=[line,absence,ask,reply('accept')];
+const delivery=(status,key='N1')=>({type:'delivery',actor:'T2',status,key});
+
+test('Simulated quiet release, missed notice, delivery and acknowledgment are separate decisions',async t=>{
+  const f=defaultSchool(t);
+  const {run,issue}=await releases(f);
+  const before=await run(accepted);
+  assert.equal(before.publication,null);
+  assert.equal(before.preview.messages[0].to,'T2');
+  const quiet=await issue(accepted,'quiet');
+  assert.deepEqual((await run(quiet)).messages,[]);
+  assert.equal((await run(quiet)).preview.messages.length,0);
+  const events=await issue(quiet,'all');
+  const other=await run(events,'T1');
+  assert.equal(other.preview,undefined);
+  assert.deepEqual(other.messages,[]);
+  const ack={type:'ack',actor:'T2',publication:'R2'};
+  await run([...events,{...ack,actor:'T1'}],'T1','changed',400);
+  await run([...events,{...ack,publication:'R1'}],'T2','changed',400);
+  await run([...events,delivery('read')],'T2','changed',400);
+  const seen=[...events,delivery('accepted'),delivery('read'),delivery('sent')];
+  const result=await run(seen);
+  assert.equal(result.messages[0].status,'read');
+  assert.equal(result.personal.acknowledged,false);
+  assert.deepEqual(result.personal.duties.map(d=>d.period),[2]);
+  const done=await issue([...seen,ack],'all');
+  assert.equal((await run(done)).personal.acknowledged,true);
+  assert.deepEqual((await run(done)).messages,result.messages);
+  assert.deepEqual(await run(accepted),before);
+});
+
+test('Rejected submissions retry once. An uncertain submission blocks repeats and stale decisions fail',async t=>{
+  const {run,issue}=await releases(defaultSchool(t));
+  const events=await issue(accepted);
+  const rejected=[...events,delivery('rejected')];
+  assert.equal((await run(rejected)).messages[0].retryable,true);
+  const retried=[...rejected,delivery('retry')];
+  assert.equal((await run(retried)).messages[1].parent,'N1');
+  await run([...retried,delivery('retry')],'T2','changed',400);
+  await run([...rejected,{type:'advance',time:'2027-01-10T15:15'},delivery('retry')],'T2','changed',400);
+  const held=[...events,delivery('uncertain')];
+  await run([...held,delivery('retry')],'T2','changed',400);
+  const removed=[...held,{...absence,periods:[]}];
+  assert.match((await run(removed)).preview.skipped[0].reason,/uncertain/);
+  await run([...accepted,evening,events.at(-1)],'T2','changed',400);
+  await run([...events,{type:'lineup',officers:[]},delivery('accepted')],'T2','changed',400);
+});
+
+test('An unchanged release preserves an undelivered peer cancellation',async t=>{
+  const {run,issue}=await releases(defaultSchool(t));
+  const first=await issue(accepted);
+  const changed=await issue([...first,{...absence,periods:[]}]);
+  const result=await run(await issue(changed,'quiet'));
+  assert.deepEqual(result.messages.map(m=>[m.status,m.kind]),[
+    ['superseded','relief_assignment'],['queued','mutual_override']]);
+  assert.equal(result.messages[1].ready,true);
+  assert.deepEqual(result.personal.duties,[]);
+});
+
+test('Personal rehearsal compares the applied day against its saved original, with no real notices',async t=>{
+  const f=appliedSchool(t);
+  const {run,issue}=await releases(f,'applied');
+  const {personal}=await run(await issue([line]),'T1');
+  assert.equal(personal.grid.baselineKnown,true);
+  assert.ok(personal.grid.baseline.cells[2].includes('1A'));
+  assert.ok(personal.grid.modified.cells[4].includes('Synthetic Hall'));
+  assert.deepEqual(personal.grid.modified.cells[2],['','','','']);
+  assert.equal(f.sql.exec('SELECT count(*) n FROM wa_jobs')[0].n,0);
+});
+test('An early lock cannot leak into the message clock. A started duty keeps the complete earlier clock',()=>{
+  const staff=['A','B'].map(id=>({id,name:'Test '+id,group:'EO',quota:'4',available:''}));
+  const day={...emptyDay(virtual),staff,reliefDefaults:staff.map(({id,group})=>({id,group})),
+    lessons:[{id:'lesson',teachers:['A'],subject:'EL',periods:'2',className:'1A'}]};
+  const times=starts=>Array.from({length:17},(_,p)=>schoolInterval(starts,p));
+  const input={day,accounts:['A','B'],starts:defaultPeriodStarts,evidence:{times:times(defaultPeriodStarts)},
+    issued:{date:virtual,times:times({...defaultPeriodStarts,2:'07:50'}),periods:[2]}};
+  const run=events=>replay(input,events,'T2',undefined,'changed').notices;
+  for (const [at,bell] of [['07:40','08:00'],['07:55','07:50']]) {
+    const events=[...accepted,{type:'advance',time:virtual+'T'+at}];
+    const release={type:'release',mode:'changed',actor:'T2',identity:run(events).preview.identity};
+    const result=run([...events,release]);
+    assert.equal(result.personal.grid.periods[2].start,bell);
+    assert.ok(result.messages[0].detail.includes(bell));
+    const changed=events.map(e=>e.type==='absence'?{...e,periods:[2,10]}:e);
+    assert.throws(()=>run([...changed,release]),error=>error.status===400);
   }
 });

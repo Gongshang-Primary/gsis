@@ -211,6 +211,9 @@ const roster = {
         'Review the hold deadline and the start time separately. Move clock only advances time without a draft. Accepting charges R once for each agreed duty. The balance can go below zero. Confirm retained periods after a change. An expired request cannot be accepted after a conflicting duty is removed.',
         'Select Next check to reach the next scheduled draft or enter a Singapore date and time and select Check now. A late check runs only the current slot. Repeating a slot cannot charge R twice.',
         'Check Cover, Staff, availability and R, then the Simulation log. Keep for comparison holds one result while you try another. Undo last step reverses one change. Reset rehearsal clears the steps. Clear comparison removes the retained result.',
+        'Open Release and messages. Choose a simulated duty officer, then Preview release. Review the names, duties and exclusions. Changed duties covers changes only. Include missed notices also checks for unchanged duties with no notice. Release without messages updates the copy quietly.',
+        'Choose Simulate release to update the teacher views in this copy. Under Simulated receipts, try acceptance, rejection or uncertainty. Only a first rejection can be retried, once within 15 minutes and before expiry. Only an Admin can retry in daily use. Uncertain submissions hold further notices for that teacher.',
+        'Choose View as for a recipient. Compare the simulated release with the usual baseline. Acknowledge the duties as that teacher. A read receipt alone does not count. Undo last step reverses one action in this copy.',
         'Load a new copy if the source changes. Leaving the page clears the rehearsal.'
       ], ['A proposed allocation is for training only. It does not establish that the school published cover or sent a notice.']),
     chapter('duty-roster', 'Schedule the duty team', manager, 'Roster › SMC Duty Roster',

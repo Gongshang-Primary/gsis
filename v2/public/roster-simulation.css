@@ -96,3 +96,9 @@
 }
 .sim-page .sim-manual select {width:min(100%,24rem)}
 .sim-page p > small {display:block;margin-top:4px}
+.sim-page [data-sim-panel=release] section,.sim-page .sim-day {width:100%}
+.sim-page [data-sim-panel=release] section[hidden] {display:none}
+.sim-page .sim-day .table-scroll {max-width:100%;overflow:auto}
+.sim-page .sim-day .ops-daily-overlay {width:max-content;min-width:100%}
+.sim-page .sim-day .ops-daily-overlay :is(td,th) {min-width:7rem;max-width:10rem}
+.sim-page .sim-day .ops-daily-overlay .timetable-day {position:sticky;left:0;z-index:1}
