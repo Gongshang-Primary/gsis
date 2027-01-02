@@ -1212,7 +1212,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
         }
       }
       if (action === 'apply') {
-        await ctx.save({applyStapler:{date,...guarded()}});
+        await ctx.save({applyStapler:{date,...guarded(),venueReview:extra.venueReview}});
         if (!live()) return;
         clearDraft();
         stopLock();
@@ -1478,6 +1478,12 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     d.add(el('p','Copy lessons and teachers to '+date+'. Later edits stay on their own date.'),from);
     reviewStart(d,'Start with copy',()=>({copy:choices[Number(from.value)]}));
   }
+  function bookingSummary(impact) {
+    if (!impact) return 'Booking check unavailable. Refresh the plan before applying.';
+    return impact.count ? 'Applying version '+impact.version+' will cancel '+impact.count+
+      ' confirmed venue booking'+(impact.count===1?'':'s')+' on '+date+'. Review these bookings in Venues.' :
+      'No confirmed venue bookings would be cancelled for version '+impact.version+'.';
+  }
   function applyPlan(names) {
     const d=dialog('Apply to Roster');
     const changes=el('div');
@@ -1492,12 +1498,23 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
       (state.appliedVersion ? ' This replaces applied version '+state.appliedVersion+'.' : '')+
       ' Existing absences stay. Daily Notify releases relief assignments separately.'),
       el('p','Check availability and weekly R for any new teachers before allocating relief.','hint'),changes);
-    d.add(el('p','Applying can cancel confirmed venue bookings that newly conflict with the timetable. This does not publish the relief roster.','ops-warning'));
+    const impact=state.venueImpact;
+    d.add(el('p',bookingSummary(impact),impact?.count ? 'ops-warning' : 'hint'));
+    if (!impact) return d.show();
+    const acknowledge=el('input');
+    if (impact.count) {
+      const label=el('label',null,'archive-confirm');
+      acknowledge.type='checkbox';
+      acknowledge.required=true;
+      label.append(acknowledge,'I reviewed the bookings and approve the cancellations for '+date+'.');
+      d.add(label);
+    }
     d.submit('Apply to Roster',()=>{
       if (busy || !mine() || !state.canApply || state.version!==reviewed ||
           state.confirmedVersion!==reviewed || state.date!==date || changed())
         throw Error('Refresh the plan and check this date again.');
-      if (live()) call('apply');
+      if (impact.count && !acknowledge.checked) throw Error('Review and approve the cancellations first.');
+      if (live()) call('apply',{venueReview:impact});
     });
     d.show();
   }
@@ -1575,6 +1592,8 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     }
     const fixedIssue=state.placementBlocked ? '' : state.blocked;
     if (fixedIssue && state.canApply) host.append(el('p',fixedIssue,'ops-warning'));
+    if (state.canApply && version && appliedVersion!==version && !changed())
+      host.append(el('p',bookingSummary(state.venueImpact),state.venueImpact?.count===0?'hint':'ops-warning'));
     if (state.canViewPast) tools.prepend(el('span','Past date · View only'));
     else if (!state.canEdit) {
       if (!state.lessons?.length || state.confirmedVersion !== version) {
@@ -1875,7 +1894,7 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
           'The working timetable stays unchanged.')+' An admin or duty officer applies it separately.',
           ()=>call('confirm',guarded())),'primary'));
       } else if (state.canApply && standard && !fixedIssue && confirmedVersion === version && appliedVersion !== version) {
-        if (revision !== ctx.revision)
+        if (!state.venueImpact || revision !== ctx.revision)
           actions.append(el('span','Refresh Roster before applying this version.'));
         else {
           applyButton=button('Apply to Roster',()=>applyPlan(names),'primary');

@@ -302,7 +302,8 @@ test('Suite.run authenticates, fences and audits STAPLER activation with the Ros
   const current=()=>suite.run('venues','state',admin).data.bookings[0];
   const saved=run('stapler',{...command(open),action:'save',lessons:[{...open.lessons[0],teachers:[open.staff[1].id],className:'5B',venue:'A1'}]});
   const confirmed=run('stapler',{...command(saved,open.token),action:'confirm'});
-  const apply={applyStapler:command(confirmed,open.token)};
+  const apply={applyStapler:{...command(confirmed,open.token),venueReview:confirmed.venueImpact}};
+  assert.equal(confirmed.venueImpact.count,1);
   assert.throws(()=>run('save',{revision:0,data:{...apply,days:{}}}));
   f.sql.exec("CREATE TRIGGER fail_save BEFORE INSERT ON suite_history BEGIN SELECT RAISE(ABORT,'write failed'); END");
   assert.throws(()=>run('save',{revision:0,data:apply}),/write failed/);

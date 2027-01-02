@@ -701,3 +701,7 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 1. Save a draft with one instruction on P0. Reopen the planner. Move that lesson to P3. Save to online must require review before creating a revision.
 2. Return to Plan management, review changed instructions and retain the original note. Verify the next saved draft shows P3 on both grids and the original P0 reference separately in Planning notes.
 3. Rename or delete a custom class with an attached instruction. Check the warning, original text in Planning notes and separate historical preview. Renaming another class must leave unaffected instructions attached.
+
+### STAPLER booking review
+
+Using synthetic records, move a lesson into a booked room. Verify the saved draft count as the dated manager without acquiring the lease. Verify no booking details in the response and no booking change at Confirm. Reject missing, stale, wrong date and wrong version cancellation reviews. Check rollback across the lease, timetable, bookings and publication. Test an acknowledged cancellation and a date with no conflicts on a phone. Keep unrelated room and other date records intact.
