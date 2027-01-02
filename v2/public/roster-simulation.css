@@ -1,0 +1,87 @@
+.sim-page {
+  display:grid;
+  gap:12px;
+  width:min(100%,1400px);
+  margin:auto;
+  color:#203d52;
+  overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;
+}
+.sim-page *, .sim-page > * {min-width:0}
+.sim-page > header {
+  position:static;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 16px;
+  background:#fff5d6;
+  color:#5b4209;
+  padding:10px 14px;
+  border-left:4px solid #bb8419;
+}
+.sim-page .sim-fields {display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.sim-page label {display:grid;gap:4px;font-weight:600;max-width:100%}
+.sim-page input,.sim-page select,.sim-page button {max-width:100%;min-height:40px;white-space:normal}
+.sim-page .sim-status {color:#98311d;font-weight:600}
+.sim-page .sim-status:empty {display:none}
+.sim-page .sim-body,.sim-page .sim-evidence {display:grid;gap:12px}
+.sim-page .sim-evidence {gap:3px;font-size:13px}
+.sim-page .sim-evidence strong {font-size:16px}
+.sim-page .sim-controls {display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:12px}
+.sim-page section,.sim-page details {
+  display:grid;
+  align-content:start;
+  justify-items:start;
+  gap:12px;
+  border:1px solid #c9d7e2;
+  border-radius:6px;
+  padding:14px;
+  background:#fff;
+}
+.sim-page details {display:block;width:100%}
+.sim-page details>*+* {margin-top:12px}
+.sim-page summary {cursor:pointer;min-height:24px;font-weight:600;color:#155f8e}
+.sim-page h3,.sim-page h4 {margin:0;color:#1c4b6a}
+.sim-page .sim-periods {display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:5px;width:100%}
+.sim-page .sim-periods button {
+  display:grid;
+  grid-template-columns:auto 1fr;
+  gap:3px;
+  padding:7px;
+  text-align:left;
+  align-content:start;
+  background:#f4f8fb;
+  color:#184767;
+  border:1px solid #b7cbd9;
+  font-weight:650;
+}
+.sim-page .sim-periods small {text-align:right;font-weight:400}
+.sim-page .sim-periods span {grid-column:1/-1;font-weight:400;font-size:13px}
+.sim-page .sim-periods [aria-pressed=true] {color:white;background:#125d91;border-color:#125d91}
+.sim-page .sim-periods [aria-pressed=true] span:before {content:'✓ '}
+.sim-page .sim-table {overflow:auto;width:100%;max-height:52vh}
+.sim-page table {width:100%;border-collapse:separate;border-spacing:0}
+.sim-page td,.sim-page th {padding:8px 10px;vertical-align:top;text-align:left;min-width:6em;white-space:normal;border-bottom:1px solid #dce5ea}
+.sim-page th {position:sticky;top:0;background:#235e88;color:white}
+.sim-page tr:nth-child(even) td {background:#f2f7fb}
+.sim-page td:last-child {min-width:15em}
+@media (max-width:780px) {
+  .sim-page .sim-controls {grid-template-columns:1fr}
+  .sim-page section,.sim-page details {padding:10px}
+  .sim-page input,.sim-page select,.sim-page button {min-height:44px}
+  .sim-page .sim-periods {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sim-page .sim-periods button {padding:6px;font-size:13px}
+}
+@media (max-width:620px) {
+  .sim-page .sim-table {max-height:65vh}
+  .sim-page .sim-table :is(table,tbody,tr) {display:block}
+  .sim-page .sim-table thead {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+  .sim-page .sim-table tr {padding:6px 0;border-top:2px solid #235e88}
+  .sim-page .sim-table td {
+    display:grid;
+    grid-template-columns:5.5em minmax(0,1fr);
+    min-width:0;
+    padding:6px 4px;
+  }
+  .sim-page .sim-table td::before {content:attr(data-heading);font-weight:600;color:#235e88}
+}

@@ -285,6 +285,7 @@ async function start() {
       if (page?.leaveReport?.('logout') === false) return;
       await signOut();
     };
+    ctx.simulate = input => api('simulate',{...input,revision:ctx.revision,expectedActor:user.email,expectedRole:user.role});
     ctx.adHocContact = input => api('adhoc-contact',{...input,expectedActor:user.email,expectedRole:user.role});
     ctx.stapler = input => api('stapler',{...input,expectedActor:user.email});
     ctx.personalHistory = (revision,after) => api('personal-history',{

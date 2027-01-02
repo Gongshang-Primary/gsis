@@ -846,3 +846,10 @@ With synthetic records only, create an inactive teacher for an existing guest wi
 1. Use synthetic Contacts, a duty officer, an unrelated officer, an administrator and two dates. Check the eligible picker includes active, deployed and inactive teachers, excluding restricted roles, ambiguous identities and duplicate mobile numbers.
 2. Create an inactive teacher with a unique mobile. Test exact and similar names, stale source, employment exclusions, rollback, and identical replay after a lost reply. Check no school timetable, R, duties or delivery changed.
 3. Reopen the dated picker. Add P2 only. Verify other periods, dates, hidden support roles and private delivery remain protected. An identity change between steps blocks stale activation. An older mismatched row stays held on its original date and the correct later name remains usable. Test the offline copy too.
+## Simulation and STAPLER guest review
+
+1. Test the source date as its real officer, another teacher and an Admin. Check that a simulated date confers no access. Change the dated source and directory separately. Replays must require a new copy.
+2. Compare uploaded P2, applied P4 and saved P6. Check a missing grid, restricted weekly evidence, recess and an unrelated edit. Never return directory IDs, numbers, reports, publication records or raw run data.
+3. Repeat an evening slot, cross midnight, run the final 06:29 draft and check 06:30 separately. Compare outcomes and R with the real scheduler in an isolated synthetic database. Verify only reads on the simulator route, including failures and resets.
+4. Exercise desktop and phone layouts. Keep a comparison, cancel the absence and undo. No local or session storage, provider request, change to a saved day or new receipt.
+5. Open Add teacher with a long list. Search results must not block Add new teacher. Review a Classic guest with an identical name explicitly. Confirm custom classes, suspension, Pit and saved reopen.

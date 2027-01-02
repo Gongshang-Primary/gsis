@@ -5,6 +5,7 @@ import { indexedCalendar, persistCalendar } from './roster-report-store.mjs';
 // storage.transactionSync covers revision checks, chunks, manifest and audit.
 const step = 128 * 1024;
 function setup(sql) {
+  if (sql.readOnly) return;
   sql.exec(
     'CREATE TABLE IF NOT EXISTS suite_roster_data (part TEXT NOT NULL, seq INTEGER NOT NULL, content TEXT NOT NULL, PRIMARY KEY(part,seq))',
   );

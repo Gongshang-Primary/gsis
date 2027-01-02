@@ -1,0 +1,221 @@
+import {button,el} from './ui.js';
+import {enhanceStaffSelect} from './staff-picker.js';
+import {nextDraftSlot} from './roster-draft-time.js';
+
+const sgt=at=>new Date(at+28800000).toISOString().slice(0,16);
+const instant=value=>Date.parse(value+':00+08:00');
+const format=value=>value.replace('T',' ');
+const periodList=list=>list.map(p=>'P'+p).join(', ') || 'None';
+function field(title,node){
+  const label=el('label',title);
+  label.append(node);
+  return label;
+}
+function entry(type,value){
+  const input=el('input');
+  input.type=type;
+  input.value=value;
+  return input;
+}
+function section(title){
+  const node=el('section');
+  node.append(el('h3',title));
+  return node;
+}
+function table(title,headings,rows){
+  const area=el('div',null,'sim-table');
+  area.tabIndex=0;
+  area.setAttribute('role','region');
+  area.setAttribute('aria-label',title);
+  const grid=el('table');
+  grid.setAttribute('aria-label',title);
+  const header=grid.createTHead().insertRow();
+  for (const label of headings) header.append(el('th',label));
+  const body=grid.createTBody();
+  for (const row of rows) {
+    const tr=body.insertRow();
+    row.forEach((value,index)=>{
+      const cell=tr.insertCell();
+      cell.dataset.heading=headings[index];
+      cell.append(value ?? 'Unknown');
+    });
+  }
+  area.append(grid);
+  return area;
+}
+function details(title,...nodes){
+  const box=el('details');
+  box.append(el('summary',title),...nodes);
+  return box;
+}
+
+export function showSimulation(ui,ctx,date){
+  const page=el('div',null,'sim-page');
+  const banner=el('header');
+  banner.append(el('strong','Simulation only'),el('span','No messages sent. School records stay unchanged.'));
+  const setup=el('div',null,'sim-fields');
+  const source=el('select'),virtual=entry('date',date);
+  source.add(new Option('Uploaded baseline','baseline'));
+  source.add(new Option('Applied STAPLER','applied'));
+  const start=button('Load simulation',()=>load([],true),'primary');
+  const schoolDate=ui.tools.querySelector('input[type=date]');
+  if (schoolDate) {
+    setup.append(field('School date',schoolDate));
+    ui.tools.replaceChildren();
+  }
+  setup.append(field('Timetable source',source),field('Simulated school day',virtual),start);
+  const message=el('p',null,'sim-status');
+  message.setAttribute('role','status');
+  const body=el('div',null,'sim-body');
+  page.append(banner,setup,message,body);
+  ui.showContent(page);
+
+  let previous,events=[],busy=false,selected='',captured,comparison;
+  async function load(next,reset=false){
+    if (busy) return;
+    if (!virtual.value) { message.textContent='Choose a simulated date.'; return; }
+    if (reset && events.length && !confirm('Discard this rehearsal and load a new copy?')) return;
+    busy=true;
+    message.textContent='Checking the dated timetable and R…';
+    body.inert=true;
+    for (const node of [source,virtual,start]) node.disabled=true;
+    try {
+      const request=reset ? {source:source.value,virtual:virtual.value} :
+        {source:previous.source,virtual:previous.virtual,snapshot:previous.snapshot};
+      const result=await ctx.simulate({...request,date,events:next});
+      if (!page.isConnected) return;
+      if (!result.simulation) throw Error('The simulation was unavailable.');
+      if (reset) {
+        selected=result.staff[0]?.key;
+        captured=result.capturedAt;
+        if (comparison?.date!==date) comparison=undefined;
+      }
+      previous=result;
+      events=next;
+      start.textContent='Load new copy';
+      message.textContent='';
+      draw(result);
+    } catch(error) {
+      if (error.status===401 || error.status===403) {
+        previous=comparison=undefined;
+        events=[];
+        body.replaceChildren();
+      }
+      message.textContent=error.message+(previous?' The last successful rehearsal is still shown.':'');
+    } finally {
+      busy=false;
+      body.inert=false;
+      for (const node of [source,virtual,start]) node.disabled=false;
+    }
+  }
+  function draw(result){
+    const name=key=>result.staff.find(p=>p.key===key)?.name || 'Unfilled';
+    const send=event=>load([...events,event]);
+    const info=el('div',null,'sim-evidence');
+    const label=result.source==='baseline'?'Uploaded baseline':'Applied STAPLER revision '+result.appliedVersion;
+    info.append(el('strong',label+' · '+date+(result.week?' · '+result.week+' week':'')),
+      el('span','Copied '+format(sgt(captured))+' SGT · Roster '+result.revision+' · Deploy '+(result.deploy ?? 'unavailable')+
+        ' · Contacts '+(result.contacts ?? 'unversioned')+' · Clock '+(result.settings ?? 'default')),
+      el('span','Starts without real absences or cover. Uses dated R, weekly commitments and saved rules. Leaving this page clears the rehearsal.'));
+    if (result.withheld) info.append(el('p','Some weekly limits could not be verified. New cover is withheld for those staff.','ops-warning'));
+
+    const controls=el('div',null,'sim-controls');
+    const report=section('Simulated absence');
+    const who=el('select');
+    for (const p of result.staff) who.add(new Option(p.name,p.key));
+    who.value=selected;
+    enhanceStaffSelect(who);
+    const picker=el('div',null,'sim-periods');
+    const actions=el('div',null,'sim-fields');
+    const save=button('Add absence',()=>send({type:'absence',teacher:selected,periods:[...chosen].sort((a,b)=>a-b)}),'primary');
+    const cancel=button('Cancel absence',()=>send({type:'absence',teacher:selected,periods:[]}));
+    const chosen=new Set();
+    const all=button('All periods',()=>{
+      result.times.forEach((_,i)=>chosen.add(i));
+      paint();
+    });
+    const clear=button('Clear periods',()=>{chosen.clear();paint();});
+    const selectedSummary=el('p');
+    function paint(){
+      save.disabled=!chosen.size;
+      for (const [i,b] of [...picker.children].entries()) b.setAttribute('aria-pressed',String(chosen.has(i)));
+      selectedSummary.textContent=chosen.size+' selected · '+[...chosen].filter(p=>result.window.includes(p)).length+' within relief hours';
+    }
+    function teacher(){
+      selected=who.value;
+      const person=result.staff.find(p=>p.key===selected);
+      chosen.clear();
+      person.absent.forEach(p=>chosen.add(p));
+      cancel.disabled=!person.absent.length;
+      save.textContent=person.absent.length?'Update absence':'Add absence';
+      picker.replaceChildren();
+      result.times.forEach((time,i)=>{
+        const lessons=result.lessons.filter(l=>l.teachers.includes(selected) && l.periods.includes(i));
+        const cell=button('P'+i,()=>{if (!chosen.delete(i)) chosen.add(i);paint();});
+        const label=lessons.map(l=>[l.subject,l.className].filter(Boolean).join(' ')).join(', ');
+        cell.append(el('small',time.slice(0,5)),el('span',label || 'Free'));
+        cell.title=time+(label?' · '+label:'')+(result.window.includes(i)?'':' · Outside relief hours');
+        picker.append(cell);
+      });
+      paint();
+    }
+    who.onchange=teacher;
+    teacher();
+    actions.append(all,clear,save,cancel);
+    report.append(field('Teacher',who),picker,selectedSummary,actions);
+    const clock=section('Singapore clock');
+    const time=entry('datetime-local',result.at);
+    time.min=result.at;
+    time.max=result.virtual+'T23:59';
+    const clockActions=el('div',null,'sim-fields');
+    const check=value=>send({type:'check',time:value});
+    const next=sgt(nextDraftSlot(instant(result.at)));
+    const nextButton=button('Next check · '+next.slice(-5),()=>check(next));
+    if (next>result.virtual+'T06:29') nextButton.disabled=true;
+    clockActions.append(button('Check now',()=>check(time.value),'primary'),nextButton);
+    const undo=button('Undo last step',()=>load(events.slice(0,-1)));
+    const reset=button('Reset rehearsal',()=>load([]));
+    undo.disabled=reset.disabled=!events.length;
+    clockActions.append(undo,reset);
+    clock.append(el('strong',format(result.at)+' SGT'),field('Check at',time),clockActions,
+      el('p','Drafts run from 16:00 the day before until 06:29. Each check runs only the current slot.'));
+    const absences=result.staff.filter(p=>p.absent.length);
+    if (absences.length) clock.append(el('h4','Absences · '+absences.length));
+    for(const p of absences) clock.append(button(p.name+' · '+periodList(p.absent),()=>{
+      who.value=p.key;teacher();who.focus();
+    }));
+    controls.append(report,clock);
+
+    const covered=result.demands.filter(d=>d.cover).length;
+    const review=section('Cover · '+covered+' of '+result.demands.length+' '+(result.demands.length===1?'period':'periods'));
+    const rows=r=>r.demands.map(d=>[d.away.map(k=>r.staff.find(p=>p.key===k)?.name).join(', ') || 'Recess',
+      'P'+d.period,[d.className,d.subject,d.venue].filter(Boolean).join(' · '),
+      r.staff.find(p=>p.key===d.cover)?.name || 'Unfilled',d.why || 'Waiting for a check']);
+    const titles=['Away','Period','Lesson','Cover','Decision'];
+    if (result.demands.length) review.append(table('Simulation decisions',titles,rows(result)));
+    else review.append(el('p','No lessons need cover. Select a teacher and periods to rehearse an absence.'));
+    if (result.rules) review.append(details('Allocation rules',el('p',result.rules)));
+    const pin=button('Keep for comparison',()=>{comparison=result;draw(result);});
+    review.append(pin);
+    if (comparison) review.append(el('h4','Previous · '+comparison.source+' · '+format(comparison.at)+' SGT'),
+      comparison.demands.length ? table('Previous simulation',titles,rows(comparison)) : el('p','No lessons needed cover.'),
+      button('Clear comparison',()=>{comparison=undefined;draw(result);}));
+    const log=section('Simulation log');
+    if (!events.length) log.append(el('p','No steps yet.'));
+    for (const row of result.log.toReversed()) {
+      const line=el('p');
+      line.append(el('strong',format(row.at)+' SGT · '),row.outcome);
+      if (row.teacher) line.append(' · '+name(row.teacher)+' · '+periodList(row.periods)+(row.removed?' · '+row.removed+' released':''));
+      if (row.slot) line.append(' · '+row.assigned+' new · '+row.total+' total');
+      log.append(line);
+    }
+    const people=details('Staff, availability and R · '+result.staff.length,
+      table('Simulation balances',['Teacher','Group','Priority','Opening R','Remaining R','Available periods','Weekly load','Cap'],
+        result.staff.map(p=>[p.name,p.group,p.support?'Support only':!p.active?'Excluded':p.priority,
+          p.adHoc?'Ad hoc':p.opening,p.adHoc?'Ad hoc':p.remaining,periodList(p.available),p.occupied ?? '—',p.cap ?? '—'])));
+    const capacity=details('Remaining choices by period',el('p','Each period is separate. Choices share R and daily limits.'),
+      table('Simulation capacity',['Period','Choices','Exclusions'],result.capacity.map(row=>['P'+row.period,
+        row.eligible.map(name).join(', ') || 'None',Object.entries(row.exclusions).map(([k,n])=>k+' '+n).join(', ') || 'None'])));
+    body.replaceChildren(info,controls,review,people,capacity,log);
+  }
+}

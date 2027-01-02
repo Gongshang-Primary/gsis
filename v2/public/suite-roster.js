@@ -1,3 +1,4 @@
+import {showSimulation} from './roster-simulation.js';
 import { peerHolds,releaseDueHolds } from './roster-peer-clock.js';
 import {retainedReview} from './report-review.js';
 import { lessonLabel } from './roster-arrangements.js';
@@ -812,7 +813,7 @@ export function mount(root, ctx) {
   let warningTimer, warningCache;
   function rosterWarnings() {
     clearTimeout(warningTimer);
-    if (offline || !(admin || power || canPublish(today()))) {
+    if (offline || tab==='Simulation' || !(admin || power || canPublish(today()))) {
       warningCache = undefined;
       return;
     }
@@ -1393,6 +1394,7 @@ export function mount(root, ctx) {
       if (tab === 'Mine') myReleases(ctx, ui, render);
       return;
     }
+    if (!offline && canPublish() && tab==='Simulation') return showSimulation(ui,ctx,date);
     if (!offline && tab === 'Stapler') {
       const host = ui;
       const mode = draft.staplerMode;

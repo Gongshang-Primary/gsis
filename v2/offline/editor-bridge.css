@@ -209,3 +209,13 @@ button.individual-break:hover { background:#d8c1f3; color:#331953; }
   .fit-periods .planner-grid .planner-tile { line-height:1.15; }
   .fit-periods .planner-grid .planner-tile strong { margin-bottom:2px; padding-bottom:2px; }
 }
+/* Keep the search results in the dialog flow. Long Contacts lists must
+   never sit on top of the link, inactive teacher or guest actions. */
+.planner-dialog [data-add-teacher-picker] {width:100%}
+.planner-dialog [data-add-teacher-picker] .ops-teacher-options {
+  position:static;
+  max-height:min(26vh, 184px);
+  overscroll-behavior:contain;
+  margin-top:3px;
+  box-shadow:none;
+}

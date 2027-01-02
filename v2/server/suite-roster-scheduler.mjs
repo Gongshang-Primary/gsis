@@ -36,23 +36,42 @@ export function runScheduledDraft(sql, now = Date.now()) {
     return outcome === 'draft';
   };
   const data = noticeRoster(sql,date,date);
-  if (data.days?.[date]?.verified===false || !configuredSchoolDay(data.days?.[date])) return receipt('no timetable');
+  const decision = planScheduledDraft({
+    data,window,now,id:crypto.randomUUID(),
+    get starts(){return [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_preferences'")].length
+      ? preferences(sql).timing.periodStarts : defaultPeriodStarts;},
+    get project(){return providerAvailability(sql);},get issued(){return planningClock(sql,data,now);},
+    limit:day=>scheduledCaps(sql,day),
+  });
+  if (decision.outcome!=='draft') return receipt(decision.outcome);
+  const {day,draft,report,exchange}=decision;
+  appendDraft(sql, { ...draft, staff:day.staff }, report,exchange);
+  recordScheduledAllocation(sql, draft, report, doc.revision + 1, now, day);
+  sql.exec("UPDATE suite_documents SET revision=revision+1 WHERE module='roster'");
+  sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)", doc.revision+1, 'Roster', now,
+    'Scheduled draft ' + label + ' SGT');
+  return receipt('draft');
+}
+
+// Both the live scheduler and rehearsal use this decision. Only the
+// live caller can claim a slot, write a revision or publish an audit row.
+export function planScheduledDraft(input) {
+  const {data,window,now,id,limit}=input;
+  if (!window) return {outcome:'outside schedule'};
+  const {start,label,date}=window;
+  if (data.days?.[date]?.verified===false || !configuredSchoolDay(data.days?.[date])) return {outcome:'no timetable'};
   if (data.runs.some(r => r.date === date && Date.parse(r.at) >= start && Date.parse(r.at) <= now))
-    return receipt('already run');
-  const starts = [...sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wa_preferences'")].length
-    ? preferences(sql).timing.periodStarts : defaultPeriodStarts;
-  const project = providerAvailability(sql);
+    return {outcome:'already run'};
+  const {starts,project,issued}=input;
   const original = project(withPeerReservations(data,starts,now,project).days[date]);
   const started = new Set(periods(original.started));
-  const issued = planningClock(sql,data,now);
-  if (issued?.date === date && issued.times?.length === 0) return receipt('failed');
+  if (issued?.date === date && issued.times?.length === 0) return {outcome:'failed'};
   const locks = lockStarts(date,starts,issued);
   for (let period=0; period<=16; period++) {
     const at = startFor({period}, date, locks);
     if (at !== null && at <= now) started.add(period);
   }
   const day = {...original, started:[...started].sort((a,b)=>a-b).join(',')};
-  const id = crypto.randomUUID();
   const at = new Date(now).toISOString();
   const mode = 'fill-only';
   const state = schedule(day);
@@ -60,8 +79,8 @@ export function runScheduledDraft(sql, now = Date.now()) {
   const resolved = new Set([...state.assignments.filter(a =>
     a.origin !== 'automatic' || a.protected || started.has(a.period) ||
     !reportedConflict(day,a.staffId,a.period)).map(a=>a.demandId), ...state.manualNoCover,...(state.manualBlank || [])]);
-  if (label !== '06:29' && state.demands.every(d=>resolved.has(d.id) || d.subjectRule?.reliefRequired===false)) return receipt('no gaps');
-  const caps = state.demands.length ? scheduledCaps(sql,day) : {};
+  if (label !== '06:29' && state.demands.every(d=>resolved.has(d.id) || d.subjectRule?.reliefRequired===false)) return {outcome:'no gaps'};
+  const caps = state.demands.length ? limit(day) : {};
   const result = state.demands.length
     ? run(caps.day, id, mode, at)
     : { day, report: { id, date, at, mode, text: 'No lessons need cover.\n' } };
@@ -70,12 +89,7 @@ export function runScheduledDraft(sql, now = Date.now()) {
   // Future commitments affect eligibility only. Never store them as opening R.
   const { reportedAway, reliefExclusions, reliefDefaults, ...draft } = result.day;
   const exchange=retireCovered(data.exchange,data.days,{[date]:draft},now);
-  appendDraft(sql, { ...draft, staff:day.staff }, report,exchange);
-  recordScheduledAllocation(sql, draft, report, doc.revision + 1, now, day);
-  sql.exec("UPDATE suite_documents SET revision=revision+1 WHERE module='roster'");
-  sql.exec("INSERT INTO suite_history VALUES ('roster',?,?,?,?)", doc.revision+1, 'Roster', now,
-    'Scheduled draft ' + label + ' SGT');
-  return receipt('draft');
+  return {outcome:'draft',day,draft,report,exchange};
 }
 
 // A bad timetable must not prevent independent notification or equipment jobs.
