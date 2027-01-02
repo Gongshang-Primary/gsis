@@ -62,6 +62,11 @@ export function retireLessons(exchange, prior, revised, removed, selected, affec
   });
   const confirmations=exchange.confirmations?.map(c=>c.date===date && c.absenceId===removed.id && c.waiting
     ? {...c,waiting:c.waiting.filter(w=>!selected.has(w.period))} : c);
+  const omissions=exchange.omissions?.flatMap(choice=>{
+    if (choice.date!==date || choice.absenceId!==removed.id) return [choice];
+    const periods=choice.periods.filter(p=>!selected.has(p));
+    return periods.length ? [{...choice,periods}] : [];
+  });
   const retiredNotes=[...(exchange.retiredNotes || [])];
   const notes=exchange.notes?.flatMap(note=>{
     if (!touches(note)) return [note];
@@ -79,5 +84,5 @@ export function retireLessons(exchange, prior, revised, removed, selected, affec
     }));
   });
   return {...exchange,...(confirmations && {confirmations}),...(requests && {requests}),...(notes && {notes}),...(proposals && {proposals}),
-    ...(retiredNotes.length ? {retiredNotes} : {})};
+    ...(omissions && {omissions}),...(retiredNotes.length ? {retiredNotes} : {})};
 }

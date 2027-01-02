@@ -3,7 +3,7 @@ import { importedLessonsByTeacher, sourceWeeks } from './roster-baselines.mjs';
 import { originalSource, operationalLesson } from './roster-stapler.mjs';
 // The authenticated staff reader gets one visible publication. Never fall
 // back to a working timetable, even when an old publication lacks a snapshot.
-import { display, periods } from '../public/suite-roster-policy.js';
+import { display, periods, schedule } from '../public/suite-roster-policy.js';
 import { timetableClasses as classNames, timetableGroup } from '../public/roster-membership.js';
 import { classBreaks, recordedClasses } from '../public/roster-timetable-cells.js';
 import { Problem } from './classes.mjs';
@@ -62,9 +62,40 @@ function dayStart(original,day) {
   return {...original,formClasses:day.formClasses,baselineRecess:day.appliedRecess?.defaults};
 }
 
+// A shared duty has no instructions only if all confirmed participants
+// explicitly opted out for that period. Freeze only the assigned duty IDs.
+function instructionChoices(data, day, state) {
+  const result=new Map();
+  const choices=data.exchange?.omissions?.filter(c=>c.date===day.date);
+  if (!choices?.length) return result;
+  const reports=new Map((data.absenceCalendar || []).filter(r=>
+    r.date===day.date && r.instructionsNA===true && r.reliefRequired!==false).map(r=>[r.id,r]));
+  const confirmed=new Map(choices.map(c=>[c.absenceId,c]));
+  const omitted=new Map();
+  for (const absence of day.absences) {
+    const choice=confirmed.get(absence.id);
+    if (!choice || choice.staffId!==absence.staff) continue;
+    const report=reports.get(choice.reportId);
+    for (const p of periods(absence.periods)) {
+      if (!choice.periods.includes(p) || !report?.periods?.includes(p)) continue;
+      if (!omitted.has(p)) omitted.set(p,new Set());
+      omitted.get(p).add(absence.staff);
+    }
+  }
+  const covers=new Map(state.assignments.map(a=>[a.demandId,a.staffId]));
+  for (const demand of state.demands) {
+    const teacher=covers.get(demand.id), selected=omitted.get(demand.period);
+    if (!teacher || !selected || !demand.absentStaffIds.length ||
+        !demand.absentStaffIds.every(id=>selected.has(id))) continue;
+    if (!result.has(teacher)) result.set(teacher,[]);
+    result.get(teacher).push(demand.id);
+  }
+  return result;
+}
+
 // Names cannot prove account ownership. Keep the original alias links
 // separate from the school visible timetable, including after a release.
-function personalLinks(sql, publication, day, aliases, baseline, prior, start) {
+function personalLinks(sql, publication, day, aliases, baseline, prior, start, choices) {
   const absent = new Map();
   for (const row of day?.absences || []) {
     if (!absent.has(row.staff)) absent.set(row.staff, new Set());
@@ -98,6 +129,7 @@ function personalLinks(sql, publication, day, aliases, baseline, prior, start) {
       const originalId=start?.aliases ? (start.times ? start.aliases.get(staff) : undefined) : staff;
       links.push([publication,staff,email,JSON.stringify({
         ...(opening && {openingR:Number(person.quota)}),
+        ...(choices.has(staff) && {omissions:choices.get(staff)}),
         ...(source && {usual:person.baseline===false || person.group==='Daily ad hoc' ? null : source.get(staff) ?? null}),
         ...(originalId && start?.times && {baselineTimes:start.times}),
         alias:aliases.get(staff), baseline:baseline.get(originalId), absent:[...(absent.get(staff) || [])],
@@ -201,7 +233,8 @@ export function saveTimetable(sql, previous, data, release = false) {
     return;
   }
   const day = data.days?.[date];
-  if (day?.date !== date || JSON.stringify(display(day)) !== JSON.stringify(record.rows))
+  const state=day?.date===date && schedule(day);
+  if (!state || JSON.stringify(display(day,state)) !== JSON.stringify(record.rows))
     throw new Problem('The timetable changed. Review the publication again.',409);
   const aliases = new Map(), baseline = new Map();
   const start=day.staplerDate===date ? originalSource(sql,date) : null;
@@ -219,7 +252,7 @@ export function saveTimetable(sql, previous, data, release = false) {
       if (start.baselineSource) snapshot.baselineSource=start.baselineSource;
     }
   }
-  personalLinks(sql,id,day,aliases,baseline,null,start);
+  personalLinks(sql,id,day,aliases,baseline,null,start,instructionChoices(data,day,state));
   const json = JSON.stringify(snapshot);
   // Bound every SQLite row and keep Unicode pairs within one chunk.
   for (let from = 0, seq = 0; from < json.length; seq++) {

@@ -816,6 +816,50 @@ test('lost decision prevention · a second tab conflict retires the incoming but
   } finally { f.close(); }
 });
 
+test('No relief instructions reaches the assigned colleague in the duty table and receipt only',async({page})=>{
+  test.setTimeout(90000);
+  const f=await harness(page,{batch:true,separateRooms:true});
+  const click=(name,scope=page)=>scope.getByRole('button',{name,exact:true}).click();
+  const peer={role:'user',email:'spare@gsps.edu.sg'};
+  try {
+    await page.setViewportSize({width:360,height:760});
+    await page.goto(opener+'#Report');
+    const alias=page.getByLabel('School alias or @gsps.edu.sg email');
+    await alias.fill('teacher');
+    await alias.press('Enter');
+    await page.locator('button[data-period="2"]').click();
+    await click("I'm not available during the above selected periods");
+    await page.getByLabel('General note for this absence').fill('Confidential draft');
+    page.once('dialog',dialog=>dialog.accept());
+    await click('No relief instructions');
+    await expect(page.getByRole('button',{name:'No relief instructions'})).toHaveAttribute('aria-pressed','true');
+    f.releaseReport();
+    await click('Submit absence');
+    await expect(page.locator('#status')).toContainText('Absence saved');
+    const [report]=f.read().absenceCalendar;
+    expect(report.instructionsNA).toBe(true);
+    f.save({confirmRelief:{date:first,id:report.id,staffId:'teacher',periods:[2],confirmed:true}});
+    const data=f.read(),day=data.days[first];
+    const [vacancy]=display(day);
+    day.assignments=[{demandId:vacancy.id,staffId:'spare',origin:'manual'}];
+    const rows=display(day);
+    f.save({...data,visibility:{[first]:true},published:{[first]:rows},
+      archive:[{date:first,rows,id:crypto.randomUUID(),at:new Date().toISOString(),noticeMode:'quiet'}]});
+    expect(JSON.stringify(f.state(peer))).not.toContain('Confidential draft');
+    await page.goto('about:blank');
+    f.as(peer);
+    await page.goto(opener+'#myReliefDuties');
+    await expect(page.locator('.ops-duty-table .ops-text')).toHaveText('Instructions not applicable.');
+    await click('Acknowledge my duties');
+    const dialog=page.getByRole('dialog');
+    await expect(dialog.locator('li')).toContainText('Instructions not applicable.');
+    await click('Acknowledge',dialog);
+    await expect(dialog).toHaveCount(0);
+    expect(f.state(peer).waDuties[first].acknowledged).toBe(true);
+    expect(f.errors).toEqual([]);
+  } finally {f.close();}
+});
+
 for (const change of ['extend dates','add teacher','shorten dates']) {
   test('No relief instructions survives a scope change to '+change,async({page})=>{
     const f=await harness(page,{batch:true,separateRooms:true});

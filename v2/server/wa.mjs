@@ -92,6 +92,9 @@ export function ownDuties(sql, data, email, directory) {
            CASE WHEN json_type(l.detail,'$.periodTimes')='array' THEN json_extract(l.detail,'$.periodTimes') END
          END AS times,
          ${linkedPublication} AS linked, p.email AS linkedEmail, old.email AS legacyEmail,
+         CASE WHEN json_valid(p.detail) THEN
+           CASE WHEN json_type(p.detail,'$.omissions')='array' THEN json_extract(p.detail,'$.omissions') END
+         END AS omissions,
          l.id IS NOT NULL OR EXISTS(SELECT 1 FROM contact_legacy_accounts) AS frozen,
          a.publication IS NOT NULL AS acknowledged, a.at AS acknowledgedAt,
          (SELECT json_extract(v.value,'$[1].hours') FROM json_each(b.origins) v
@@ -109,14 +112,16 @@ export function ownDuties(sql, data, email, directory) {
       const state = saved.get(publication);
       if (state.linked ? state.linkedEmail !== email : state.frozen && state.legacyEmail !== email) continue;
       const rules = state.rules ? JSON.parse(state.rules) : [];
+      const omissions = new Set(state.omissions ? JSON.parse(state.omissions) : []);
       const authors = state.authors ? publicationAuthors(JSON.parse(state.authors)) : undefined;
       const periods = assigned.map((row) => {
         const { period, subject, venue } = row;
         const assignedBy = row.origin === 'peer' ? 'Peer arrangement' :
           row.origin === 'automatic' ? 'Auto allocation' :
           ['manual','smc'].includes(row.origin) ? authors?.get(row.id) : undefined;
-        const instruction = instructions(data, date, row)
-          .map((n) => n.fromName + ' · ' + n.text)
+        const notes = instructions(data, date, row).map((n) => n.fromName + ' · ' + n.text);
+        if (!notes.length && omissions.has(row.id)) notes.push('Instructions not applicable.');
+        const instruction = notes
           .concat(directions(rules, row).map(text => 'SMC · ' + text))
           .join('\n');
         return { period, className:lessonLabel(row), subject, venue,
