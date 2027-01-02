@@ -246,6 +246,8 @@ Check every assigned name, including exact matches and listed blank days. Keep d
 
 If an instruction no longer matches a duty, choose **Review changed instructions** in Plan management. Check each source reference, teacher and period. Choose **Keep as notes in local draft** to retain the original text separately, or undo the change. A partial import shows these notes before you accept it. Linking a guest keeps affected instructions under the original names as previous notes, even if the displayed name stays the same. Use a fresh reviewed row to attach directions to a new duty.
 
+Reopening a saved draft keeps the same checks. If a grid move changes a duty, return to Plan management to review its instructions before saving. Renaming or deleting a custom class in **Plan classes** keeps affected instructions as previous notes under their original class. Other duties keep their instructions.
+
 ### Compare the two grids after importing timetable rows
 
 Expand **Active lessons** during review or in Plan management after reopening. Teacher POV counts one active card per teacher and period. Class POV repeats each card for every listed class. Both counts exclude breaks, grey originals and the Card Pit.

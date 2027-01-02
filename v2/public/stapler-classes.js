@@ -84,6 +84,8 @@ export function classControls(tools,dialog,state,configure) {
         'Move '+cards+' cards to the Pit. Keep any remaining classes and teaching group. Remove '+(affected.length-cards)+' recess and suspension markers. The previous revision stays in History.' :
         action.value==='rename' ? 'Update '+affected.length+' matching cards and markers in this plan.' :
         'Add an empty row to Classes. Only classes added here can be renamed or deleted.';
+      if (action.value!=='add' && state.worksheet?.entries.length && cards)
+        detail.textContent+=' Instructions for changed duties will stay in Planning notes with the original class.';
     };
     action.onchange();
     d.submit('Save class revision',()=>{

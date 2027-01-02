@@ -4092,6 +4092,46 @@ test('Excel authoritative review parks the whole dated grid and retains the orig
   } finally {model.db.close();}
 });
 
+test('A grid move on a saved instruction requires review before another save',async({page})=>{
+  const model=school([],true);
+  try {
+    const before=model.read(),{click,accept}=await open(page,model,admin);
+    await startInManagement(page);
+    await page.getByText('Files',{exact:true}).click();
+    await click('Write planning notes');
+    const d=page.getByRole('dialog',{name:'Write planning notes'});
+    await d.getByLabel('Find a note or duty').fill('Alex P0 Math');
+    await expect(d.getByLabel('Date note or duty').locator('option')).toHaveCount(1);
+    await d.getByLabel('Planner instruction').fill('Collect worksheets');
+    await accept('Keep in local draft');
+    await click('Preview draft');
+    await click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft · Version 1');
+    await click('Open STAPLER');
+    const frame=page.frameLocator('iframe[title="Suspended Timetable Advance Planner"]');
+    const first=frame.locator('[data-pane=teacher] tbody tr').first();
+    await first.locator('[data-period="0"] [data-tile]').click();
+    await first.locator('[data-period="3"]').click();
+    await expect(first.locator('[data-period="3"]')).toContainText('Math');
+    await frame.getByRole('button',{name:'Save to online'}).click();
+    await expect(frame.locator('main')).toContainText('no longer matches the duty');
+    expect(model.request(admin,'stapler',{date,action:'read'}).version).toBe(1);
+    await frame.locator('[data-manage]').click();
+    await click('Review changed instructions');
+    await expect(page.getByRole('dialog')).toContainText('P0 · Alex · Math');
+    await accept('Keep as notes in local draft');
+    await click('Preview draft');
+    await click('Save draft');
+    await expect(page.locator('main')).toContainText('Saved draft · Version 2');
+    const saved=model.request(admin,'stapler',{date,action:'read'});
+    expect(saved.worksheet.entries).toEqual([]);
+    expect(saved.worksheet.notes[0]).toContain('Collect worksheets');
+    expect(saved.lessons[0].periods).toBe('3');
+    expect(saved.confirmedVersion).toBeFalsy();
+    expect(model.read()).toEqual(before);
+  } finally {model.db.close();}
+});
+
 test('A planner can write a private day note and one team period without a worksheet file',async({page})=>{
   const model=school([{id:'t',className:'4A',subject:'Music',periods:'1,2',venue:'Hall',teachers:['private_Alex','private_Beta']}],true);
   try {
