@@ -446,7 +446,7 @@ export function teacherPattern(sql,user,date,name,type='teacher',verifiedSource)
   if (!directory && !all && (!['teacher','class','tg'].includes(type) || typeof name!=='string' || !name.trim()))
     throw new Problem('Choose a teacher, class or TG.');
   const headers = noticeRoster(sql,date,date,true);
-  const regular=admin ? undefined : staffBaseline(sql,date);
+  const regular=admin ? undefined : staffBaseline(sql,date,true);
   const current = admin ? noticeRoster(sql,date,date).days?.[date] :
     (appliedDay(sql,date,false) || regular || releasedDay(sql,date,headers)).day;
   if (!current) return directory ? {names:{teacher:[],class:[],tg:[]}} : {days:[]};

@@ -632,3 +632,12 @@ test('Capacity is a ranking estimate. Weekly and consecutive limits still constr
     assert.match(second.text,weekly ? /would exceed the weekly cap/ : /hit the consecutive limit/);
   }
 });
+test('dates without an active absence still reject malformed effective lessons',()=>{
+  const row={id:'valid',staffIds:['staff'],period:2,subject:'Form'};
+  for(const absences of [[],[{staffId:'staff',periods:[2],deletedAt:1}]]) {
+    assert.deepEqual(deriveDemands([row],absences),[]);
+    for (const invalid of [{period:40},{staffIds:'staff'},{id:'-'}])
+      assert.throws(()=>deriveDemands([row,{...row,...invalid}],absences),/Invalid effective lesson/);
+  }
+  assert.equal(deriveDemands([row],[{staffId:'staff',periods:[2]}]).length,1);
+});
