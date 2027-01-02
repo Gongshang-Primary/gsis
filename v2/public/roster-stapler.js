@@ -1598,8 +1598,13 @@ export function sharedStapler(ui,ctx,date,render,{back,mode,switchDate}={}) {
     }
     const fixedIssue=state.placementBlocked ? '' : state.blocked;
     if (fixedIssue && state.canApply) host.append(el('p',fixedIssue,'ops-warning'));
-    if (state.canApply && version && appliedVersion!==version && !changed())
-      host.append(el('p',bookingSummary(state.venueImpact),state.venueImpact?.count===0?'hint':'ops-warning'));
+    if (state.canApply && version && appliedVersion!==version && !changed()) {
+      const clear=state.venueImpact?.count===0;
+      // Keep cancellation warnings above the grid. Zero impact can sit
+      // with the plan stages on a phone and is repeated in Apply.
+      const target=compact && clear ? host.querySelector('.stapler-stages')?.parentElement : host;
+      (target || host).append(el('p',bookingSummary(state.venueImpact),clear?'hint':'ops-warning'));
+    }
     if (state.canViewPast) tools.prepend(el('span','Past date · View only'));
     else if (!state.canEdit) {
       if (!state.lessons?.length || state.confirmedVersion !== version) {
