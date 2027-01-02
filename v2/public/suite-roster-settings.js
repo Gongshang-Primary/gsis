@@ -3,7 +3,7 @@ import { pick } from './suite-calendar-ui.js';
 import { defaultPolicy, matches, validatePolicy } from './suite-roster-engine.js';
 import { groups, periods, PREFERENCES } from './suite-roster-policy.js';
 
-const describe = {
+export const preferenceDescriptions = {
   dailyCapacity: ['Daily capacity', 'Choose the lighter day, then the most room for cover.'],
   alternatives: [
     'Fewer alternative relief periods',
@@ -226,7 +226,7 @@ export function editSetting(day, save, defaultsOnly = false) {
         policy.ranking === 'capacity' || !['weeklyRemaining', 'rotation'].includes(k));
       prefs.replaceChildren(
         ...visible.map((key, i) => {
-          const [name, hint] = describe[key] || [key, ''];
+          const [name, hint] = preferenceDescriptions[key] || [key, ''];
           const move = (from, to) => {
             if (from < 0 || to < 0 || to >= visible.length) return;
             const target = order.indexOf(visible[to]);

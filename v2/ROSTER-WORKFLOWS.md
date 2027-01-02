@@ -4,6 +4,8 @@ Reference build [dd51f4a2](https://github.com/Gongshang-Primary/gsis/tree/dd51f4
 
 ## Staff and duty workflows
 
+The [original allocation guide](../roster-update/public/roster-learning.js) includes [personal calculations](../roster-update/public/roster-calculations.js), ordered rules and a prompt for reading the log. V2 How relief works keeps these on one page. My calculations uses the same account and dated quota request as Relief calculations. The guide does not permit editing or applying R. Missing publication evidence is not a zero. Personal figures and duty history are excluded from the copy prompt. The log is the evidence for a past choice. Keep any completion rate unavailable without verified completion records.
+
 For an applied STAPLER day without a linked pattern, read the original and applied comparison followed by Calendar week. Missing days are unavailable. A linked alternating timetable keeps its Odd and Even grids and exports. In Statistics, use the displayed record number to follow teachers with matching names within the authorised report. Check unknown teacher days separately from known periods. [Rehearsal criteria](ROSTER-ACCEPTANCE.md) cover both workflows.
 
 Report Absence follows the Classic lesson review and arrangements flow in `roster-update/public/roster-operations-ui.js`. In V2, the author can revisit each selected teacher and day, group adjacent matching lessons, enter optional instructions and choose cover by period. Keep arrangements returns to the draft. Only submission creates the report.
