@@ -89,7 +89,7 @@ export function users(root, ctx) {
     } else {
       m.add(el('strong', member.email, 'user-identity'), el('p', 'Current role · ' + roleName(member.role)));
       if (venues && member.role === 'power')
-        m.add(el('p', 'Removing Power User access clears room assignments. A special room closes if it loses its last owner.'));
+        m.add(el('p', 'Changing or removing this role clears this person’s room assignments. Any room that loses its last owner closes for bookings. Assign another owner first to keep it open.'));
       if (remove)
         m.add(
           el(

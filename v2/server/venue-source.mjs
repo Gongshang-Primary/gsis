@@ -199,23 +199,28 @@ export function checkOccupancy(data, previous, slots) {
   }
 }
 
-// Revoking Power also revokes room assignments, even if Power is regranted later.
-export function detachOwners(sql, revoked, actor) {
+// A historical assignment may still exist when Power access is granted.
+// Invalidate room lists that showed that room as temporarily closed.
+// Revoking Power removes assignments even if access is granted again later.
+export function updateOwnerAccess(sql, changed, actor, granted) {
+  if (!changed.length) return;
   const [doc] = sql.exec("SELECT revision,data FROM suite_documents WHERE module='venues'");
-  if (!doc || !revoked.length) return;
+  if (!doc) return;
   const data = JSON.parse(doc.data);
   let count = 0;
   for (const room of data.rooms || []) {
-    if (!room.owners?.some(email => revoked.includes(email))) continue;
-    room.owners = room.owners.filter(email => !revoked.includes(email));
+    if (!room.owners?.some(email => changed.includes(email))) continue;
+    count++;
+    if (granted) continue;
+    room.owners = room.owners.filter(email => !changed.includes(email));
     // Losing access is not an administrator choosing unrestricted booking.
     if (!room.owners.length) room.enabled = false;
-    count++;
   }
   if (!count) return;
-  sql.exec("UPDATE suite_documents SET data=?,revision=revision+1 WHERE module='venues'",JSON.stringify(data));
+  if (granted) sql.exec("UPDATE suite_documents SET revision=revision+1 WHERE module='venues'");
+  else sql.exec("UPDATE suite_documents SET data=?,revision=revision+1 WHERE module='venues'",JSON.stringify(data));
   sql.exec("INSERT INTO suite_history VALUES ('venues',?,?,?,?)",doc.revision+1,actor,Date.now(),
-    'Removed owner access from ' + count + ' room(s)');
+    (granted ? 'Restored owner access to ' : 'Removed owner access from ') + count + ' room(s)');
 }
 
 export function venueAudit(previous, next, actor) {

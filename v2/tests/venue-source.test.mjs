@@ -174,6 +174,48 @@ for (const policy of ['special','approval','notify']) test('Revoking the last ow
   assert.equal(after.data.rooms[0].enabled,false);
 });
 
+test('A missing historical owner still blocks booking after a different room is saved',t=>{
+  const {sql,state,save}=fixture(t);
+  const stored=state().data;
+  const first=stored.rooms[0];
+  Object.assign(first,{enabled:true,restricted:false,owners:[owner.email]});
+  sql.exec("INSERT INTO suite_documents VALUES('venues',1,?)",JSON.stringify(stored));
+  const draft=state();
+  assert.equal(draft.data.rooms[0].enabled,false);
+  draft.data.rooms[1].notes='Use the side door';
+  const saved=save(admin,draft);
+  assert.equal(saved.data.rooms[0].enabled,false);
+  const [row]=sql.exec("SELECT data FROM suite_documents WHERE module='venues'");
+  const {rooms}=JSON.parse(row.data);
+  assert.deepEqual(rooms[0],first);
+  assert.equal(rooms[1].notes,'Use the side door');
+  const booking=state(staff);
+  assert.equal(booking.data.rooms[0].enabled,false);
+  booking.data.bookings.push(request(first.id));
+  assert.throws(()=>save(staff,booking),/current approver/);
+});
+
+for (const restricted of [true,false]) test('Restoring a historical owner invalidates an old admin room list, restricted '+restricted,t=>{
+  const {sql,suite,state,save}=fixture(t);
+  const stored=state().data;
+  const first=stored.rooms[0];
+  Object.assign(first,{enabled:true,restricted,owners:[owner.email]});
+  sql.exec("INSERT INTO suite_documents VALUES('venues',1,?)",JSON.stringify(stored));
+  const stale=state();
+  assert.equal(stale.data.rooms[0].enabled,false);
+  suite.run('venues','members',admin,{expectedActor:admin.email,revision:stale.access.revision,
+    operation:'add',role:'power',emails:owner.email});
+  stale.data.rooms[1].notes='Use the side door';
+  assert.throws(()=>save(admin,stale),/Refresh/);
+  const fresh=state();
+  assert.equal(fresh.revision,2);
+  assert.equal(fresh.data.rooms[0].enabled,true);
+  assert.deepEqual(fresh.data.rooms[1],stored.rooms[1]);
+  const hold=state(staff);
+  hold.data.bookings.push(request(first.id,restricted?'Pending':'Confirmed'));
+  save(staff,hold);
+});
+
 test('A busy term stays compact and only the requested dates are expanded',t=>{
   const {sql,publish,state} = fixture(t);
   const rooms = Array.from({length:60},(_,i)=>({id:crypto.randomUUID(),unit:'R'+i,name:'Room '+i}));

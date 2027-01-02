@@ -24,9 +24,10 @@ function assignments(rooms, user, powerUsers) {
 }
 // A historical Power grant may no longer be current. Close the room in the
 // response without changing saved data or exposing its owners to other users.
+const temporarilyClosed = (r, powerUsers) =>
+  r.enabled && roomPolicy(r) !== 'free' && !hasCurrentOwner(r, powerUsers);
 function availableRooms(rooms, powerUsers) {
-  return rooms.map(r => r.enabled && roomPolicy(r) !== 'free' && !hasCurrentOwner(r, powerUsers)
-    ? { ...r, enabled:false } : r);
+  return rooms.map(r => temporarilyClosed(r, powerUsers) ? { ...r, enabled:false } : r);
 }
 function visibleRooms(rooms, user, assigned) {
   return rooms.map(r => r.owners
@@ -121,6 +122,14 @@ export function validate(next, previous, user, { powerUsers = [], deployedIds } 
     });
   }
   const rooms = validateRooms(next.rooms, priorRooms, powerUsers, deployedIds);
+  // An admin also sends the entire room list. Preserve the saved setting
+  // for an untouched projection. A real role removal closes the room in
+  // updateOwnerAccess and advances the revision before this save can run.
+  if (admin) for (const room of next.rooms) {
+    const prior = priorRooms.get(room.id);
+    if (prior && temporarilyClosed(prior,powerUsers) && same(room,{...prior,enabled:false}))
+      room.enabled = true;
+  }
   const before = previous?.bookings || [],
     old = list(before, 5000);
   for (const room of previousRooms) {
