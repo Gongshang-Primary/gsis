@@ -1488,6 +1488,25 @@ test('My bookings keeps both digits when typing days and months',async({page})=>
   }
 });
 
+test('Invalid range after a valid first digit restores the previous complete date',async({page})=>{
+  const {read,other,studio}=await fixture(page,'user');
+  read().bookings.push(...['2028-01-12','2028-02-02','2028-02-12','2028-02-15','2028-02-27'].map(date=>({...other,id:randomUUID(),room:studio.id,purpose:'Trip '+date,date,owner:person('user').email})));
+  await page.reload();await button(page,'My bookings').click();
+  const outside=()=>page.getByRole('heading',{name:'My bookings',exact:true}).last().click();
+  for (const [arrows,digits] of [[1,'27'],[0,'11']]) {
+    const from=page.getByLabel('From date',{exact:true}), to=page.getByLabel('To date',{exact:true});
+    await button(page,'Clear filters').click();await from.fill('2028-02-12');await to.fill('2028-02-15');
+    await outside();
+    await expect(page.locator('tbody tr')).toHaveCount(2);
+    await from.focus();
+    for(let i=0;i<arrows;i++)await page.keyboard.press('ArrowRight');
+    await page.keyboard.type(digits);
+    await outside();
+    expect.soft(await from.inputValue(),digits).toBe('2028-02-12');
+    expect.soft(await page.locator('tbody tr').count(),digits).toBe(2);
+  }
+});
+
 // Reuse the real suite shell, room projections and booking validator from fixture().
 // Only calculate proposed messages in memory. No provider or live recipients.
 function syntheticVenueNotices(previous, data) {
