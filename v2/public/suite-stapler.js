@@ -23,7 +23,7 @@ export function staplerSnapshot(day, ctx = {}) {
   // Resolve dated exceptions before replacing school IDs. A local copy
   // may already have its own exclusions and no connection to Contacts.
   const projected=withReliefExclusions(day,{
-    blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly),
+    blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly),identityHolds:ctx.reliefIdentityHolds,
   });
   const blocked=new Set([...(day.reliefExclusions || []),...(projected.reliefExclusions || [])]);
   const reliefExclusions=day.staff.filter(p=>blocked.has(p.id)).map(p=>ids.get(p.id));

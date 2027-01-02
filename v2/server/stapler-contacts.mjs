@@ -4,7 +4,7 @@ import { kindergarten, phone, counts, staffKey } from './stapler-staff.mjs';
 
 // Contacts supplies an identity for planning. It never supplies a Deploy
 // appointment, regular relief status, R balance or ad hoc activation.
-export function contactDirectory(sql,day) {
+export function contactDirectory(sql,day,{includeDeploy=false}={}) {
   const source=contactsVersion(sql);
   const [pub]=sql.exec('SELECT rowid AS edition,data FROM publications ORDER BY rowid DESC LIMIT 1');
   const edition=pub?.edition??null;
@@ -31,7 +31,7 @@ export function contactDirectory(sql,day) {
   for (const {id,name,teacher,status} of directory) {
     const key=staffKey(name),profile=profiles.get(id);
     if (!uuid(id) || identities.get(id)!==1 || names.get(key)!==1 || !key ||
-        !['Active','Inactive'].includes(status) || typeof name!=='string' || name.trim().length>120 ||
+        !(includeDeploy && status==='Deploy' || ['Active','Inactive'].includes(status)) || typeof name!=='string' || name.trim().length>120 ||
         /[\x00-\x1f\x7f@]|(?:\d[ .-]*){8}/.test(name) || kindergarten(plan,teacher,profile) ||
         numbers.get(phone(profile?.mobile))>1 || emails.get(staffKey(profile?.email))>1 ||
         (dated.has(id) && !dated.get(id).contactSupport) || (inUse.has(key) && inUse.get(key)!==id)) continue;

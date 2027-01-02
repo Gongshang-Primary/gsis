@@ -61,10 +61,11 @@ export function timetableTeacher(day, staff) {
 }
 // Only intersect the published exclusions with identities on this date.
 // This temporary projection must never replace the teacher's saved group.
-export function withReliefExclusions(day,{blocked,datedOnly,defaults,collision}) {
+export function withReliefExclusions(day,{blocked,datedOnly,defaults,collision,identityHolds}) {
   if (defaults) day={...day,reliefDefaults:defaults};
-  if (!blocked?.size || !day.staff?.length) return day;
-  const ids=day.staff.filter(p=>collision?.(p) || blocked.has(p.id) && !(datedOnly?.has(p.id) &&
+  const held=identityHolds?.[day.date];
+  if ((!blocked?.size && !collision && !held) || !day.staff?.length) return day;
+  const ids=day.staff.filter(p=>held?.includes(p.id) || collision?.(p) || blocked?.has(p.id) && !(datedOnly?.has(p.id) &&
     p.group==='Daily ad hoc' && p.baseline===false && p.available?.trim())).map(p=>p.id);
   return ids.length ? {...day,reliefExclusions:ids} : day;
 }

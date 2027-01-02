@@ -155,3 +155,46 @@ test('A past activation has no add, edit, import, remove or link actions',async(
   expect(await state()).toMatchObject({saves:0,calls:[]});
   expect(errors).toEqual([]);
 });
+test('Creating a teacher is separate from dated activation and a lost reply uses the same receipt',async({page})=>{
+  const {dialog,state,errors}=await load(page);
+  await page.evaluate(()=>{
+    const contact={id:'fresh',name:'River Vale (SRE)',status:'Inactive'};
+    let original;
+    window.ctx.adHocContact=async input=>{
+      const source={epoch:'synthetic',revision:4};
+      window.calls.push(input.operation);
+      if(input.operation==='choices')
+        return {source,edition:1,people:[]};
+      if (!original) {
+        original=JSON.stringify(input);
+        throw Error('Lost reply');
+      }
+      if (JSON.stringify(input)!==original) throw Error('Changed request');
+      return {source:{...source,revision:5},edition:1,people:[contact],created:contact};
+    };
+    const save=window.ctx.save;
+    window.ctx.save=function(...args) {
+      window.activation=args[5];
+      return save.apply(this,args);
+    };
+  });
+  await action(page,'Add new contact').click();
+  await dialog.getByLabel('Basic name').fill('River Vale');
+  await dialog.getByLabel('Singapore mobile number').fill('8102 3456');
+  await action(dialog,'Create inactive teacher').click();
+  await expect(dialog.getByLabel('Basic name')).toBeDisabled();
+  await action(dialog,'Retry same creation').click();
+  await expect(dialog.locator('select')).toHaveValue('fresh');
+  await expect(dialog).toContainText('Inactive Contact');
+  const pending=await state();
+  expect(pending.calls).toEqual(['choices','create','create']);
+  expect(pending.saves).toBe(0);
+  expect(pending.staff).toEqual([]);
+  await dialog.getByLabel('Available periods',{exact:true}).fill('2,3');
+  await action(dialog,'Add to this date').click();
+  await expect(dialog).toHaveCount(0);
+  expect((await state()).staff[0]).toMatchObject({id:'fresh',name:'River Vale (SRE)',group:'Daily ad hoc'});
+  expect(await page.evaluate(()=>window.activation)).toEqual({id:'fresh',date,source:{epoch:'synthetic',revision:5},edition:1});
+  expect(await page.evaluate(()=>JSON.stringify(window.saves))).not.toContain('8102');
+  expect(errors).toEqual([]);
+});

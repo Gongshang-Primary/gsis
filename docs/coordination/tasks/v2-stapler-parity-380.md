@@ -407,3 +407,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · STAPLER guest conversion
 
 [Retain planning cards when creating an inactive Contact](v2-stapler-link-guest-539.md)
+
+### 3 January 2027 · Manage ad hoc relief
+
+[Create inactive teaching Contacts and review dated activation](v2-adhoc-contact-review-540.md)

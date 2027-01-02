@@ -310,8 +310,8 @@ const roster = {
     chapter('ad-hoc', 'Add an ad hoc teacher and share duties', duty, 'Roster › Manage ad hoc relief',
       'An ad hoc teacher is engaged for one date. A private link is available for eligible published duties today.', [
         'Choose the correct date. Select Add from Contacts. Search for the person, verify their identity and enter their available periods. Select Add to this date.',
-        'Use Whole day or Clear periods, then select the periods you need. Check P0 and existing assignments. For a new person, review similar names first. An authorised administrator creates the record in Contacts. A manual entry for this date alone cannot receive a private link.',
-        'Assign relief and publish. Check the duties are visible and the contact has a unique mobile number.',
+        'Use Whole day or Clear periods, then select the periods you need. Check P0 and existing assignments. For a new person, review similar names first. Choose Add new contact. Enter the basic name, employment modifier and mobile number. Create inactive teacher saves a permanent Contact. Check the selected periods and Add to this date separately. If the first reply is lost, choose Retry same creation. If activation fails, use Add from Contacts to continue with the saved person. A manual entry for this date alone cannot receive a private link.',
+        'An inactive teaching contact can cover only the periods you selected on this date. Check their identity before assigning relief. Publishing and private delivery each have separate checks. Verify the mobile and delivery status before relying on a message.',
         'For today, choose Private duties on that teacher’s row. Check the periods, select Create new link and use Copy link. Share it privately with the intended teacher.',
         'Use Revoke link if it was misdirected. A replacement invalidates the earlier link. Hiding the roster revokes the link. Showing it again requires a new link.'
       ], ['The link expires at midnight Singapore time. Copying a link does not send a message.']),

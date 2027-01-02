@@ -324,9 +324,9 @@ export function mount(root, ctx) {
     if (offline) return day;
     const away = reportedAway(day, ctx.data.absenceCalendar, ctx.absenceContacts, ctx.periodStarts);
     return withReliefExclusions(away.length ? { ...day, reportedAway: away } : day,
-      {blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly),defaults:ctx.reliefDefaults?.[day.date]});
+      {blocked:new Set(ctx.reliefExclusions),datedOnly:new Set(ctx.datedReliefOnly),identityHolds:ctx.reliefIdentityHolds,defaults:ctx.reliefDefaults?.[day.date]});
   }
-  async function save(day, report, publication, defaults = false, clear, choice) {
+  async function save(day, report, publication, defaults = false, clear, choice, adHocReview) {
     if (!offline && (day.reportedAway || day.reliefExclusions || day.reliefDefaults)) {
       const { reportedAway, reliefExclusions, reliefDefaults, ...clean } = day;
       day = clean;
@@ -375,7 +375,7 @@ export function mount(root, ctx) {
     // An Apply R review is tied to two revisions. Never rebase it as a
     // manual assignment if another editor saves during the review.
     const receipt=await ctx.save(next,choice?.quotaReview ? undefined : choice,
-      publication ? {date:day.date,id:publication.id} : undefined,openingReason,choice?.quotaReview);
+      publication ? {date:day.date,id:publication.id} : undefined,openingReason,choice?.quotaReview,adHocReview);
     render();
     if (offline && report) ctx.status('Relief calculated. Download the text report from Runs.');
     else if (report || publication) {
@@ -495,7 +495,8 @@ export function mount(root, ctx) {
       if (adhoc) {
         adHocPeriods(inputs.available,ctx.periodStarts);
         if (!offline) {
-          const linked=row && ctx.adHocContacts?.some(p=>p.id===row.id);
+          const linked=row && (ctx.adHocContacts?.some(p=>p.id===row.id) || ctx.datedReliefOnly?.includes(row.id) ||
+            ctx.reliefIdentityHolds?.[day.date]?.includes(row.id));
           inputs.name.readOnly=!!linked;
           inputs.name.parentElement.after(el('small',linked
             ? 'Edit the linked name in Contacts.'
@@ -618,8 +619,23 @@ export function mount(root, ctx) {
       return;
     }
     if (adhoc && !offline && canPublish()) {
-      function engage(contact='') {
-        const available = (ctx.adHocContacts || []).filter(
+      async function chooseContact(add) {
+        const current=()=>day.date===date && revision===ctx.revision && !destroyed && canPublish(day.date);
+        try {
+          const directory=ctx.adHocContact ? await ctx.adHocContact({operation:'choices',date:day.date,revision}) : null;
+          if (!current()) return;
+          if (!add) return engage('',directory);
+          newAdHocContact(ctx,day,(id,row,chosen)=>{
+            if (!current()) return ctx.status('Roster changed. Refresh and select the existing Contact again.');
+            if (row) open(row);
+            else engage(id,chosen);
+          },directory);
+        } catch (error) {
+          if (current()) ctx.status(error.message);
+        }
+      }
+      function engage(contact='',directory) {
+        const available = (directory?.people || ctx.adHocContacts || []).filter(
           person => !day.staff.some(p => p.id === person.id),
         );
         if (!available.length)
@@ -634,13 +650,14 @@ export function mount(root, ctx) {
           async (values) => {
             const person = available.find(p => p.id === values.contact);
             requireThat(person, 'Select a contact.');
-            requireThat(ctx.adHocContacts?.some(p=>p.id===person.id && p.name===person.name),
+            if (!directory) requireThat(ctx.adHocContacts?.some(p=>p.id===person.id && p.name===person.name),
               'Contacts changed. Refresh and select the teacher again.');
             const next = dayAt();
             const record=decode({id:person.id,name:person.name,available:values.available});
             checkDay(next,null,record);
             next.staff.push(record);
-            await save(next);
+            const review=directory && {date:day.date,id:person.id,source:directory.source,edition:directory.edition};
+            await save(next,undefined,undefined,false,undefined,undefined,review);
           },
           'Add to this date',
         );
@@ -648,7 +665,10 @@ export function mount(root, ctx) {
         inputs.contact.parentElement.after(employment);
         const describe=()=>{
           const person=ctx.quotaInputs?.staff?.find(p=>p.id===inputs.contact.value);
-          employment.textContent=inputs.contact.value ? 'Deploy employment · '+(person?.employment || 'Not recorded') : '';
+          const selected=available.find(p=>p.id===inputs.contact.value);
+          employment.textContent=selected?.status==='Inactive'
+            ? 'Inactive Contact · Activate only for the selected periods on '+day.date+'. The directory record stays inactive.'
+            : inputs.contact.value ? 'Deploy employment · '+(person?.employment || 'Not recorded') : '';
         };
         inputs.contact.addEventListener('change',describe);
         describe();
@@ -656,8 +676,8 @@ export function mount(root, ctx) {
         adHocPeriods(inputs.available,ctx.periodStarts);
       }
       ui.tools.append(
-        button('Add from Contacts', () => engage(), 'primary'),
-        button('Add new contact', () => newAdHocContact(ctx,day,(id,row)=>row ? open(row) : engage(id))),
+        button('Add from Contacts', () => chooseContact(false), 'primary'),
+        button('Add new contact', () => chooseContact(true)),
       );
     }
     ui.tools.append(button('Add row', () => open(), adhoc && !offline ? '' : 'primary'));
