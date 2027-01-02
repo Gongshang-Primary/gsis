@@ -392,6 +392,17 @@ body:has(#rosterHome) dialog form {
 body:has(#rosterHome) dialog:not(.stapler-fullscreen) {
   max-width: 96vw;
 }
+/* A single long imported name must not widen a review or its action row. */
+body:has(#rosterHome) dialog form > :is(p, [role="status"], .notice-audience) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notice-audience .check {
+  display: flex;
+  align-items: center;
+}
+.notice-audience .check[hidden] { display: none; }
+dialog .notice-audience input[type="checkbox"] { width: auto; }
 body:has(#rosterHome) button.primary:hover:enabled {
   background: #075eb4;
 }

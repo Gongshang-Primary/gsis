@@ -51,3 +51,5 @@ PR 418 review, 2 January 2027 at 10:38 Singapore. Hold version 181 at zero traff
 2 January 2027 at 12:26 Singapore. [Rule editor drafts](v2-roster-rules-426.md) follows PR 426. Keep the plan and its group name separate. Guard changes to absence types, timing restrictions and indoor recess before leaving the page.
 
 2 January 2027 at 12:31 Singapore. [Inbox review](v2-inbox-review-427.md) follows PR 427. Preserve the current conversation, officer handoff and original delivery evidence.
+
+2 January 2027 at 12:38 Singapore. [Custom Notifications](v2-roster-notices-428.md) follows PR 428. Review repeated teaching group names before enabling directions for future publications.

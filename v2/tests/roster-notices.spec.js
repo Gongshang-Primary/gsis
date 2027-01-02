@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 
-async function open(page, role = 'admin') {
+async function open(page, role = 'admin', longNames = false) {
   // Exercise the suite page with its normal styles and no network or login.
   const html = await readFile(new URL('../public/roster.html', import.meta.url), 'utf8');
   await page.route('**/*', route => {
@@ -15,7 +15,7 @@ async function open(page, role = 'admin') {
     return route.fulfill({path:fileURLToPath(new URL('../public'+url.pathname, import.meta.url))});
   });
   await page.goto('https://notices.test/?date=2099-01-05#Custom%20Notifications');
-  await page.evaluate(async role => {
+  await page.evaluate(async ({role,longNames}) => {
     const { mount } = await import('/suite-roster.js');
     const { emptyDay, display } = await import('/suite-roster-policy.js');
     const date = '2099-01-05', day = emptyDay(date);
@@ -30,15 +30,18 @@ async function open(page, role = 'admin') {
       {id:'unassigned',period:3,className:'6C · '+ 'X'.repeat(100)},
     ];
     const exact = {id:'old',text:'Earlier instruction',enabled:true,periods:[],levels:[],classes:['4A, 5B · Blue']};
+    if (longNames) rows.push({id:'long',coverStaffId:'x',period:3,className:'4'+'B'.repeat(105)+' · '+'A'.repeat(420)});
     window.saves = [];
     const ctx = {
       user:{role,email:'example@gsps.edu.sg'},
-      data:role==='admin' ? {days:{[date]:day},published:{[date]:rows},customInstructions:[exact]} : {},
+      data:role==='admin' ? {days:{[date]:day,'2099-01-06':{
+        ...emptyDay('2099-01-06'), lessons:[{className:'6C · BLUE',periods:'2'}],
+      }},published:{[date]:rows,'2099-01-07':[{period:3,className:'Blue',groupOnly:true}]},customInstructions:[exact]} : {},
       status(){},
       async save(data){ window.saves.push(structuredClone(data)); Object.assign(ctx.data,data); },
     };
     mount(document.querySelector('main'),ctx);
-  },role);
+  },{role,longNames});
 }
 
 test('The phone preview distinguishes class and group even when both are called 5B',async ({page})=>{
@@ -85,6 +88,89 @@ test('The phone preview distinguishes class and group even when both are called 
   expect(save.customInstructions[1]).toMatchObject({
     classes:['5B'],groups:['Blue'],levels:[5],periods:[1],enabled:true,text:'Meet in the library',
   });
+});
+
+test('A repeated teaching group shows the wider scope across dates and can be limited to one class',async({page})=>{
+  await page.setViewportSize({width:320,height:720});
+  await open(page);
+  await page.getByRole('button',{name:'Add directions'}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('textbox',{name:'Teaching groups'}).fill('Blue');
+  const scope=dialog.getByRole('group',{name:'Teaching group scope'});
+  await expect(scope).toContainText('4A, 5B, 6C');
+  await expect(scope).toContainText('without a class');
+  await expect(scope).not.toContainText('4C');
+  await expect(scope).not.toContainText('Teacher');
+  await dialog.getByLabel('Instructions for relief teachers').fill('Bring folders');
+  await dialog.getByLabel('Apply on future publications').check();
+  const save=dialog.getByRole('button',{name:'Save directions'});
+  await save.click();
+  expect(await page.evaluate(()=>window.saves)).toEqual([]);
+  await expect(dialog.getByRole('alert')).toContainText('all matching classes');
+  await scope.getByLabel('Include all matching classes').check();
+  await dialog.getByRole('group',{name:'Periods'}).getByLabel('P1',{exact:true}).check();
+  await expect(scope.getByLabel('Include all matching classes')).not.toBeChecked();
+  await scope.getByRole('combobox',{name:'Limit to class'}).selectOption('6C');
+  await expect(dialog.getByRole('textbox',{name:'Classes'})).toHaveValue('6C');
+  await expect(dialog.getByRole('status')).toContainText('Published · 0');
+  expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(()=>window.saves[0].customInstructions[1])).toMatchObject({
+    groups:['Blue'],classes:['6C'],periods:[1],enabled:true,
+  });
+});
+
+test('A paused group rule needs no confirmation until activation discloses its scope',async({page})=>{
+  await open(page);
+  await page.getByRole('button',{name:'Add directions'}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('textbox',{name:'Teaching groups'}).fill('blue');
+  await dialog.getByLabel('Instructions for relief teachers').fill('Bring folders');
+  await dialog.getByRole('button',{name:'Save directions'}).click();
+  await page.getByRole('button',{name:'Activate',exact:true}).click();
+  await expect(dialog).toContainText('all matching classes');
+  await expect(dialog).toContainText('4A, 5B, 6C');
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  expect(await page.evaluate(()=>window.saves.length)).toBe(1);
+});
+
+test('Confirm the broad scope, pause, activate and remove without publishing or notifying teachers',async({page})=>{
+  await open(page);
+  const click=(root,name)=>root.getByRole('button',{name,exact:true}).last().click();
+  const dialog=page.getByRole('dialog');
+  await click(page,'Add directions');
+  await dialog.getByRole('textbox',{name:'Teaching groups'}).fill('Blue');
+  await dialog.getByLabel('Instructions for relief teachers').fill('Meet in the hall');
+  await dialog.getByLabel('Apply on future publications').check();
+  await dialog.getByLabel('Include all matching classes').check();
+  await click(dialog,'Save directions');
+  await expect(dialog).toHaveCount(0);
+  for (const action of ['Pause','Activate','Remove']) {
+    await click(page,action);
+    await click(dialog,action);
+    await expect(dialog).toHaveCount(0);
+  }
+  const saved=await page.evaluate(()=>window.saves);
+  expect(saved.map(s=>Object.keys(s))).toEqual(Array(4).fill(['customInstructions']));
+  expect(saved.map(s=>s.customInstructions[1]?.enabled)).toEqual([true,false,true,undefined]);
+  expect(saved[0].customInstructions[1]).toMatchObject({groups:['Blue'],classes:[]});
+  expect(saved[3].customInstructions).toEqual([saved[0].customInstructions[0]]);
+});
+
+test('Long class and teaching group names fit the editor and activation review on a phone',async({page})=>{
+  await page.setViewportSize({width:320,height:650});
+  await open(page,'admin',true);
+  const dialog=page.getByRole('dialog');
+  const fits=()=>dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1);
+  await page.getByRole('button',{name:'Add directions'}).click();
+  await dialog.getByRole('combobox',{name:'Add from this date · Teaching groups'}).selectOption('A'.repeat(420));
+  expect.soft(await fits()).toBe(true);
+  await dialog.getByLabel('Instructions for relief teachers').fill('Bring folders');
+  await dialog.getByRole('button',{name:'Save directions'}).click();
+  await page.getByRole('button',{name:'Activate',exact:true}).click();
+  await expect(dialog).toContainText('B'.repeat(105));
+  expect(await fits()).toBe(true);
 });
 
 test('Editing an earlier rule preserves literal labels and prior scope',async ({page})=>{

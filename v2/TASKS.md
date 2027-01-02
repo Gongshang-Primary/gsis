@@ -1,5 +1,9 @@
 # GSiS V2 task register
 
+## SRC 275 and 282 · Custom Notifications · 2 January 2027 SGT
+
+Model: Codex. [Review teaching group names across dates](../docs/coordination/tasks/v2-roster-notices-428.md). Check which classes share a group name before activating directions. Older rules and past publications keep the original scope.
+
 ## SRC 275 and 282 · Inbox review · 2 January 2027 SGT
 
 Model: Codex. [Check the latest conversation](../docs/coordination/tasks/v2-inbox-review-427.md) before replying or changing its assignment or history. Preserve separate drafts and the original receipt. Test with synthetic messages only.

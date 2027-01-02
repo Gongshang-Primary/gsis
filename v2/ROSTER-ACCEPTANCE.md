@@ -1,5 +1,11 @@
 # Roster release acceptance
 
+## Teaching group names across dates · 2 January 2027 SGT
+
+1. In [Custom Notifications](tests/roster-notices.spec.js), preview Blue in 4A and 5B on one day, BLUE in 6C on another day and a standalone Blue group. A shared row also includes 4C in Red. The scope must exclude 4C. The counts cover only the selected date.
+2. Limit to 6C. Verify the current date shows no recipients. Test all matching classes separately. Changing the filters must clear that confirmation.
+3. Pause, reactivate and remove the test rule. Only the instructions may change. Keep published directions, delivery records and earlier exact label rules intact.
+
 ## Learn about auto allocation · 2 January 2027 SGT
 
 1. In a synthetic account, open How relief works. Retry a failed My calculations request without leaving the rules page. Change week during a delayed request and check that the previous result cannot replace the current one.

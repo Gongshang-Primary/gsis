@@ -107,10 +107,59 @@ function targetField(dialog,label,values,options) {
   return {input,read};
 }
 
+// This is a guide to names seen on loaded dates, not a count of recipients.
+// Use original lesson members, not the combined caption of a shared duty.
+function groupIndex(data) {
+  const result=new Map(), seen=new Set();
+  function collect(rows) {
+    for (const row of rows || []) {
+      const parts=Object.hasOwn(row,'members') ? row.members : [row];
+      if (!Array.isArray(parts)) continue;
+      for (const part of parts) {
+        if (typeof part?.className!=='string' || (!part.groupOnly && !part.className.includes(' · '))) continue;
+        const key=(part.groupOnly ? 'group:' : 'class:')+part.className;
+        if (seen.has(key) || !validMembership(part)) continue;
+        seen.add(key);
+        const group=membership(part)[1].toLowerCase();
+        const names=result.get(group) || new Set();
+        if (part.groupOnly) names.add('');
+        else for (const name of classNames(part)) names.add(name);
+        result.set(group,names);
+      }
+    }
+  }
+  for (const day of Object.values(data.days || {})) collect(day.lessons);
+  for (const rows of Object.values(data.published || {})) collect(rows);
+  return result;
+}
+
+const broadGroup=rule=>rule.groups?.length && !rule.classes.length;
+const broadNote='This applies to all matching classes across dates. The other filters still apply.';
+
 export function customNotices(ui, ctx, date, render) {
   if (ctx.user?.role!=='admin') return;
   const rules = ctx.data.customInstructions || [];
   const published = ctx.data.published?.[date];
+  let known;
+  function scope(rule) {
+    known ??= groupIndex(ctx.data);
+    const names=new Set();
+    for (const group of rule.groups)
+      for (const name of known.get(group.toLowerCase()) || []) names.add(name);
+    const standalone=names.delete('');
+    const classes=[...names].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+    const text=[
+      classes.length ? 'Loaded dates include '+classes.join(', ')+' before level and period filters.' :
+        'No linked class found on loaded dates.',
+      standalone && 'Also seen without a class.',
+    ].filter(Boolean).join(' ');
+    return {classes,text};
+  }
+  function activationNote(row) {
+    return !row.enabled && broadGroup(row)
+      ? [broadNote,scope(row).text,'Use Edit to limit the classes. Current duties stay unchanged.'].join(' ')
+      : 'This affects future publications. Current duties stay unchanged.';
+  }
   const persist = async next => {
     await ctx.save({ customInstructions: validateCustomInstructions(next) });
     render();
@@ -139,6 +188,23 @@ export function customNotices(ui, ctx, date, render) {
     message.required = true;
     const enabled = dialog.field('Apply on future publications', '', 'checkbox');
     enabled.checked = rule.enabled;
+    const audience=el('fieldset',null,'notice-audience');
+    const summary=el('p');
+    const limit=el('select');
+    limit.setAttribute('aria-label','Limit to class');
+    limit.onchange=()=>{
+      if (!limit.value) return;
+      classes.input.value=limit.value;
+      showMatches();
+      classes.input.focus();
+    };
+    const include=el('input');
+    include.type='checkbox';
+    const consent=el('label',null,'check');
+    consent.append(include,'Include all matching classes');
+    include.oninput=()=>{ dialog.error.textContent=''; };
+    audience.append(el('legend','Teaching group scope'),summary,limit,consent);
+    dialog.add(audience);
     const preview = el('div', null, 'hint');
     preview.setAttribute('role', 'status');
     dialog.add(preview,el('p','Saving sends nothing. Review WhatsApp updates when publishing.','hint'));
@@ -150,6 +216,16 @@ export function customNotices(ui, ctx, date, render) {
     });
     function showMatches() {
       const filter = read();
+      dialog.error.textContent='';
+      include.checked=false;
+      audience.hidden=!broadGroup(filter);
+      if (!audience.hidden) {
+        const found=scope(filter);
+        summary.textContent=broadNote+' '+found.text;
+        limit.hidden=!found.classes.length;
+        limit.replaceChildren(new Option('Limit to class…',''),...found.classes.map(c=>new Option(c,c)));
+        consent.hidden=!filter.enabled;
+      }
       preview.replaceChildren(el('strong','Matching assignments · '+date));
       for (const [label,source] of [['Draft',draft],['Published',published]]) {
         if (!source) {
@@ -161,10 +237,14 @@ export function customNotices(ui, ctx, date, render) {
         preview.append(el('div',[label+' · '+matches.length,...list,matches.length>8 && '…'].filter(Boolean).join(' · ')));
       }
     }
-    for (const input of [levels,periods,classes.input,groups?.input].filter(Boolean)) input.oninput = showMatches;
+    for (const input of [levels,periods,classes.input,groups?.input,enabled].filter(Boolean)) input.oninput = showMatches;
     showMatches();
     dialog.submit('Save directions', () => {
       const row = read();
+      if (row.enabled && broadGroup(row) && !include.checked) {
+        include.focus();
+        throw Error('Limit the classes or confirm that you want to include all matching classes.');
+      }
       return persist(current ? rules.map(r => r === current ? row : r) : [...rules, row]);
     });
     dialog.show();
@@ -187,7 +267,7 @@ export function customNotices(ui, ctx, date, render) {
       button('Edit', () => edit(rules.find(r => r.id === row.id))),
       button(row.enabled ? 'Pause' : 'Activate', () => confirmAction(
         row.enabled ? 'Pause directions?' : 'Activate directions?',
-        'This affects future publications. Current duties stay unchanged.',
+        activationNote(row),
         row.enabled ? 'Pause' : 'Activate',
         () => persist(rules.map(r => r.id === row.id ? { ...r, enabled: !r.enabled } : r)))),
       button('Remove', () => confirmAction('Remove directions?', 'Earlier publications keep their instructions.',
