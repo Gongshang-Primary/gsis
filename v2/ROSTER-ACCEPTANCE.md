@@ -635,3 +635,9 @@ Use [the Suite and browser fixture](tests/roster-review.spec.js) only. Keep publ
 2. Reject partial data in the full day selector. Keep the existing relief check. Reject overlapping class recess including a P4A alias of 4A, an unverified change of break duration and a move of an already parked break. A parked recess does not occupy a period.
 3. Change the import action after consent. Verify that a second review is required. Check Undo and Redo, preview and save one unconfirmed draft. Reopen both original grids, the grey comparison and Card Pit. Compare the current roster and upload before and after. Repeat the same source in another order and check that no Pit duplicates appear.
 4. At 1280 by 720 keep the last Undo receipt, status, comparison control and Card Pit on screen. Open Cell differences to see the full explanation. Keep the original height and focus assertions.
+
+## Placing a parked team member
+
+1. Start with two teachers sharing three periods. Import a complete replacement using Replace all and park prior lessons. Check all six originals in the Card Pit and the dated comparison.
+2. Place one original with a third teacher at another period. Save a draft and reopen. Check the source teacher and period on the moved card and on all five remaining cards. Repeat until all six are on the grid. Check both views and the unchanged baseline.
+3. Change the source date, teacher, period, class, venue or subject of a parked split in a synthetic fixture. Verify no original link is inferred from an altered or unverified split. An unmatched comparison remains visible.
