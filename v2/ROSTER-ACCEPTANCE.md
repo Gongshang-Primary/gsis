@@ -504,3 +504,9 @@ These fixtures do not establish authenticated acceptance, delivery or historical
 1. Open SMC Duty Roster on a fresh local school. [Require a single client script](tests/roster-startup.spec.js) through the first Add duty period control. Return Home, then open Shared STAPLER. The editor and spreadsheet tools must remain unloaded while viewing dates.
 2. [Exercise both duty roles](tests/roster-lineup.spec.js) with the original timeouts. [Open the original grids](tests/roster-stapler-worker.spec.js), save in a synthetic school, reopen in a new tab and check both personal rows. Verify the local Worker serves the generated version. Keep local request counts separate from hosted latency.
 3. Rebuild on a clean checkout. Run the other suite apps through their own entry points. The production mapping applies only to the Roster client and keeps the same response headers.
+
+## Original STAPLER on laptops · 2 January 2027 SGT
+
+1. [Open the 100 teacher and 40 class plan](tests/roster-stapler.spec.js) at 1280 × 720 and 1366 × 768. Keep the written date, both grids and Card Pit visible with checks collapsed. Verify at least 176 pixels of class grid height. Expand a comparison and read its details.
+2. On a short laptop use the bottom resize handle. Arrow Up stops at 416 pixels. Arrow Down adds 100 pixels. Check the accessible value against the rendered height. At 900 pixels tall the minimum returns to 460.
+3. Add a custom class break. Save the draft in a synthetic school. Drag the break to P7, then Card Pit. The destination must be reachable before beginning the gesture. Check undo, save and reopen. Keep the actual school timetable unchanged.

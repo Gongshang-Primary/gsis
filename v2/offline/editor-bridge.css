@@ -101,6 +101,9 @@ main { padding:8px 14px; }
 /* Place the three checks side by side on laptops. An expanded review
    receives its own row and remains part of the normal scroll order. */
 @media (min-width:1024px) {
+  /* Wrap the title and plan details within their column. Moving all
+     four view controls below the title can push a drop target offscreen. */
+  .planner-heading > div:first-child { flex:1 1 0; }
   .planner-checks {
     display:flex;
     flex-wrap:wrap;
@@ -133,14 +136,18 @@ main { padding:8px 14px; }
 }
 @media (min-width:1024px) and (max-height:850px) {
   main { padding:4px 8px; }
+  .planner-workspace { min-height:416px; }
   .planner-heading { padding:4px 10px; }
-  .planner-heading > div:first-child { display:flex; align-items:baseline; gap:4px 12px; flex-wrap:wrap; }
+  .planner-heading > div:first-child { display:flex; align-items:baseline; gap:3px 8px; flex-wrap:wrap; }
+  .planner-heading .planner-pills button { padding-inline:6px; }
+  .planner-heading time, .planner-heading [data-plan-meta] { margin:0; }
   .planner-heading h2 { font-size:18px; }
   .planner-heading p { font-size:14px; }
   .planner-toolbar { padding:4px; gap:5px; align-items:center; }
   .planner-toolbar label { display:flex; flex-direction:row; align-items:center; gap:4px; }
   .planner-toolbar :is(button,input,select) { font-size:12px; min-height:32px; padding:4px 7px; }
-  .planner-checks [data-comparison] .hint:not([data-comparison-status]) { font-size:12px; }
+  .planner-checks [data-comparison] [data-comparison-status] { flex-basis:20ch; }
+  .planner-checks [data-comparison] .hint:not([data-comparison-status]) { font-size:12px; order:1; }
   [data-editing-lock],[data-confirm-hint],[data-stapler-message]:not(:empty) { margin:3px 0; font-size:12px; }
   .planner-grid :is(thead,tfoot) th { padding-block:3px; }
   .planner-grid .planner-class-fields :is(input,button) { min-height:22px; height:22px; }

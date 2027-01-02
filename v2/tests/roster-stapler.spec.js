@@ -2181,6 +2181,10 @@ test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a coh
     await expect(frame.locator('[data-cell-differences] summary')).toContainText('Cell differences (0)');
     await expect.poll(()=>upper.evaluate(node=>node.scrollWidth-node.clientWidth)).toBeLessThan(3);
     await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(1080);
+    await page.setViewportSize({width:1280,height:720});
+    await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(720);
+    await expect.poll(()=>frame.locator('[data-pane=pit]').evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(720);
+    await expect.poll(()=>lower.evaluate(node=>node.clientHeight)).toBeGreaterThan(175);
     await page.setViewportSize({width:1366,height:768});
     await expect.poll(()=>lower.evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
     await expect.poll(()=>frame.locator('[data-pane=pit]').evaluate(node=>node.getBoundingClientRect().bottom)).toBeLessThan(768);
@@ -2212,6 +2216,15 @@ test('Original STAPLER keeps 100 teachers and 40 classes aligned and moves a coh
     await frame.locator('[data-undo]').click();
     await expect(first.locator('[data-period="3"] [data-recess-group]')).toContainText('All 8 classes');
     expect(model.read().days[date].baselineRecess[1]).toEqual([3]);
+    const resize=frame.locator('.planner-resizer');
+    await expect(resize).toHaveAttribute('aria-valuemin','460');
+    await page.setViewportSize({width:1280,height:720});
+    await expect(resize).toHaveAttribute('aria-valuemin','416');
+    await resize.press('ArrowUp');
+    await expect(resize).toHaveAttribute('aria-valuenow','416');
+    await expect(frame.locator('.planner-workspace')).toHaveCSS('height','416px');
+    await resize.press('ArrowDown');
+    await expect(resize).toHaveAttribute('aria-valuenow','516');
     expect(model.errors).toEqual([]);
   } finally {model.db.close();}
 });
@@ -2494,6 +2507,12 @@ test('Original STAPLER edits a custom class break through the grid, Pit and save
     await expect(frame.locator('[data-stapler-message]')).toContainText('Saved draft');
     await expect(cell(4)).toContainText('Recess');
     const marker=frame.getByRole('button',{name:'Move recess for Dance'});
+    // Reaching a cell below the window scrolls the frame during the
+    // gesture and cancels the native drag before it starts.
+    await expect.poll(()=>cell(7).evaluate(cell=>{
+      const r=cell.getBoundingClientRect();
+      return cell.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+    })).toBe(true);
     await marker.dragTo(cell(7));
     await expect(cell(7)).toContainText('Recess');
     await marker.dragTo(frame.locator('[data-pit-cards]'));
