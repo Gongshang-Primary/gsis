@@ -41,6 +41,10 @@ function setup(sql) {
     id TEXT PRIMARY KEY,day TEXT,email TEXT,sponsor TEXT,status TEXT,created INTEGER,decidedBy TEXT,decidedAt INTEGER)`);
   sql.exec('CREATE TABLE IF NOT EXISTS stapler_comments(request TEXT,status TEXT,comment TEXT,PRIMARY KEY(request,status))');
   sql.exec('CREATE INDEX IF NOT EXISTS stapler_requests_day ON stapler_requests(day,email)');
+  // Keep the original approval intact even after revocation or retirement.
+  // A request to start a plan has no saved version yet. Zero is a real plan.
+  sql.exec(`CREATE TABLE IF NOT EXISTS stapler_grants(
+    request TEXT PRIMARY KEY,firstVersion INTEGER NOT NULL,approvedBy TEXT,approvedAt INTEGER)`);
   sql.exec('CREATE TABLE IF NOT EXISTS stapler_names(day TEXT PRIMARY KEY,name TEXT,actor TEXT,at INTEGER)');
   sql.exec('CREATE TABLE IF NOT EXISTS stapler_locks(day TEXT PRIMARY KEY,owner TEXT,token TEXT,expiresAt INTEGER)');
   sql.exec(`CREATE TABLE IF NOT EXISTS stapler_versions(
@@ -386,7 +390,7 @@ function lifecycle(sql,user,body,now,data) {
     if (name) sql.exec('INSERT INTO stapler_names VALUES(?,?,?,?)',destination,name,user.email,now);
   }
   const kind=dateActions[action];
-  if (removed(kind)) sql.exec("UPDATE stapler_requests SET status='expired',decidedAt=?,decidedBy=? WHERE day=? AND status IN ('pending','approved')",now,user.email,date);
+  sql.exec("UPDATE stapler_requests SET status='expired',decidedAt=?,decidedBy=? WHERE day=? AND status IN ('pending','approved')",now,user.email,date);
   const next=action==='resetPlan' ? {...plan,lessons:[]} : plan;
   if (action==='resetPlan') delete next.worksheet;
   if (requestId) next.dateReceipt={id:requestId,...(action==='movePlan' ? {destination} : {}),
@@ -722,17 +726,49 @@ export function retireDutyRequests(sql,before,after,actor,now) {
       sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',day,owner);
   }
 }
+// A plan lives through ordinary revisions, including rename and confirmation.
+// Lifecycle events start another history even when the date stays the same.
+const startExpression=`COALESCE(MAX(CASE WHEN kind IN ('Deleted','Moved','Restored','Reset','Recovered')
+  THEN version END), MIN(version), -1)`;
+function planStart(sql,date) {
+  return first(sql,`SELECT ${startExpression} AS start FROM stapler_versions WHERE day=?`,date).start;
+}
+function bindStart(sql,date,request,actor,now) {
+  if (request) sql.exec('UPDATE stapler_grants SET firstVersion=0 WHERE request=? AND firstVersion=-1',request);
+  sql.exec(`UPDATE stapler_requests SET status='expired',decidedBy=?,decidedAt=?
+    WHERE day=? AND id<>? AND status IN ('approved','pending')`,actor,now,date,request || '');
+}
+
+export function retireMemberRequests(sql,changed,actor,now,removedMember) {
+  if (!changed.length || !first(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='stapler_requests'")) return;
+  const {onDuty={}}=noticeRoster(sql,'','',true);
+  const admins=new Set([...sql.exec("SELECT email FROM module_members WHERE module='roster' AND role='admin'")].map(r=>r.email));
+  const manager=(day,email)=>admins.has(email) || onDuty[day]?.includes(email);
+  const affected=new Set(changed);
+  for (const {day,id,email,sponsor} of [...sql.exec("SELECT * FROM stapler_requests WHERE status IN ('pending','approved')")]) {
+    if (!(removedMember && affected.has(email)) && !(affected.has(sponsor) && !manager(day,sponsor))) continue;
+    sql.exec("UPDATE stapler_requests SET status='expired',decidedBy=?,decidedAt=? WHERE id=?",actor,now,id);
+    if (!manager(day,email) || removedMember && affected.has(email))
+      sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',day,email);
+  }
+  for (const {day,owner} of [...sql.exec('SELECT day,owner FROM stapler_locks')])
+    if (affected.has(owner) && (removedMember || !manager(day,owner)))
+      sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',day,owner);
+}
 function access(sql,user,date,data,now) {
   const {email,role}=user, manager=manages(user,data,date);
   const options=sponsors(sql,data,date);
   const upcoming=date>=new Date(now+8*3600000).toISOString().slice(0,10);
-  const requests=[...sql.exec(`SELECT id,email,sponsor,status,
+  const start=planStart(sql,date);
+  const requests=[...sql.exec(`SELECT id,email,sponsor,status,g.firstVersion,
     (SELECT comment FROM stapler_comments c WHERE c.request=r.id AND c.status=r.status) AS comment FROM stapler_requests r
-    WHERE day=? AND (email=? OR sponsor=? OR ?=1) ORDER BY created DESC,rowid DESC`,
+    LEFT JOIN stapler_grants g ON g.request=r.id
+    WHERE day=? AND (email=? OR sponsor=? OR ?=1) ORDER BY created DESC,r.rowid DESC`,
     date,email,manager ? email : '',Number(role==='admin'))];
   for (const r of requests) {
-    if (['pending','approved'].includes(r.status) && (!upcoming || !options.includes(r.sponsor)))
+    if (['pending','approved'].includes(r.status) && (!upcoming || !options.includes(r.sponsor) || r.firstVersion!==start))
       r.status='expired';
+    delete r.firstVersion;
     if (!r.comment || r.status==='expired') delete r.comment;
   }
   const active=requests.find(r=>r.email===email && ['pending','approved'].includes(r.status));
@@ -743,6 +779,7 @@ function access(sql,user,date,data,now) {
     !!first(sql,'SELECT 1 FROM stapler_chunks WHERE day=?',date));
   return {
     permitted, sponsors:options, requests, canSponsor:manager && upcoming,
+    ...(!manager && permitted && {planGrant:active.id,planStart:start}),
     canRequest:upcoming && !manager && !active && !!options.length,
     canEdit:writable && permitted,canConfirm:writable && permitted,canApply:writable && manager,
   };
@@ -753,8 +790,13 @@ function authority(sql,user,date,body,rights,now) {
       'Choose an available sponsor for this date.',403);
     sql.exec("UPDATE stapler_requests SET status='expired' WHERE day=? AND email=? AND status IN ('pending','approved')",
       date,user.email);
+    // An earlier grant without provable plan scope may still have a live
+    // lease. A new approval must never revive its tab or editing token.
+    sql.exec('DELETE FROM stapler_locks WHERE day=? AND owner=?',date,user.email);
+    const id=crypto.randomUUID();
     sql.exec("INSERT INTO stapler_requests VALUES(?,?,?,?,'pending',?,NULL,NULL)",
-      crypto.randomUUID(),date,user.email,body.sponsor,now);
+      id,date,user.email,body.sponsor,now);
+    sql.exec('INSERT INTO stapler_grants(request,firstVersion) VALUES(?,?)',id,planStart(sql,date));
     return;
   }
   const row=rights.requests.find(r=>r.id===body.id);
@@ -768,6 +810,8 @@ function authority(sql,user,date,body,rights,now) {
     (decision!=='approve' || rights.sponsors.includes(row.sponsor)),'The request changed. Refresh the date.',409);
   const status=decision==='approve'?'approved':decision==='reject'?'rejected':'revoked';
   sql.exec('UPDATE stapler_requests SET status=?,decidedBy=?,decidedAt=? WHERE id=?',status,user.email,now,row.id);
+  if (decision==='approve')
+    sql.exec('UPDATE stapler_grants SET approvedBy=?,approvedAt=? WHERE request=?',user.email,now,row.id);
   if (comment.trim()) sql.exec('INSERT INTO stapler_comments(request,status,comment) VALUES(?,?,?)',row.id,status,comment.trim());
   // A grant can predate the planner's own duty or administrator role.
   // Revoking it must not take away their independent editing authority.
@@ -783,9 +827,18 @@ function planningDates(sql,user,now) {
   const admins=new Set([...sql.exec("SELECT email FROM module_members WHERE module='roster' AND role='admin'")]
     .map(row=>row.email));
   const requesters=new Map(), pending=new Map(), requests=new Set();
-  for (const r of sql.exec(`SELECT day,email,sponsor,status FROM stapler_requests
+  const plans=new Map();
+  for (const row of sql.exec(`SELECT day,${startExpression} AS start,MAX(version) AS version,
+      MAX(CASE WHEN kind='confirm' THEN version END) AS confirmedVersion
+      FROM stapler_versions GROUP BY day`)) plans.set(row.day,row);
+  for (const r of sql.exec(`SELECT day,email,sponsor,status,g.firstVersion FROM stapler_requests r
+    LEFT JOIN stapler_grants g ON g.request=r.id
     WHERE day>=? AND (email=? OR (status IN ('pending','approved') AND (sponsor=? OR ?=1)))
-    ORDER BY created DESC,rowid DESC`,today,user.email,user.email,Number(user.role==='admin'))) {
+    ORDER BY created DESC,r.rowid DESC`,today,user.email,user.email,Number(user.role==='admin'))) {
+    if (['approved','pending'].includes(r.status)) {
+      if (r.firstVersion!==(plans.get(r.day)?.start ?? -1) || !schoolEmail(r.sponsor) ||
+          !(admins.has(r.sponsor) || data.onDuty[r.day]?.includes(r.sponsor))) r.status='expired';
+    }
     if (['rejected','revoked','expired'].includes(r.status)) {
       if (r.email===user.email && !manages(user,data,r.day) && !requesters.has(r.day)) {
         requesters.set(r.day,r.status);
@@ -793,7 +846,6 @@ function planningDates(sql,user,now) {
       }
       continue;
     }
-    if (!schoolEmail(r.sponsor) || !(admins.has(r.sponsor) || data.onDuty[r.day]?.includes(r.sponsor))) continue;
     if (r.email===user.email) {
       if (!requesters.has(r.day)) requesters.set(r.day,r.status);
     } else {
@@ -802,10 +854,6 @@ function planningDates(sql,user,now) {
     }
     requests.add(r.day);
   }
-  const plans=new Map();
-  for (const row of sql.exec(`SELECT day,MAX(version) AS version,
-      MAX(CASE WHEN kind='confirm' THEN version END) AS confirmedVersion
-      FROM stapler_versions GROUP BY day`)) plans.set(row.day,row);
   const applied=new Map([...sql.exec('SELECT day,MAX(version) AS version FROM stapler_applied GROUP BY day')]
     .map(r=>[r.day,r.version]));
   const suspended=new Set(data.suspendedDates), staff=new Set(data.planningStaffDates);
@@ -842,7 +890,7 @@ function planningDates(sql,user,now) {
     const canApply=manager && date>=today;
     dates.push({date,name:plan ? names.get(date) || '' : '',editing:!!plan && locked.has(date),
       version:plan?.version ?? 0,confirmedVersion:plan?.confirmedVersion ?? null,
-      appliedVersion:permitted ? applied.get(date) ?? null : null,initialised:!!plan,
+      appliedVersion:permitted && (manager || applied.get(date)>=plan?.start) ? applied.get(date) ?? null : null,initialised:!!plan,
       canEdit:canApply || (permitted && date>=today && (!!plan || staff.has(date))),canApply,
       ...(manager && date<today && plan ? {canPreviewUpload:true} : {}),
       operational:permitted && (suspended.has(date) || applied.has(date)),
@@ -908,13 +956,14 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
   let state=current(sql,date);
   if (body.snapshot) {
     const selected=body.snapshot==='confirmed' ? state.confirmedVersion : state.appliedVersion;
+    check(!rights.planGrant || selected>=rights.planStart,'Choose a revision of the approved plan.',403);
     check(selected && body.version===selected,'This revision changed. Refresh suspension dates.',409);
     output.savedVersion=state.version;
     state={...state,version:selected};
     output.canEdit=output.canConfirm=false;
   }
   const day=data.days?.[date];
-  let initial=initialPlan(sql,date,state);
+  let initial=rights.planStart>0 ? read(sql,date,rights.planStart) : initialPlan(sql,date,state);
   let proposedSetup;
   const published=staffDirectory(sql,day);
   let plan=state.version ? read(sql,date,state.version) : initial;
@@ -1021,6 +1070,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
         validated(date,initial.staff,initial.lessons,initial);
         const kind=body.blank ? 'Started blank' : body.copy ? 'Independent copy' : 'Day timetable';
         initial=save(sql,date,0,user.email,now,kind,null,initial);
+        bindStart(sql,date,rights.planGrant,user.email,now);
+        if (rights.planGrant) output.planStart=0;
         if (name) sql.exec('INSERT INTO stapler_names VALUES(?,?,?,?)',date,name,user.email,now);
         state=current(sql,date);
         plan=initial;
@@ -1062,6 +1113,8 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       else {
         check(['save','validate','preview','revert','confirm'].includes(action),'Choose a planning action.');
         const target=['preview','revert'].includes(action);
+        if (target && rights.planGrant)
+          check(body.targetVersion>=rights.planStart,'Choose a revision of the approved plan.',403);
         if (target) check(state.version && Number.isSafeInteger(body.targetVersion) && body.targetVersion>=0 &&
           body.targetVersion<=state.version,'Choose a saved plan.');
         const confirm=action==='confirm';
@@ -1121,6 +1174,11 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
     } catch { /* A catalogue outage must not prevent planning. */ }
   }
   const {initialVersion,...visible}=state;
+  if (rights.planStart>0) {
+    visible.history=visible.history.filter(r=>r.version>=rights.planStart)
+      .map(r=>r.source<rights.planStart ? {...r,source:null} : r);
+    if (visible.appliedVersion<rights.planStart) visible.appliedVersion=null;
+  }
   // Only the applying officer reviews what the selected date would replace.
   // Changes to that grid never alter the draft, its history or its staff.
   if (rights.canApply) {
@@ -1183,7 +1241,7 @@ export function stapler(sql,user,body,revision,now=Date.now()) {
       if (output.blocked) output.placementBlocked=true;
     }
   }
-  if (initial && state.version>=0)
+  if (initial && state.version>=0 && !(rights.planStart>0))
     output.fromDayTimetable=first(sql,'SELECT kind FROM stapler_versions WHERE day=? AND version=0',date)?.kind==='Day timetable';
   if (output.fromDayTimetable && initial.fromUpload && initial.weekBasis)
     output.uploadedWeek=initial.weekBasis.week;

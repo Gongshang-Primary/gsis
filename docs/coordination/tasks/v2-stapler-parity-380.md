@@ -271,3 +271,7 @@ Model: Codex. Verified a V2 offline date with two registered forms and one group
 ### 3 January 2027 · Peer reservations
 
 [Reserve the lesson and colleague until the duty cutoff](v2-peer-holds-505.md)
+
+### 3 January 2027 · Plan specific sponsorship
+
+[Restrict sponsorship to one dated STAPLER plan and its own revisions](v2-stapler-plan-grants-506.md)

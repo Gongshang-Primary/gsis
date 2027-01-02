@@ -4468,3 +4468,35 @@ test('a late dated aSc source ranks a saved independent plan without relinking o
     expect(names(act('read'))).toEqual(['Alex','Beta']);
   } finally {model.db.close();}
 });
+test('A sponsored teacher must request the replacement plan and cannot preview its earlier history',async({page})=>{
+  const model=school();
+  try {
+    const plan=(user,action,values={})=>model.request(user,'stapler',{date,action,...values});
+    const ask=()=>plan(staff,'request',{sponsor:duty.email}).requests[0];
+    const approve=request=>plan(duty,'decide',{id:request.id,decision:'approve'});
+    const start=plan(duty,'acquire',{version:0,revision:0,copyLessons:true});
+    const guard={version:0,revision:0,token:start.token};
+    const saved=plan(duty,'save',{...guard,lessons:start.lessons.map(l=>({...l,subject:'Old programme'}))});
+    plan(duty,'release',{token:start.token});
+    approve(ask());
+    const teacher=await open(page,model,staff);
+    await expect(page.locator('main')).toContainText('Old programme');
+    plan(duty,'resetPlan',{version:saved.version,previousName:''});
+    await teacher.click('Refresh plan');
+    const main=page.locator('main');
+    await expect(main).toContainText('expired');
+    await expect(main).not.toContainText('Old programme');
+    await page.getByLabel('SMC sponsor').selectOption(duty.email);
+    await teacher.click('Request planning access');
+    await expect(main).toContainText('pending');
+    approve(plan(duty,'read').requests.find(r=>r.status==='pending'));
+    await teacher.click('Refresh plan');
+    await teacher.click('History');
+    const history=page.getByRole('table',{name:'Plan history'});
+    await expect(history).toContainText('Reset');
+    await expect(history.getByRole('row')).toHaveCount(2);
+    await expect(main).not.toContainText('Old programme');
+    await expect(history).not.toContainText('Day start');
+    expect(model.errors).toEqual([]);
+  } finally {model.db.close();}
+});

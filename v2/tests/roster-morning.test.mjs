@@ -437,9 +437,9 @@ test('Restoring an SMC line up does not reopen expired sponsorships or an old ed
   const ask=(user,sponsor=duty)=>plan(user,'request',{sponsor:sponsor.email}).requests[0];
   const prior=ask(planner);
   plan(duty,'decide',{id:prior.id,decision:'approve'});
+  const start=plan(planner,'acquire',{version:0,revision:0,copyLessons:true});
   ask(waiting);
   const separate=ask(other,admin);
-  const start=plan(planner,'acquire',{version:0,revision:0,copyLessons:true});
   const remove={onDuty:{[date]:[admin.email]}};
   db.exec("CREATE TRIGGER stop_save BEFORE INSERT ON suite_history BEGIN SELECT RAISE(ABORT, 'interruption'); END");
   assert.throws(()=>save(admin,remove),/interruption/);
