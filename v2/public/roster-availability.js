@@ -63,19 +63,48 @@ function activeDay(day) {
   return day.schoolDay!==false && day.verified!==false && day.lessons.some(lesson=>!lesson.suspended);
 }
 
+// Use the same active staff and balances as the allocator. A blank R is
+// different from zero, and a blank working day may be intentional.
+function reliefInputs(cap,{snapshot,go}) {
+  if (!snapshot) return;
+  const balances=new Map(cap.balances.map(row=>[row.staffId,row.remainingR]));
+  const staff=snapshot.staff.filter(p=>p.hasBaseline && balances.has(p.staffId));
+  const unlisted=staff.filter(p=>!p.available.length).length;
+  const unverified=staff.filter(p=>balances.get(p.staffId)===null).length;
+  if (!unlisted && !unverified) return;
+  const panel=el('section',null,'card');
+  panel.setAttribute('aria-label','Relief inputs');
+  panel.append(el('h3','Relief inputs'));
+  const actions=el('div',null,'toolbar');
+  for (const [count,label,action,target] of [
+    [unlisted,'No working periods listed','Review staff periods','Staff'],
+    [unverified,'Weekly R unverified','Review relief calculations','Relief calculations'],
+  ]) {
+    if (!count) continue;
+    panel.append(el('p',label+' · '+count+' of '+staff.length));
+    if (go) actions.append(button(action,()=>go(target)));
+  }
+  panel.append(el('p','Counts cover active baseline staff and can overlap. A lesson gap does not set working periods. Applying R does not change them.','hint'),actions);
+  return panel;
+}
+
 export function availability(ui, day, cap, options={}) {
   const {ctx} = options;
   const source=el('p',null,'hint');
   const common=el('p',null,'common-label');
+  const inputs=reliefInputs(cap,options);
   common.setAttribute('role','status');
   ui.tools.after(source,common);
+  if (inputs) source.after(inputs);
   const stale = freshness(ui,options,true,()=>draw());
   const draw = teacherSelection(ui, day, 'All teachers', (selected,names) => {
     source.hidden=common.hidden=true;
+    if (inputs) inputs.hidden=true;
     common.textContent='';
     if (!activeDay(day)) return ui.showContent(el('p','No verified school timetable for this date.','hint'));
     if (stale()) return ui.showContent(el('p','Refresh to check relief eligibility.','hint'));
     source.hidden=false;
+    if (inputs) inputs.hidden=false;
     source.replaceChildren(el('strong',timetableSource(day,ctx,true)),
       ' · Relief eligibility includes workload limits. Choose Find meeting time to check timetable gaps.');
     const rows = cap.periods.map(p => {
@@ -245,11 +274,20 @@ export function meetingAvailability(ui, day, options={}) {
   ui.tools.after(hint,summary,box);
   const stale = freshness(ui,options,editor,()=>draw());
   const comparison = baselineComparison(ui,day,ctx,editor,()=>draw());
+  let lessonsOnly=false;
+  const scope=button('Show lesson gaps only',()=>{
+    lessonsOnly=!lessonsOnly;
+    draw();
+  });
+  if (editor) ui.tools.append(scope);
   const draw = teacherSelection(ui,day,'Clear selection',(ids,names)=>{
-    const full = editor && activeDay(day) && !stale();
+    const current=editor && activeDay(day) && !stale();
+    scope.hidden=!current;
+    scope.textContent=lessonsOnly?'Check all conflicts':'Show lesson gaps only';
+    const full = current && !lessonsOnly;
     hint.replaceChildren(el('strong',timetableSource(day,ctx,editor)), ' · ', full ?
       'Roster snapshot. Checks lessons, working periods, absences, relief and pending arrangements. Check relief eligibility separately.' :
-      (editor ? 'Saved lessons only. ' : 'Published lessons only. ') +
+      (editor ? 'Saved lessons only. Working periods, absences, relief and pending arrangements are excluded. ' : 'Published lessons only. ') +
       'A timetable gap does not confirm availability. Check with the teacher.');
     box.replaceChildren();
     if (!ids.length) {

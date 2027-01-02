@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const date='2027-01-04';
-async function open(page,role,{applied=true,quota='4'}={}) {
+async function open(page,role,{applied=true,quota='4',available='0-16'}={}) {
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.setViewportSize({width:360,height:760});
@@ -19,7 +19,7 @@ async function open(page,role,{applied=true,quota='4'}={}) {
     return route.fulfill({path:fileURLToPath(new URL('../public'+url.pathname,import.meta.url))});
   });
   await page.goto('https://roster.test/?date='+date+'#checkAvailability');
-  await page.evaluate(async({date,role,applied,quota})=>{
+  await page.evaluate(async({date,role,applied,quota,available})=>{
     const {mount}=await import('/suite-roster.js');
     const {emptyDay}=await import('/suite-roster-policy.js');
     const staff=[{id:'a',name:'Alex'},{id:'b',name:'Blair'}];
@@ -31,7 +31,7 @@ async function open(page,role,{applied=true,quota='4'}={}) {
       {...lessons[0],teachers:['old'],suspended:false},
     ]};
     const day={...emptyDay(date),lessons,...(applied && {staplerDate:date}),
-      staff:staff.map(p=>({...p,group:'EO',available:'0-16',quota})),
+      staff:staff.map(p=>({...p,group:'EO',available,quota})),
       absences:[{id:'away',staff:'b',periods:'2',note:'Private absence'}]};
     const data={days:{[date]:day},absenceCalendar:[{
       date,email:'a@gsps.edu.sg',periods:[1],reason:'Private report',
@@ -66,7 +66,7 @@ async function open(page,role,{applied=true,quota='4'}={}) {
       },
     };
     mount(document.querySelector('main'),ctx);
-  },{date,role,applied,quota});
+  },{date,role,applied,quota,available});
   return errors;
 }
 
@@ -126,6 +126,42 @@ test('Staff can retry an expired read without retaining lessons after withdrawal
   await expect(page.getByText('No published timetable for this date.')).toBeVisible();
   await expect(page.locator('main')).not.toContainText(/Alex|Blair/);
   expect(await page.evaluate(()=>window.reads)).toEqual(Array(3).fill('published '+date));
+  expect(errors).toEqual([]);
+});
+
+test('An upload with no working periods or weekly R distinguishes shared lesson gaps from permission to cover',async({page})=>{
+  const errors=await open(page,'admin',{applied:false,quota:'',available:''});
+  const inputs=page.getByRole('region',{name:'Relief inputs'});
+  await expect(inputs).toContainText('No working periods listed · 2 of 2');
+  await expect(inputs).toContainText('Weekly R unverified · 2 of 2');
+  await expect(inputs).not.toContainText(/Alex|Blair|Private/);
+  await choose(page);
+  await expect(page.getByText('Eligible together for relief · 0 of 17 periods')).toBeVisible();
+  await click(page,'Find meeting time');
+  const rows=page.locator('.availability-table tbody tr');
+  await expect(rows.nth(4)).not.toContainText('No recorded conflict for all');
+  await click(page,'Show lesson gaps only');
+  await expect(rows.nth(4)).toContainText('Shared lesson gap');
+  await expect(rows.nth(3)).not.toContainText('Shared lesson gap');
+  await expect(page.locator('main')).toContainText('A timetable gap does not confirm availability.');
+  await expect(page.locator('main')).not.toContainText('No recorded conflict for all');
+  await click(page,'Check all conflicts');
+  await expect(rows.nth(4)).not.toContainText('Shared lesson gap');
+  await click(page,'Check relief eligibility');
+  await expect(inputs).toBeVisible();
+  await click(page,'Review staff periods');
+  await expect(page).toHaveURL(/date=2027-01-04#Staff$/);
+  expect(await page.evaluate(()=>window.reads)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('A verified zero balance does not count as missing R',async({page})=>{
+  const errors=await open(page,'power',{quota:'0',available:''});
+  const inputs=page.getByRole('region',{name:'Relief inputs'});
+  await expect(inputs).toContainText('No working periods listed · 2 of 2');
+  await expect(inputs).not.toContainText('Weekly R unverified');
+  await page.clock.fastForward(61000);
+  await expect(inputs).toBeHidden();
   expect(errors).toEqual([]);
 });
 

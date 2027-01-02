@@ -1,5 +1,11 @@
 # Roster release acceptance
 
+## Missing relief inputs · 2 January 2027 SGT
+
+1. Import a synthetic baseline with no authorised working periods and blank weekly R. Check availability must identify both counts. Teaching gaps alone are insufficient. Confirm a verified zero never appears as missing.
+2. In Find meeting time select two teachers and compare the full check with Show lesson gaps only. A shared lesson gap can overlap an absence. Check all conflicts must restore the full check. On expiry, discard working eligibility and hide the input summary.
+3. Use Review staff periods and Review relief calculations without applying changes. Verify the selected date stays fixed. Public timetable readers must not see working inputs. Own arrangements use separate rules and Contacts links.
+
 ## Find a suspension date · 2 January 2027 SGT
 
 1. On a phone, pick a date near the end of a long list. Use Show selected date. Both the date and Preview STAPLER must come into view without any planner read, edit or lock request.
